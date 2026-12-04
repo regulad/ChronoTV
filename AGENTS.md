@@ -134,6 +134,23 @@ a breaking change (see [Versioning](#versioning)).
   a computer that already passes the check, it changes nothing, so that
   settings someone chose, such as regulad/dotfiles', stay as they are.
   <!-- LTeX: rules#=EN_UNPAIRED_QUOTES -->
+- The checkbox is `Keep this computer's clock accurate` (`FIXCLOCK`), on
+  the installer's Clock page and under Repair (`installer/src/ui.rs`), as
+  Parker laid them out. It's ticked by default, and a silent installation
+  takes the default too; `FIXCLOCK=""` opts out. Where Group Policy manages
+  Windows Time, it's grayed out and unticked, and the page says so.
+  Unticked on a computer that fails the check, the page shows a bold
+  warning that Windows' defaults are too loose; on one that passes, an
+  italic note says its settings are sufficient.
+- `src/msi-ca.c` does the work: `CheckClock` before the pages, then
+  `ApplyClock` and `ResetClock` deferred, as SYSTEM, last before
+  `InstallFinalize`. None fails the installation. `ApplyClock` restarts Windows
+  Time after changing its settings, since Windows Time schedules its next
+  sync by the settings it had: a running service sent
+  `w32tm /config /update` instead kept a sync 16384 s ahead, and the clock
+  still failed the check 270 s later. Restarted, it passed within 90 s
+  (Windows Sandbox, 2026-12-04). `w32tm /resync` is refused from Windows
+  Installer's custom-action server: `Access is denied` (0x80070005).
 - It leaves `NtpServer` alone. On 2026-12-04, `time.windows.com` and four
   NTP Pool servers were all within 5 ms of `time.nist.gov`, inside the error
   that uneven network paths allow and far inside the relay's 50 ms. The NTP
@@ -278,9 +295,19 @@ a breaking change (see [Versioning](#versioning)).
   the status byte and the `time_code`) don't use libobs. They build as a
   static library, `openclockinject-bitstream`, which the plugin and the
   tests link. Neither does the clock check, `timesync.c`, which builds as
-  `openclockinject-timesync` for the plugin, the tests, and the installer.
-  `clock.c` pairs the clocks, `timesync-warning.c` reports the check in
-  OBS, and `plugin-main.c` hooks the stream output.
+  `openclockinject-timesync` for the plugin and the tests. `clock.c` pairs
+  the clocks, `timesync-warning.c` reports the check in OBS, and
+  `plugin-main.c` hooks the stream output.
+- `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
+  `openclockinject-msi-ca`. Windows Installer loads it as OpenClockInject
+  is removed too, when the Visual C++ runtime may be gone, so it links the
+  C runtime in, and compiles `timesync.c` in with it.
+- `installer/` builds the MSI: a Rust crate on `regulad/fe-msi-kit`, as
+  Warlock's and Koala's installers are. Its module docs
+  (`installer/src/main.rs`) say how to run it, what it installs where, and
+  what it requires; `installer/src/ui.rs` holds its pages. Its
+  `rustfmt.toml` and `deny.toml` stay beside its `Cargo.toml`, where
+  `cargo fmt` and `cargo deny` find them.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock
   warning.
 - `test/` holds the tests, which run without OBS. `unit.c` checks what is
@@ -300,8 +327,9 @@ a breaking change (see [Versioning](#versioning)).
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `openclockinject-bitstream` and `openclockinject-timesync` libraries and
-    the `ENABLE_TESTS` option (see [Building](#building));
+    `openclockinject-bitstream` and `openclockinject-timesync` libraries,
+    the installer's custom actions (`openclockinject-msi-ca`), and the
+    `ENABLE_TESTS` option (see [Building](#building));
   - the placeholder license headers in `src/` are gone;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
     Pre-commit runs the formatters instead.
@@ -345,9 +373,16 @@ a breaking change (see [Versioning](#versioning)).
   Celeron and Pentium models on its list lack it, such as Gemini Lake's
   Celeron N4000. On such a CPU the plugin can crash OBS with an illegal
   instruction; nothing checks for AVX2 before it runs.
+- The MSI, after the CMake build: `cargo run --manifest-path
+  installer/Cargo.toml`, which writes
+  `installer/target/msi/OpenClockInject-<version>-x64.msi`.
+  `cargo test --manifest-path installer/Cargo.toml` checks its tables and
+  pages.
 - Formatters, at the versions OBS's own tooling requires: clang-format
   19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
   other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).
+  The installer's Rust goes through `cargo fmt`, `cargo clippy` and
+  `cargo deny`, as Koala's and Warlock's does.
 
 ## Signing
 
@@ -367,8 +402,9 @@ version.
 ## Commits
 
 Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
-changed: `sei`, `plugin`, `test`, `cmake`, `buildspec`, `pre-commit`,
-`github` for `.github/`, `agents` for this file, or `readme`.
+changed: `sei`, `plugin`, `installer` (`installer/` and `src/msi-ca.c`),
+`test`, `cmake`, `buildspec`, `pre-commit`, `github` for `.github/`,
+`agents` for this file, or `readme`.
 
 ## License
 
