@@ -1,0 +1,206 @@
+# Agent notes for `regulad/OpenClockInject`
+
+OpenClockInject is an OBS Studio plugin. It stamps every video frame that OBS
+streams with the UTC wall-clock time at which OBS rendered it, inside the
+H.264 or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
+stamps to line up streams from separate OBS machines.
+
+## Scope
+
+- **Target: OBS's SRT output.** RTMP gets the same bitstream and may work,
+  but isn't supported or tested.
+- **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
+  offer it.
+- **Platform: Windows x64 only.** OBS 31.0 has no Windows Arm64 build: the
+  obs-deps its `buildspec.json` pins exist for x64 and x86 only. The
+  template's macOS and Ubuntu build files stay, so the template can still be
+  updated from upstream, but nothing is built or tested there.
+- **Minimum OBS: 31.0.0,** the first release with the two APIs the plugin
+  is built on (see [The hook](#the-hook)). The build pins 31.0.0 so that
+  nothing newer creeps in.
+
+## The bitstream contract
+
+The contract with the relay is what the plugin writes, so a change to it is
+a breaking change (see [Versioning](#versioning)).
+
+- **Authoritative: MISB ST 0604's Precision Time Stamp,** in a
+  `user_data_unregistered` SEI message (`payloadType` 5), on every video
+  frame.
+  - H.264 UUID: the ASCII bytes `MISPmicrosectime`.
+  - HEVC UUID: `a8687dd4-d759-3758-a5ce-f0338b6545f1` (the microseconds
+    variant; ST 0604 also defines a nanoseconds one, which we don't emit).
+  - Payload, 12 bytes: a status byte, then the time as microseconds since
+    1970-01-01 UTC, 64-bit big-endian, with a `0xFF` byte after every two
+    bytes to prevent start-code emulation.
+  - The UUIDs and layout are taken from GStreamer's parser,
+    `gst_video_sei_user_data_unregistered_parse_precision_time_stamp` in
+    `gst-libs/gst/video/video-sei.c` (with the UUIDs in `video-sei.h`), and
+    from ST 0604.4. The ST 0604.6 text hasn't been read: NGA's registry
+    refused connections and the mirrors found were dead.
+  - The SEI doesn't depend on the SPS, so no SPS or VUI flag needs to be
+    set. (H.264's own timecode, in the `pic_timing` SEI, would need
+    `pic_struct_present_flag` set in the SPS, which a plugin can't change
+    after the encoder.)
+- **Secondary, HEVC only: the `time_code` SEI** (`payloadType` 136, H.265
+  D.2.27), derived from the same timestamp, for tools that display
+  timecode. Its time of day is UTC. It's a label for people, frame-quantized
+  and without a date; the relay syncs on ST 0604.
+
+### What the time means
+
+- The stamp is the frame's `cts`: when OBS composited the frame, read on
+  `os_gettime_ns()`. It isn't when a camera captured it; each source's
+  capture latency is invisible to the plugin.
+- `os_gettime_ns()` is a monotonic clock (`QueryPerformanceCounter` on
+  Windows, `CLOCK_MONOTONIC` elsewhere). The plugin converts it to UTC with
+  its own paired reading of `os_gettime_ns()` and `timespec_get(TIME_UTC)`,
+  taken again regularly. libobs's `os_nstime_to_timespec()` takes its
+  reading once per process (`libobs/util/platform.c`,
+  `init_timespec_offset`), so it drifts from a disciplined system clock as
+  the process runs, and isn't used.
+- How close two machines agree is set by how well each one's clock is
+  synchronized (NTP, PTP), not by the plugin.
+
+## The hook
+
+- `obs_output_add_packet_callback()` (`libobs/obs.h`) registers a function
+  that libobs calls for every packet of one output, in `send_interleaved()`
+  (`libobs/obs-output.c`), just before the packet reaches the output's
+  muxer. It runs synchronously on the output's interleave thread, so it
+  stays cheap.
+- Video packets come with a `struct encoder_packet_time`
+  (`libobs/obs-encoder.h`), whose `cts` is the render time. Both the CPU and
+  the GPU-texture encode paths fill it in. It may be `NULL`, which libobs
+  logs at debug level.
+- Both arrived in OBS 31.0.0: the callback in commit `0a36ed1164`, the
+  timing in `6a53b8928f` (both 2024-09-05).
+- The callback is registered per output object. The stream output is
+  `obs_frontend_get_streaming_output()`; recordings and Enhanced
+  Broadcasting's multitrack output are separate objects.
+
+### Changing a packet
+
+- Packet data is shared, by reference count, with every output fed by the
+  same encoder, a recording included. Never write into it.
+- Instead, replace it, as OBS's own caption code (`add_caption()` in
+  `libobs/obs-output.c`) and BPM (`process_metrics()` in
+  `shared/bpm/bpm.c`) do: allocate one `bmalloc` block with a `long`
+  reference count of 1 in front of the new data, copy the packet in with the
+  SEI added, `obs_encoder_packet_release()` the original, and point the
+  packet at the new data. libobs frees that block with
+  `obs_encoder_packet_release()`, which expects exactly that layout.
+- OBS's H.264 and HEVC encoders all emit Annex B (start codes). The SRT
+  output copies packets unchanged into FFmpeg's MPEG-TS muxer; the RTMP
+  output rewrites start codes to length prefixes and keeps every NAL unit
+  (`serialize_avc_data()` in `libobs/obs-avc.c`). An SEI survives both.
+
+### Where the SEI goes
+
+- **H.264:** after any AUD, SPS and PPS, before the first slice of the
+  access unit, as the standard requires. OBS's caption code and BPM append
+  theirs after the slices instead (a known TODO in `add_caption()`); don't
+  copy that.
+- **HEVC:** a prefix SEI (NAL type 39) before the first slice. OBS's caption
+  code appended a prefix SEI after the slices until `659163e0e8`
+  (2025-12-17) switched it to a suffix SEI (type 40), so OBS 31.0's version
+  is wrong; don't copy it either.
+- Every SEI payload gets emulation-prevention bytes.
+
+## Prior art
+
+- **OBS's BPM** (`shared/bpm/`) already writes UTC wall-clock stamps into
+  H.264 and HEVC SEI and AV1 metadata OBUs through the same callback. We
+  don't reuse it:
+  - OBS attaches it only to Enhanced Broadcasting's multitrack output and to
+    MP4 recordings with the `enable_bpm=1` muxer option, never to an SRT or
+    plain RTMP stream;
+  - it stamps keyframes only, as millisecond RFC 3339 strings under its own
+    UUIDs, not ST 0604;
+  - it converts through `os_nstime_to_timespec()` (see above);
+  - it's built into OBS's own binaries and isn't plugin API.
+- **The SEI writer is ours.** It's a few dozen lines: NAL header, payload
+  type and size, payload, emulation prevention, trailing bits. What was
+  checked:
+  - libcaption, which OBS uses for this, isn't part of OBS's plugin API, and
+    is a caption library;
+  - FFmpeg's coded bitstream library (CBS) can write any SEI, but it's
+    internal to libavcodec, not public API;
+  - FFmpeg's `h264_metadata` bitstream filter takes one fixed string at
+    setup, for H.264 only.
+
+### Test oracles
+
+- GStreamer 1.22 or later: `h264parse` and `h265parse` expose
+  `user_data_unregistered` SEI as `GstVideoSEIUserDataUnregisteredMeta`,
+  which `gst_video_sei_user_data_unregistered_parse_precision_time_stamp()`
+  decodes.
+- `strawlab/strand-braid` (Apache-2.0): `show-timestamps
+  --timestamp-source misp-microsectime` prints H.264 `MISPmicrosectime`
+  stamps.
+- FFmpeg's HEVC SEI parser reads `time_code` (`libavcodec/hevc/sei.c`).
+
+## Where things are
+
+- `src/` is the plugin's code, in C, like libobs and the code it reuses.
+- `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
+  `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
+  at `3e7d7ac`. Changes from it:
+  - `ENABLE_FRONTEND_API` is on, in `CMakeLists.txt` and
+    `CMakePresets.json`, for `obs_frontend_get_streaming_output()`;
+  - the `windows-x64` preset uses Visual Studio 2026 (`Visual Studio 18
+    2026`) and Windows SDK 10.0.26100.0, the toolchain on Parker's machine,
+    where the template pins Visual Studio 2022 and SDK 10.0.22621. OBS's
+    CMake accepts any SDK from 10.0.20348 on
+    (`cmake/windows/compilerconfig.cmake`);
+  - the placeholder license headers in `src/` are gone;
+  - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
+    Pre-commit runs the formatters instead.
+- `cmake/` is marked `linguist-vendored` in `.gitattributes`: Linguist has
+  no rule for it, and would count it as this project's CMake.
+- **What stays in the root, and why:** `CMakeLists.txt` and
+  `CMakePresets.json` (CMake reads them there); `buildspec.json`
+  (`cmake/common/bootstrap.cmake` reads it from the source root);
+  `.clang-format` and `.gersemirc` (both formatters search upward from each
+  file, and they cover `src/` and `cmake/` alike);
+  `git-conventional-commits.yaml` (the hook requires it there).
+- `.gitignore` is an allowlist, as the template's is. A new top-level file
+  or folder needs its own `!` line.
+
+## Building
+
+- `buildspec.json` pins what the Windows and macOS builds download: OBS's
+  sources (from which libobs and `obs-frontend-api` are built), obs-deps and
+  Qt 6. JSON can't hold comments, so the provenance of its hashes is here:
+  - `obs-studio` 31.0.0: SHA-256 of GitHub's tag archives `31.0.0.zip`
+    (Windows) and `31.0.0.tar.gz` (macOS), downloaded 2026-12-03 and hashed
+    with PowerShell 7's `Get-FileHash -Algorithm SHA256`. The tag points at
+    commit `0b2c85845e20f41c612cfe2583e380bd436b6b3c`.
+  - `prebuilt` and `qt6` 2024-09-12, with the Qt debug symbols: versions and
+    hashes copied by script from `buildspec.json` in `obsproject/obs-studio`
+    at tag 31.0.0. Its `macos-universal` key is the template's `macos`.
+- `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
+  The first configure downloads the pinned dependencies into `.deps/` and
+  builds libobs and `obs-frontend-api` from OBS's sources there.
+- Formatters, at the versions OBS's own tooling requires: clang-format
+  19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
+  other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).
+
+## Versioning
+
+SemVer, since it's a plugin, with the version in `buildspec.json`. The
+bitstream contract is its public interface: a change to what the plugin
+writes that a reader built for the old one would misread is a major
+version.
+
+## Commits
+
+Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
+changed: `sei`, `plugin`, `cmake`, `buildspec`, `pre-commit`, `agents` for
+this file, or `readme`.
+
+## License
+
+AGPL-3.0-or-later. OBS is GPL-2.0-or-later, so the plugin can link it. The
+template's stubs in `src/` are GPL-2.0-or-later too; its `cmake/` files
+build the plugin and aren't part of it.

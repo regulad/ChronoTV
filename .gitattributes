@@ -1,0 +1,6 @@
+# LF in every checkout, whatever the cloning machine's core.autocrlf says.
+* text=auto eol=lf
+
+# The build system comes from obsproject/obs-plugintemplate (at 3e7d7ac); it
+# isn't this project's code, and Linguist has no rule that knows that.
+cmake/** linguist-vendored

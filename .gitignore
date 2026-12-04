@@ -1,0 +1,33 @@
+# An allowlist, as obs-plugintemplate's is: everything at the top level is
+# ignored except what is listed here.
+/*
+
+!/cmake
+!/data
+!/src
+!/.vscode
+!.clang-format
+!.gersemirc
+!.gitattributes
+!.gitignore
+!.pre-commit-config.yaml
+!AGENTS.md
+!buildspec.json
+!CMakeLists.txt
+!CMakePresets.json
+!git-conventional-commits.yaml
+!LICENSE.md
+!README.md
+
+# Of the editor settings, only the project's LanguageTool dictionary.
+/.vscode/*
+!/.vscode/ltex.dictionary.en-US.txt
+
+# Lock files
+*.lock.json
+
+# macOS resource forks
+.DS_Store
+
+# CMake build number cache
+/cmake/.CMakeBuildNumber
