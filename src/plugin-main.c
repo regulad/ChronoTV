@@ -14,7 +14,6 @@
 #include <plugin-support.h>
 
 OBS_DECLARE_MODULE()
-OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 struct hook {
 	obs_output_t *output; /* a strong reference */

@@ -212,6 +212,8 @@ a breaking change (see [Versioning](#versioning)).
     `openclockinject-bitstream` library and the `ENABLE_TESTS` option (see
     [Building](#building));
   - the placeholder license headers in `src/` are gone;
+  - the locale is gone (`OBS_MODULE_USE_DEFAULT_LOCALE` and `data/`): the
+    plugin shows no text, and OBS logs a warning for an empty locale file;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
     Pre-commit runs the formatters instead.
 - `cmake/` is marked `linguist-vendored` in `.gitattributes`: Linguist has

@@ -4,7 +4,6 @@
 
 !/.github
 !/cmake
-!/data
 !/src
 !/test
 !/.vscode
