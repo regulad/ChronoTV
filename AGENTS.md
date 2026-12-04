@@ -116,6 +116,12 @@ a breaking change (see [Versioning](#versioning)).
     take precedence over the service's own, value by value.
   - Parker's machine, on regulad/dotfiles' settings, passes: steered,
     automatic without triggers, polling every 900 s (2026-12-04).
+  - A fresh Windows Sandbox on Windows 11 build 26300 fails all four:
+    nothing steers, and `w32time` is stopped, starts on demand, has two
+    start triggers, and polls every 16384 s, not the 604800 that Microsoft
+    Learn gives (2026-12-04). The probe's readings matched `sc`, `reg` and
+    `w32tm` there. Its Smart App Control blocked the unsigned probe until
+    it was turned off in the sandbox.
 <!-- LTeX: rules-=EN_UNPAIRED_QUOTES -->
 - Fixing it takes administrator rights, which only the installer has, so
   it's the installer's job, behind a checkbox. It applies Microsoft's
@@ -342,6 +348,14 @@ a breaking change (see [Versioning](#versioning)).
 - Formatters, at the versions OBS's own tooling requires: clang-format
   19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
   other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).
+
+## Signing
+
+- Releases sign everything, as Warlock's and Koala's `build.yml` do: Azure
+  Artifact Signing signs every binary built here, the plugin DLL and the
+  installer's custom-action DLL, before they're packaged, and then the MSI.
+  Smart App Control blocks unsigned code, a DLL that OBS loads included
+  (see [Keeping the clock accurate](#keeping-the-clock-accurate)).
 
 ## Versioning
 
