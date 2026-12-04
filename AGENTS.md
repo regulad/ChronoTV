@@ -92,7 +92,86 @@ a breaking change (see [Versioning](#versioning)).
   relay's +/-10 s clock check tolerates, and alignment between streams
   isn't affected.
 - How close two machines agree is set by how well each one's clock is
-  synchronized (NTP, PTP), not by the plugin.
+  synchronized (NTP, PTP), which the plugin checks but doesn't do (below).
+
+### Keeping the clock accurate
+
+- A stamp is only as good as the clock it's read from, and Windows as it
+  ships doesn't keep that clock disciplined. Outside a domain, `w32time`
+  starts on a trigger, syncs and stops again, and polls once a week
+  (`SpecialPollInterval` 604800 s; Microsoft Learn, "W32Time: Sync:
+  `SpecialPollInterval` may be ignored on workgroup computers").
+- The check (`src/timesync.c`) passes a computer when something steers its
+  clock now, and, if that's `w32time`, the service starts with Windows, has
+  no start triggers, and polls at least every 1024 s
+  (`OCI_TIMESYNC_MAX_POLL_S`). A clock that another time client steers,
+  with `w32time` stopped, passes: that client's settings aren't ours to
+  judge.
+  - "Steers" is `GetSystemTimeAdjustmentPrecise()` reporting time
+    adjustment enabled. `kernel32.dll` doesn't export it, so it's loaded at
+    run time from the API set `api-ms-win-core-sysinfo-l1-2-4`, where Windows
+    SDK 10.0.26100's `mincore.lib` imports it from. Linking `mincore.lib`
+    instead would bind every other `kernel32` import through API sets too.
+  - Group Policy's values (`HKLM\SOFTWARE\Policies\Microsoft\W32Time`)
+    take precedence over the service's own, value by value.
+  - Parker's machine, on regulad/dotfiles' settings, passes: steered,
+    automatic without triggers, polling every 900 s (2026-12-04).
+<!-- LTeX: rules-=EN_UNPAIRED_QUOTES -->
+- Fixing it takes administrator rights, which only the installer has, so
+  it's the installer's job, behind a checkbox. It applies Microsoft's
+  profile from "Configuring systems for high accuracy" (`MinPollInterval`
+  and `MaxPollInterval` 6, `SpecialPollInterval` 64, `UpdateInterval` 100,
+  `FrequencyCorrectRate` 2, `UtilizeSslTimeData` 0, the service
+  Automatic), `MaxAllowedPhaseOffset` 1 from Microsoft's guidance for
+  1-second accuracy, and, as regulad/dotfiles does, removes the service's
+  start triggers and restarts it on failure, so that it stays running. On
+  a computer that already passes the check, it changes nothing, so that
+  settings someone chose, such as regulad/dotfiles', stay as they are.
+  <!-- LTeX: rules#=EN_UNPAIRED_QUOTES -->
+- It leaves `NtpServer` alone. On 2026-12-04, `time.windows.com` and four
+  NTP Pool servers were all within 5 ms of `time.nist.gov`, inside the error
+  that uneven network paths allow and far inside the relay's 50 ms. The NTP
+  Pool also forbids its default zone in distributed software (its vendor
+  page: "You must absolutely not use the default pool.ntp.org zone names").
+<!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
+- Instead, the plugin names where the time comes from, so that a computer
+  on an organization's time server shows up as one when troubleshooting
+  (`oci_timesync_sources()`).
+  <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
+  Parker named the public services that count:
+  - Microsoft, `time.windows.com`, Windows' default;
+  - Cloudflare, `time.cloudflare.com`;
+  - the NTP Pool, `pool.ntp.org` and every zone under it (its use and
+    vendor pages);
+  - NIST, `time.nist.gov` and the `time-` servers its list gives
+    (`tf.nist.gov/tf-cgi/servers.cgi`, 2026-12-04), not the rest of
+    `nist.gov`: `ut1-wwv.nist.gov` serves UT1, not UTC, and the `ntp-`
+    servers answer only clients that hold a key.
+
+  Anything else is `other`, and the domain hierarchy (`Type` `NT5DS`, or
+  `AllSync`) is `domain`. Names are matched, not addresses, since each
+  service asks to be reached by name. The source is read from `Type` and
+  `NtpServer` as configured: no documented API reports the peer `w32time`
+  is using, and Microsoft Learn names only `w32tm /query /source`. When
+  another client steers with `w32time` stopped, the source is
+  `third-party`, and not judged.
+- The OBS log shows `NtpServer` as it is. Diagnostics get it through
+  `oci_timesync_ntp_server_redacted()`, as Parker decided: a public
+  service's peer by name, and `other` in place of anything else, so that an
+  organization's server names and addresses stay on its computers. The
+  public names are rebuilt from what matched, lowercase and with their
+  flags reformatted, never copied, and only ASCII matches: `_wcsnicmp`
+  folds case by the current locale.
+- Uninstalling leaves the settings in place, unless the remove path's
+  `Reset time settings (not recommended)` is checked. That runs Windows'
+  own reset instead: `w32tm /unregister`, then `w32tm /register`.
+- The plugin only reads. When OBS has loaded
+  (`OBS_FRONTEND_EVENT_FINISHED_LOADING`), it logs the state, and if the
+  check fails it shows a dialog over OBS's window that points at the
+  installer's Repair, or at IT where Group Policy sets the time
+  (`src/timesync-warning.c`). It logs the source too, as a warning unless
+  it's only the public services, but shows no dialog for it: an
+  organization's server isn't a problem in itself.
 
 ## The hook
 
@@ -192,12 +271,18 @@ a breaking change (see [Versioning](#versioning)).
   `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
   the status byte and the `time_code`) don't use libobs. They build as a
   static library, `openclockinject-bitstream`, which the plugin and the
-  tests link. `clock.c` pairs the clocks, and `plugin-main.c` hooks the
-  stream output.
+  tests link. Neither does the clock check, `timesync.c`, which builds as
+  `openclockinject-timesync` for the plugin, the tests, and the installer.
+  `clock.c` pairs the clocks, `timesync-warning.c` reports the check in
+  OBS, and `plugin-main.c` hooks the stream output.
+- `data/locale/en-US.ini` holds the text the plugin shows: the clock
+  warning.
 - `test/` holds the tests, which run without OBS. `unit.c` checks what is
-  written against fixed bytes. `check-ffmpeg.ps1` encodes H.264 and HEVC
-  with B-frames, stamps them with `stamp-file.c`, and reads every stamp back
-  through FFmpeg's `trace_headers`.
+  written against fixed bytes, and the clock check's verdicts.
+  `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
+  `stamp-file.c`, and reads every stamp back through FFmpeg's
+  `trace_headers`. `timesync-probe.c` prints what the clock check reads on
+  the computer it runs on.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:
@@ -209,11 +294,9 @@ a breaking change (see [Versioning](#versioning)).
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `openclockinject-bitstream` library and the `ENABLE_TESTS` option (see
-    [Building](#building));
+    `openclockinject-bitstream` and `openclockinject-timesync` libraries and
+    the `ENABLE_TESTS` option (see [Building](#building));
   - the placeholder license headers in `src/` are gone;
-  - the locale is gone (`OBS_MODULE_USE_DEFAULT_LOCALE` and `data/`): the
-    plugin shows no text, and OBS logs a warning for an empty locale file;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
     Pre-commit runs the formatters instead.
 - `cmake/` is marked `linguist-vendored` in `.gitattributes`: Linguist has

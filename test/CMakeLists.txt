@@ -1,6 +1,12 @@
 add_executable(openclockinject-unit unit.c)
-target_link_libraries(openclockinject-unit PRIVATE openclockinject-bitstream)
+target_link_libraries(openclockinject-unit PRIVATE openclockinject-bitstream openclockinject-timesync)
 add_test(NAME unit COMMAND openclockinject-unit)
+
+# Reads this computer's clock settings, as the plugin does; passes when every
+# reading succeeds, whatever the verdict.
+add_executable(openclockinject-timesync-probe timesync-probe.c)
+target_link_libraries(openclockinject-timesync-probe PRIVATE openclockinject-timesync)
+add_test(NAME timesync-read COMMAND openclockinject-timesync-probe)
 
 add_executable(openclockinject-stamp-file stamp-file.c)
 target_link_libraries(openclockinject-stamp-file PRIVATE openclockinject-bitstream)

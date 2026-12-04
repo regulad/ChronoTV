@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /* Unit tests of the bitstream and time code, against values worked out by
- * hand. check-ffmpeg.ps1 checks the same code against FFmpeg's parsers. */
+ * hand, and of the clock check's verdicts. check-ffmpeg.ps1 checks the same
+ * bitstream code against FFmpeg's parsers. */
 
 #include "bitstream.h"
 #include "timestamp.h"
+#include "timesync.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -208,6 +210,176 @@ static void test_annexb(void)
 	CHECK(offset == 7);
 }
 
+static void test_timesync_problems(void)
+{
+	/* A standalone Windows as it ships: w32time starts on a trigger, syncs,
+	 * stops, and polls once a week. */
+	const struct oci_timesync_state stock = {
+		.w32time_triggered = true,
+		.poll_s = 604800,
+	};
+	/* regulad/dotfiles' w32time: resident, polling every 900 s. */
+	const struct oci_timesync_state dotfiles = {
+		.steered = true,
+		.w32time_running = true,
+		.w32time_automatic = true,
+		.poll_s = 900,
+	};
+	struct oci_timesync_state s;
+
+	CHECK(oci_timesync_problems(&stock) == (OCI_TIMESYNC_NOT_STEERED | OCI_TIMESYNC_TRIGGERED |
+						OCI_TIMESYNC_NOT_AUTOMATIC | OCI_TIMESYNC_POLL_TOO_LONG));
+	CHECK(oci_timesync_problems(&dotfiles) == 0);
+
+	/* Microsoft's high-accuracy profile polls every 64 s. */
+	s = dotfiles;
+	s.poll_s = 64;
+	CHECK(oci_timesync_problems(&s) == 0);
+
+	/* The limit itself passes. */
+	s.poll_s = OCI_TIMESYNC_MAX_POLL_S;
+	CHECK(oci_timesync_problems(&s) == 0);
+	s.poll_s = OCI_TIMESYNC_MAX_POLL_S + 1;
+	CHECK(oci_timesync_problems(&s) == OCI_TIMESYNC_POLL_TOO_LONG);
+
+	/* Stock w32time caught mid-sync: steering, but it will stop again. */
+	s = stock;
+	s.steered = true;
+	s.w32time_running = true;
+	CHECK(oci_timesync_problems(&s) ==
+	      (OCI_TIMESYNC_TRIGGERED | OCI_TIMESYNC_NOT_AUTOMATIC | OCI_TIMESYNC_POLL_TOO_LONG));
+
+	/* Another client steers, with w32time stopped: its settings aren't
+	 * ours to judge. */
+	s = stock;
+	s.steered = true;
+	CHECK(oci_timesync_problems(&s) == 0);
+
+	/* Nothing steers, however well w32time is set up. */
+	s = dotfiles;
+	s.steered = false;
+	CHECK(oci_timesync_problems(&s) == OCI_TIMESYNC_NOT_STEERED);
+}
+
+/* The sources of a running w32time with this Type and NtpServer. */
+static uint32_t sources_of(const wchar_t *type, const wchar_t *ntp_server)
+{
+	struct oci_timesync_state s = {.steered = true, .w32time_running = true};
+
+	wcscpy_s(s.type, sizeof(s.type) / sizeof(s.type[0]), type);
+	wcscpy_s(s.ntp_server, OCI_TIMESYNC_NTP_SERVER_MAX, ntp_server);
+	return oci_timesync_sources(&s);
+}
+
+static void test_timesync_sources(void)
+{
+	struct oci_timesync_state s = {0};
+	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
+
+	/* Windows' defaults (Microsoft Learn). */
+	CHECK(sources_of(L"NTP", L"time.windows.com,0x9") == OCI_TIMESYNC_SOURCE_MICROSOFT);
+	CHECK(sources_of(L"NTP", L"time.windows.com,0x1") == OCI_TIMESYNC_SOURCE_MICROSOFT);
+	/* Names ignore case and may end with the root's dot. */
+	CHECK(sources_of(L"ntp", L"TIME.Windows.COM.,0x8") == OCI_TIMESYNC_SOURCE_MICROSOFT);
+	CHECK(sources_of(L"NTP", L"time.cloudflare.com") == OCI_TIMESYNC_SOURCE_CLOUDFLARE);
+
+	/* The pool's numbered, country and vendor zones. */
+	CHECK(sources_of(L"NTP", L"0.pool.ntp.org,0x9  1.pool.ntp.org,0x9\t2.pool.ntp.org,0x9") ==
+	      OCI_TIMESYNC_SOURCE_NTP_POOL);
+	CHECK(sources_of(L"NTP", L"pool.ntp.org 0.ch.pool.ntp.org 2.debian.pool.ntp.org") ==
+	      OCI_TIMESYNC_SOURCE_NTP_POOL);
+	CHECK(sources_of(L"NTP", L"notpool.ntp.org") == OCI_TIMESYNC_SOURCE_OTHER);
+
+	/* NIST's UTC servers, not its UT1 or keyed ones. */
+	CHECK(sources_of(L"NTP", L"time.nist.gov,0x8 time-a-g.nist.gov time-e-wwv.nist.gov") ==
+	      OCI_TIMESYNC_SOURCE_NIST);
+	CHECK(sources_of(L"NTP", L"ut1-wwv.nist.gov") == OCI_TIMESYNC_SOURCE_OTHER);
+	CHECK(sources_of(L"NTP", L"ntp-b.nist.gov") == OCI_TIMESYNC_SOURCE_OTHER);
+	CHECK(sources_of(L"NTP", L"timex.nist.gov") == OCI_TIMESYNC_SOURCE_OTHER);
+
+	/* A lookalike, an organization's server, and an address, even one of
+	 * Cloudflare's. */
+	CHECK(sources_of(L"NTP", L"time.windows.com.example.net,0x9") == OCI_TIMESYNC_SOURCE_OTHER);
+	CHECK(sources_of(L"NTP", L"ntp.corp.example,0x9 time.windows.com,0x9") ==
+	      (OCI_TIMESYNC_SOURCE_OTHER | OCI_TIMESYNC_SOURCE_MICROSOFT));
+	CHECK(sources_of(L"NTP", L"162.159.200.1") == OCI_TIMESYNC_SOURCE_OTHER);
+
+	/* No peers. */
+	CHECK(sources_of(L"NTP", L"") == 0);
+	CHECK(sources_of(L"NTP", L"   ") == 0);
+	CHECK(sources_of(L"NoSync", L"time.windows.com,0x9") == 0);
+
+	/* The domain hierarchy, alone or with NtpServer. */
+	CHECK(sources_of(L"NT5DS", L"time.windows.com,0x9") == OCI_TIMESYNC_SOURCE_DOMAIN);
+	CHECK(sources_of(L"AllSync", L"time.windows.com,0x9") ==
+	      (OCI_TIMESYNC_SOURCE_DOMAIN | OCI_TIMESYNC_SOURCE_MICROSOFT));
+
+	/* Another client steers, with w32time stopped. */
+	s.steered = true;
+	wcscpy_s(s.type, sizeof(s.type) / sizeof(s.type[0]), L"NTP");
+	wcscpy_s(s.ntp_server, OCI_TIMESYNC_NTP_SERVER_MAX, L"time.windows.com,0x9");
+	CHECK(oci_timesync_sources(&s) == OCI_TIMESYNC_SOURCE_THIRD_PARTY);
+	/* Stock w32time between its syncs: what it will sync from. */
+	s.steered = false;
+	CHECK(oci_timesync_sources(&s) == OCI_TIMESYNC_SOURCE_MICROSOFT);
+
+	CHECK(oci_timesync_sources_public(OCI_TIMESYNC_SOURCE_MICROSOFT | OCI_TIMESYNC_SOURCE_NTP_POOL));
+	CHECK(!oci_timesync_sources_public(0));
+	CHECK(!oci_timesync_sources_public(OCI_TIMESYNC_SOURCE_DOMAIN | OCI_TIMESYNC_SOURCE_MICROSOFT));
+	CHECK(!oci_timesync_sources_public(OCI_TIMESYNC_SOURCE_THIRD_PARTY));
+
+	CHECK(strcmp(oci_timesync_source_names(0, names), "none") == 0);
+	CHECK(strcmp(oci_timesync_source_names(OCI_TIMESYNC_SOURCE_NTP_POOL | OCI_TIMESYNC_SOURCE_MICROSOFT, names),
+		     "microsoft+ntp-pool") == 0);
+	/* Every name at once fits. */
+	CHECK(strcmp(oci_timesync_source_names(0x7f, names),
+		     "microsoft+cloudflare+ntp-pool+nist+domain+other+third-party") == 0);
+
+	/* A name outside ASCII never passes for a service's. U+0130, capital I
+	 * with dot above, lowercases to i in some locales. */
+	wchar_t lookalike[32];
+	swprintf(lookalike, sizeof(lookalike) / sizeof(lookalike[0]), L"t%lcme.windows.com", (wchar_t)0x130);
+	CHECK(sources_of(L"NTP", lookalike) == OCI_TIMESYNC_SOURCE_OTHER);
+}
+
+/* Whether NtpServer redacts to want. */
+static bool redacts_to(const wchar_t *ntp_server, const char *want)
+{
+	char got[OCI_TIMESYNC_NTP_SERVER_MAX];
+
+	if (!oci_timesync_ntp_server_redacted(ntp_server, got, sizeof(got)))
+		return false;
+	if (strcmp(got, want) != 0) {
+		fprintf(stderr, "redacted \"%ls\": got \"%s\", want \"%s\"\n", ntp_server, got, want);
+		return false;
+	}
+	return true;
+}
+
+static void test_timesync_redaction(void)
+{
+	char small[24];
+
+	CHECK(redacts_to(L"time.windows.com,0x9", "time.windows.com,0x9"));
+	CHECK(redacts_to(L"0.pool.ntp.org,0x9  1.pool.ntp.org,0x9", "0.pool.ntp.org,0x9 1.pool.ntp.org,0x9"));
+	/* Public names are rebuilt: lowercase, without the root's dot, flags
+	 * reformatted. */
+	CHECK(redacts_to(L"TIME.Cloudflare.COM.,0X08 time.nist.gov", "time.cloudflare.com,0x8 time.nist.gov"));
+	/* Everything else is a sentinel, flags and all. */
+	CHECK(redacts_to(L"ntp.corp.example,0x9 time.windows.com,0x9", "other time.windows.com,0x9"));
+	CHECK(redacts_to(L"10.0.0.1,0x8 ut1-wwv.nist.gov", "other other"));
+	/* Text that isn't flags isn't copied. */
+	CHECK(redacts_to(L"time.windows.com,acme-corp", "time.windows.com,0xac"));
+	CHECK(redacts_to(L"time.windows.com,xyz", "time.windows.com"));
+	CHECK(redacts_to(L"", ""));
+	CHECK(redacts_to(L"  ", ""));
+
+	/* What doesn't fit is left off, a whole peer at a time. */
+	CHECK(!oci_timesync_ntp_server_redacted(L"time.windows.com,0x9 time.cloudflare.com", small, sizeof(small)));
+	CHECK(strcmp(small, "time.windows.com,0x9") == 0);
+	CHECK(!oci_timesync_ntp_server_redacted(L"x", small, 0));
+}
+
 int main(void)
 {
 	test_st0604_payload();
@@ -218,6 +390,9 @@ int main(void)
 	test_sei_h264();
 	test_sei_hevc();
 	test_annexb();
+	test_timesync_problems();
+	test_timesync_sources();
+	test_timesync_redaction();
 
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);

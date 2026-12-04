@@ -46,7 +46,14 @@ add_library(openclockinject-bitstream STATIC src/bitstream.c src/timestamp.c)
 target_include_directories(openclockinject-bitstream PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-bitstream)
 
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/plugin-main.c)
+# The clock check reads Windows Time's settings and state without libobs, so
+# the tests and the installer's custom actions build it too.
+add_library(openclockinject-timesync STATIC src/timesync.c)
+target_include_directories(openclockinject-timesync PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(openclockinject-timesync PUBLIC advapi32)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-timesync)
+
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/plugin-main.c src/timesync-warning.c)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 

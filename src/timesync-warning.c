@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/* The plugin's half of keeping the clock accurate (AGENTS.md, "Keeping the
+ * clock accurate"): the installer fixes Windows Time's settings, with the
+ * one elevation it already has, and the plugin only reads them and warns. */
+
+#include "timesync-warning.h"
+#include "timesync.h"
+
+#include <inttypes.h>
+
+#include <obs-frontend-api.h>
+#include <obs-module.h>
+#include <plugin-support.h>
+#include <util/dstr.h>
+#include <util/platform.h>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+static void show_dialog(void *param)
+{
+	const bool managed = param != NULL;
+	wchar_t *title = NULL;
+	wchar_t *text = NULL;
+
+	os_utf8_to_wcs_ptr(obs_module_text("ClockWarning.Title"), 0, &title);
+	os_utf8_to_wcs_ptr(obs_module_text(managed ? "ClockWarning.Managed" : "ClockWarning.Repair"), 0, &text);
+	if (title && text)
+		MessageBoxW((HWND)obs_frontend_get_main_window_handle(), text, title, MB_OK | MB_ICONWARNING);
+	bfree(title);
+	bfree(text);
+}
+
+static void append_problem(struct dstr *out, uint32_t problems, uint32_t problem, const char *text)
+{
+	if (!(problems & problem))
+		return;
+	if (!dstr_is_empty(out))
+		dstr_cat(out, "; ");
+	dstr_cat(out, text);
+}
+
+/* Where the time comes from, as a warning unless it's only the public
+ * services, so that a computer on an organization's time server shows up as
+ * one in its log. It isn't a problem in itself, so there's no dialog. */
+static void log_sources(const struct oci_timesync_state *state)
+{
+	const uint32_t sources = oci_timesync_sources(state);
+	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
+	char *type = NULL;
+	char *servers = NULL;
+
+	oci_timesync_source_names(sources, names);
+	if (sources == OCI_TIMESYNC_SOURCE_THIRD_PARTY) {
+		obs_log(LOG_INFO, "time source: %s (another time client steers the clock, so its servers aren't known)",
+			names);
+		return;
+	}
+
+	os_wcs_to_utf8_ptr(state->type, 0, &type);
+	os_wcs_to_utf8_ptr(state->ntp_server, 0, &servers);
+	if (oci_timesync_sources_public(sources))
+		obs_log(LOG_INFO, "time source: %s (Windows Time's Type %s, NtpServer \"%s\")", names, type, servers);
+	else
+		obs_log(LOG_WARNING,
+			"time source not recognized (only Microsoft, Cloudflare, the NTP Pool and NIST are), so its "
+			"accuracy is up to whoever runs it, such as an organization: %s (Windows Time's Type %s, "
+			"NtpServer \"%s\")",
+			names, type, servers);
+	bfree(type);
+	bfree(servers);
+}
+
+void oci_timesync_warn(void)
+{
+	struct oci_timesync_state state;
+	const bool complete = oci_timesync_read(&state);
+	const uint32_t problems = oci_timesync_problems(&state);
+	struct dstr why = {0};
+
+	append_problem(&why, problems, OCI_TIMESYNC_NOT_STEERED, "nothing is steering the clock");
+	append_problem(&why, problems, OCI_TIMESYNC_NOT_AUTOMATIC, "Windows Time doesn't start with Windows");
+	append_problem(&why, problems, OCI_TIMESYNC_TRIGGERED, "Windows Time stops itself between syncs");
+	append_problem(&why, problems, OCI_TIMESYNC_POLL_TOO_LONG, "Windows Time polls too rarely");
+
+	obs_log(problems ? LOG_WARNING : LOG_INFO,
+		"clock %s%s (steered %d, Windows Time running %d, automatic %d, triggered %d, polls every %" PRIu32
+		" s, at most %u allowed, set by Group Policy %d%s)",
+		problems ? "not disciplined: " : "disciplined", problems ? why.array : "", state.steered,
+		state.w32time_running, state.w32time_automatic, state.w32time_triggered, state.poll_s,
+		OCI_TIMESYNC_MAX_POLL_S, state.policy_managed, complete ? "" : "; some settings couldn't be read");
+	dstr_free(&why);
+	log_sources(&state);
+
+	/* After the frontend has finished dispatching this event, so the dialog
+	 * doesn't hold up other plugins' handlers. */
+	if (problems)
+		obs_queue_task(OBS_TASK_UI, show_dialog, state.policy_managed ? (void *)1 : NULL, false);
+}

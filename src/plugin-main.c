@@ -8,12 +8,14 @@
 #include "bitstream.h"
 #include "clock.h"
 #include "timestamp.h"
+#include "timesync-warning.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <plugin-support.h>
 
 OBS_DECLARE_MODULE()
+OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 struct hook {
 	obs_output_t *output; /* a strong reference */
@@ -162,6 +164,9 @@ static void on_frontend_event(enum obs_frontend_event event, void *param)
 	UNUSED_PARAMETER(param);
 
 	switch (event) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		oci_timesync_warn();
+		break;
 	/* After the frontend has set up the output, before it starts it. */
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 		hook_streaming_output();
