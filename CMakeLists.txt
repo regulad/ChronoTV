@@ -46,7 +46,7 @@ add_library(openclockinject-bitstream STATIC src/bitstream.c src/timestamp.c)
 target_include_directories(openclockinject-bitstream PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-bitstream)
 
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/plugin-main.c)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 

@@ -78,11 +78,13 @@ a breaking change (see [Versioning](#versioning)).
   capture latency is invisible to the plugin.
 - `os_gettime_ns()` is a monotonic clock (`QueryPerformanceCounter` on
   Windows, `CLOCK_MONOTONIC` elsewhere). The plugin converts it to UTC with
-  its own paired reading of `os_gettime_ns()` and `timespec_get(TIME_UTC)`,
-  taken again regularly. libobs's `os_nstime_to_timespec()` takes its
-  reading once per process (`libobs/util/platform.c`,
-  `init_timespec_offset`), so it drifts from a disciplined system clock as
-  the process runs, and isn't used.
+  its own pairing of `os_gettime_ns()` and
+  `GetSystemTimePreciseAsFileTime()` (`src/clock.c`), taken again for every
+  frame, so a step of the system clock reaches the next frame's stamp and
+  its status byte. libobs's `os_nstime_to_timespec()` takes its reading
+  once per process (`libobs/util/platform.c`, `init_timespec_offset`), so
+  it drifts from a disciplined system clock as the process runs, and isn't
+  used.
 - From UTC, the plugin gets MISP time by adding (TAI - UTC) - 8.000082 s.
   TAI - UTC is a constant in the plugin: 37 s, from IERS Bulletin C 72
   (2026-07-06), which announced no leap second for the end of 2026. A new
@@ -105,9 +107,16 @@ a breaking change (see [Versioning](#versioning)).
   logs at debug level.
 - Both arrived in OBS 31.0.0: the callback in commit `0a36ed1164`, the
   timing in `6a53b8928f` (both 2024-09-05).
+- Callbacks run only where libobs interleaves packets: in outputs with both
+  video and audio (`interleave_packets` in `libobs/obs-output.c`). OBS's
+  stream output has both.
 - The callback is registered per output object. The stream output is
   `obs_frontend_get_streaming_output()`; recordings and Enhanced
   Broadcasting's multitrack output are separate objects.
+- The plugin hooks the stream output on
+  `OBS_FRONTEND_EVENT_STREAMING_STARTING`, which the frontend sends after
+  setting the output up and before starting it, so the first frame is
+  stamped too. It unhooks on `STREAMING_STOPPED` and `EXIT`.
 
 ### Changing a packet
 
@@ -183,7 +192,8 @@ a breaking change (see [Versioning](#versioning)).
   `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
   the status byte and the `time_code`) don't use libobs. They build as a
   static library, `openclockinject-bitstream`, which the plugin and the
-  tests link.
+  tests link. `clock.c` pairs the clocks, and `plugin-main.c` hooks the
+  stream output.
 - `test/` holds the tests, which run without OBS. `unit.c` checks what is
   written against fixed bytes. `check-ffmpeg.ps1` encodes H.264 and HEVC
   with B-frames, stamps them with `stamp-file.c`, and reads every stamp back
