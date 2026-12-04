@@ -372,7 +372,15 @@ a breaking change (see [Versioning](#versioning)).
   reference). Not every CPU that Windows 11 supports has AVX2: some Intel
   Celeron and Pentium models on its list lack it, such as Gemini Lake's
   Celeron N4000. On such a CPU the plugin can crash OBS with an illegal
-  instruction; nothing checks for AVX2 before it runs.
+  instruction, so the MSI won't install there, as Parker decided: before
+  its launch conditions, its custom actions ask
+  `IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)`. They're
+  compiled without `/arch:AVX2`, so that they run on such a CPU too. In
+  their linked DLL, only the static C runtime's `memcpy`, `memset`,
+  `log10` and string functions have AVX code, which they pick only after
+  checking the CPU themselves (`dumpbin /disasm`, 2026-12-04; the objects
+  hold no machine code, since the build generates code at link time). A
+  plugin copied into OBS by hand isn't checked.
 - The MSI, after the CMake build: `cargo run --manifest-path
   installer/Cargo.toml`, which writes
   `installer/target/msi/OpenClockInject-<version>-x64.msi`.

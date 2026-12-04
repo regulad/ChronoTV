@@ -26,7 +26,9 @@
 //! - **OBS Studio** [`OBS_MIN`] or later, found by the folder its installer
 //!   records and the version of `obs.dll` in it;
 //! - the Visual C++ runtime the plugin links to, at least as new as the
-//!   toolset that linked it, as Warlock's and Koala's packages check.
+//!   toolset that linked it, as Warlock's and Koala's packages check;
+//! - a processor with AVX2, which the plugin is compiled for (AGENTS.md,
+//!   "Building"), as the custom actions' `CheckProcessor` finds.
 //!
 //! winget installs both first: the manifests [`winget`] writes depend on
 //! them. A newer version replaces an older one, and a rebuild of the same
@@ -85,6 +87,9 @@ const OBS_FLOOR: &str = "30.65535.65535.65535";
 /// `HKLM\SOFTWARE\OBS Studio` (OBS 32.0.1's, 2026-12-04).
 const OBS_FOUND: &str = "OBSFOUND";
 const OBS_PACKAGE: &str = "OBSProject.OBSStudio";
+
+/// Set by `CheckProcessor` when the processor has AVX2.
+const AVX2_FOUND: &str = "AVX2FOUND";
 
 /// "Keep this computer's clock accurate", ticked by default.
 pub const FIX_CLOCK: &str = "FIXCLOCK";
@@ -233,7 +238,9 @@ fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, f
 
     let mut custom_action = schema::custom_action();
     let elevated = CA_DLL | CA_DEFERRED | CA_NO_IMPERSONATE;
-    for (action, kind) in [("CheckClock", CA_DLL), ("ApplyClock", elevated), ("ResetClock", elevated)] {
+    for (action, kind) in
+        [("CheckProcessor", CA_DLL), ("CheckClock", CA_DLL), ("ApplyClock", elevated), ("ResetClock", elevated)]
+    {
         custom_action.row(vec![s(action), n(kind), s(CUSTOM_ACTIONS), s(action), None]);
     }
     all.push(custom_action);
@@ -275,7 +282,11 @@ fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, f
         .row(vec![s("VersionNT64"), s("OpenClockInject needs 64-bit Windows.")])
         .row(vec![s("NOT NEWERFOUND"), s("A newer version of OpenClockInject is already installed.")])
         .row(vec![s(&runtime_found), s(&runtime_missing)])
-        // Not needed to repair or remove it.
+        // These two aren't needed to repair or remove it.
+        .row(vec![
+            s(&format!("Installed OR {AVX2_FOUND}")),
+            s("OpenClockInject needs a processor with AVX2, and this one doesn't have it."),
+        ])
         .row(vec![
             s(&format!("Installed OR {OBS_FOUND}")),
             s(&format!(
@@ -288,6 +299,8 @@ fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, f
     let ui_sequence: Vec<(&str, Option<&str>, i32)> = [
         ("FindRelatedProducts", None, 25),
         ("AppSearch", None, 50),
+        // In both sequences, as AppSearch is: silent installations skip this one.
+        ("CheckProcessor", None, 75),
         ("LaunchConditions", None, 100),
         // After LaunchConditions, before the pages, which show what it found.
         ("CheckClock", None, 150),
@@ -309,6 +322,7 @@ fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, f
         &[
             ("FindRelatedProducts", None, 25),
             ("AppSearch", None, 50),
+            ("CheckProcessor", None, 75),
             ("LaunchConditions", None, 100),
             ("ValidateProductID", None, 700),
             ("CostInitialize", None, 800),
@@ -523,11 +537,11 @@ mod tests {
     #[test]
     fn the_custom_actions_share_the_properties() {
         let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
-        for p in [FIX_CLOCK, CLOCK_OK, CLOCK_POLICY] {
+        for p in [AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY] {
             assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
-        for action in ["CheckClock", "ApplyClock", "ResetClock"] {
+        for action in ["CheckProcessor", "CheckClock", "ApplyClock", "ResetClock"] {
             assert!(source.contains(&format!("__stdcall {action}(MSIHANDLE install)")), "no {action}");
             assert!(custom_action.iter().any(|r| r[0] == s(action) && r[3] == s(action)), "{action}");
         }
@@ -577,6 +591,22 @@ mod tests {
         assert_eq!(dr[1..3], [s("SigObsFolder"), s(r"bin\64bit")]);
         let launch = rows(&all, "LaunchCondition");
         assert!(launch.iter().any(|r| r[0] == Some(format!("Installed OR {OBS_FOUND}"))));
+    }
+
+    /// The processor is checked before the launch conditions, in both
+    /// sequences; without AVX2, a fresh install stops.
+    #[test]
+    fn avx2_is_required_to_install() {
+        let all = all();
+        for name in ["InstallUISequence", "InstallExecuteSequence"] {
+            let at = |action: &str| -> i32 {
+                let row = rows(&all, name).iter().find(|r| r[0] == s(action)).unwrap_or_else(|| panic!("{name}"));
+                row[2].as_deref().unwrap().parse().unwrap()
+            };
+            assert!(at("CheckProcessor") < at("LaunchConditions"), "{name}");
+        }
+        let launch = rows(&all, "LaunchCondition");
+        assert!(launch.iter().any(|r| r[0] == Some(format!("Installed OR {AVX2_FOUND}"))));
     }
 
     /// Every component is the feature's.

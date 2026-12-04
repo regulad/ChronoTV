@@ -2,8 +2,13 @@
 
 /* The installer's custom actions, which Windows Installer runs from this DLL
  * (AGENTS.md, "Keeping the clock accurate"): the installer's half of keeping
- * the clock accurate, which takes the administrator rights only it has.
+ * the clock accurate, which takes the administrator rights only it has, and
+ * a check of the processor.
  *
+ * - CheckProcessor, before the launch conditions: whether the processor has
+ *   AVX2, which the plugin is compiled for (AGENTS.md, "Building"). This DLL
+ *   is compiled without it (CMakeLists.txt), so that it runs where the
+ *   plugin can't, and setup can say so.
  * - CheckClock, before the pages: whether the clock passes the plugin's own
  *   check (timesync.c), and whether Group Policy manages Windows Time, for
  *   the pages to say so.
@@ -34,8 +39,11 @@
 #include <msi.h>
 #include <msiquery.h>
 
+/* The property CheckProcessor sets, which a launch condition reads; the MSI
+ * builder (installer/src/main.rs) names it too. */
+#define AVX2_FOUND L"AVX2FOUND"
 /* The properties CheckClock sets, which the pages' conditions read; the MSI
- * builder (installer/src/main.rs) names them too. */
+ * builder names them too. */
 #define CLOCK_OK L"CLOCKOK"
 #define CLOCK_POLICY L"CLOCKPOLICY"
 /* The checkbox "Keep this computer's clock accurate", ticked by default. */
@@ -79,6 +87,16 @@ static void say_state(MSIHANDLE install, const wchar_t *action, const struct oci
 	    action, oci_timesync_problems(state), state->steered, state->w32time_running, state->w32time_automatic,
 	    state->w32time_triggered, (unsigned long)state->poll_s, OCI_TIMESYNC_MAX_POLL_S, state->policy_managed,
 	    names, state->type, state->ntp_server, complete ? L"" : L"; some settings couldn't be read");
+}
+
+UINT __declspec(dllexport) __stdcall CheckProcessor(MSIHANDLE install)
+{
+	/* Documented for Windows 10 2004 and later, which Windows 11 is. */
+	const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
+
+	say(install, L"CheckProcessor: AVX2 %d", avx2);
+	MsiSetPropertyW(install, AVX2_FOUND, avx2 ? L"1" : L"");
+	return ERROR_SUCCESS;
 }
 
 UINT __declspec(dllexport) __stdcall CheckClock(MSIHANDLE install)

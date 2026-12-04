@@ -10,9 +10,11 @@ option(ENABLE_TESTS "Build the tests in test/, which run without OBS" OFF)
 
 include(compilerconfig)
 
-# x86-64-v3, for every target here, including the plugin-support library that
-# helpers creates. MSVC has no switch by that name; /arch:AVX2 is its nearest.
-add_compile_options($<$<C_COMPILER_ID:MSVC>:/arch:AVX2>)
+# x86-64-v3, for every target here but the installer's custom actions (below),
+# including the plugin-support library that helpers creates. MSVC has no switch
+# by that name; /arch:AVX2 is its nearest.
+set(_oci_x86_64_v3 $<$<C_COMPILER_ID:MSVC>:/arch:AVX2>)
+add_compile_options(${_oci_x86_64_v3})
 
 include(defaults)
 include(helpers)
@@ -62,9 +64,14 @@ set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_nam
 # package, as OpenClockInject is removed too, when the Visual C++ runtime may
 # be gone. So the C runtime is linked in, and the clock check compiled in
 # with it: openclockinject-timesync uses the DLL runtime, as the plugin does.
+# They check for AVX2 too, so they're compiled without it: setup runs them on
+# processors the plugin can't run on, to say so.
 if(WIN32)
   add_library(openclockinject-msi-ca SHARED src/msi-ca.c src/timesync.c)
   set_target_properties(openclockinject-msi-ca PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  get_target_property(_oci_options openclockinject-msi-ca COMPILE_OPTIONS)
+  list(REMOVE_ITEM _oci_options ${_oci_x86_64_v3})
+  set_target_properties(openclockinject-msi-ca PROPERTIES COMPILE_OPTIONS "${_oci_options}")
   target_link_libraries(openclockinject-msi-ca PRIVATE advapi32 msi)
 endif()
 
