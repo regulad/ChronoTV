@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! openclockinject-msi: builds OpenClockInject's Windows Installer package,
+//! for winget as `Regulad.OpenClockInject`, as Warlock's and Koala's are
+//! built: with Windows' own tools only, the Windows Installer API (`msi.dll`)
+//! writing the database and `makecab` packing the files, through
+//! `fe-msi-kit`.
+//!
+//! ```text
+//! cmake --preset windows-x64 && cmake --build --preset windows-x64
+//! cargo run --manifest-path installer/Cargo.toml [-- --build-dir DIR] [--config NAME] [--out PATH]
+//! cargo run --manifest-path installer/Cargo.toml -- winget MSI --installer-url URL [--out DIR]
+//! ```
+//!
+//! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
+//! `installer/target/msi/OpenClockInject-<version>-x64.msi`, the version the
+//! plugin's own (`buildspec.json`, which CMake writes into the DLL). It
+//! installs, for every user of the computer, into
+//! `C:\ProgramData\obs-studio\plugins\openclockinject`, where OBS loads
+//! plugins from for all its users, in the layout OBS reads there and the
+//! plugin template installs (`bin\64bit`, `data`):
+//! - `openclockinject.dll`, the plugin, and its text (`data\locale`);
+//! - the license, `LICENSE.md`.
+//!
+//! It installs only where the plugin can run, and says what's missing
+//! otherwise:
+//! - **OBS Studio** [`OBS_MIN`] or later, found by the folder its installer
+//!   records and the version of `obs.dll` in it;
+//! - the Visual C++ runtime the plugin links to, at least as new as the
+//!   toolset that linked it, as Warlock's and Koala's packages check.
+//!
+//! winget installs both first: the manifests [`winget`] writes depend on
+//! them. A newer version replaces an older one, and a rebuild of the same
+//! version replaces itself; an older one won't install over a newer one.
+//!
+//! **The clock** (AGENTS.md, "Keeping the clock accurate"): the custom
+//! actions' DLL (`src/msi-ca.c`, which CMake builds) checks the clock before
+//! the pages, and, with "Keep this computer's clock accurate" ticked, as it
+//! is by default, makes Windows Time keep it accurate at install and repair,
+//! unless it passes the check already or Group Policy manages it. Silent
+//! installs take that default too; `FIXCLOCK=""` on msiexec's command line
+//! leaves the clock alone. Removing with "Reset time settings (not
+//! recommended)" ticked (`RESETCLOCK=1`) resets Windows Time's settings.
+//!
+//! Started by hand, it shows its own pages ([`ui`]); silent installs,
+//! winget's among them, show none.
+
+mod license;
+mod ui;
+
+use std::path::{Path, PathBuf};
+
+use fe_msi_kit::winget::{self, Dependency, Manifest};
+use fe_msi_kit::{
+    CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT, LOCATOR_DIRECTORY, Payload,
+    Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES, UPGRADE_ONLY_DETECT, VcRuntime,
+    file_table, file_version, media_table, n, new_guid, package_properties, product_version, runtime_min, s, schema,
+    sequence, with_sizes,
+};
+
+// GUIDs that never change. Generated once with PowerShell 7.6.10's
+// `[guid]::NewGuid()` on 2026-12-04, while writing this builder.
+// - The upgrade code ties every version of OpenClockInject together:
+//   Windows Installer finds an installed one to replace by it.
+// - A component's GUID is how Windows Installer counts that component
+//   across versions and products, so each stays with its key file for good.
+//   A new file that isn't one of these goes in a new component with a new
+//   GUID, generated the same way and noted here.
+// The product code and package code are new for every build (`new_guid`).
+const UPGRADE_CODE: &str = "{0DA830C2-3DA3-4F26-9745-2BC42233EDFB}";
+/// Key file `openclockinject.dll`.
+const COMPONENT_PLUGIN: &str = "{0A9688F3-A691-46CA-BA9B-0D7C50FD0C59}";
+/// Key file `en-US.ini`; with the plugin's other locales, if it gets any.
+const COMPONENT_LOCALE: &str = "{A84A3B2C-F18C-4F24-A0A4-74E6721D565E}";
+/// Key file `LICENSE.md`.
+const COMPONENT_LICENSE: &str = "{EBCB7B39-62DF-4F6A-8A25-8407FAC11A6C}";
+
+/// The least OBS: 31.0.0, the first with the APIs the plugin is built on
+/// (AGENTS.md, "Scope").
+const OBS_MIN: &str = "31.0.0";
+/// [`OBS_MIN`] for the file search, which a file at exactly its floor
+/// passes only if its language matches (`Search::file`): one below it.
+const OBS_FLOOR: &str = "30.65535.65535.65535";
+/// Set by AppSearch when OBS is installed at [`OBS_MIN`] or later: `obs.dll`
+/// in `bin\64bit` under the folder its installer records in
+/// `HKLM\SOFTWARE\OBS Studio` (OBS 32.0.1's, 2026-12-04).
+const OBS_FOUND: &str = "OBSFOUND";
+const OBS_PACKAGE: &str = "OBSProject.OBSStudio";
+
+/// "Keep this computer's clock accurate", ticked by default.
+pub const FIX_CLOCK: &str = "FIXCLOCK";
+/// "Reset time settings (not recommended)", on removal.
+pub const RESET_CLOCK: &str = "RESETCLOCK";
+/// Set by `CheckClock` when the clock passes the check.
+pub const CLOCK_OK: &str = "CLOCKOK";
+/// Set by `CheckClock` when Group Policy manages Windows Time.
+pub const CLOCK_POLICY: &str = "CLOCKPOLICY";
+
+/// The Visual C++ runtime DLL the plugin imports, with the property its
+/// search sets and its `short|long` name.
+const RUNTIME_DLLS: [(&str, &str); 1] = [("VCRUNTIME140", "VCRT140.DLL|vcruntime140.dll")];
+/// The property recording the least runtime version, for `winget`.
+const RUNTIME_MIN_PROPERTY: &str = "OciVcRuntimeMin";
+
+/// As the winget package's publisher, as Warlock's and Koala's.
+const MANUFACTURER: &str = "Regulad";
+const PACKAGE: &str = "Regulad.OpenClockInject";
+const REPOSITORY: &str = "https://github.com/regulad/OpenClockInject";
+const DESCRIPTION: &str = "Stamps every video frame OBS Studio streams with the time OBS rendered it";
+const CABINET: &str = "openclockinject.cab";
+/// The custom actions' DLL, in the Binary table.
+const CUSTOM_ACTIONS: &str = "OciCustomActions";
+
+/// The repository.
+fn root() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    // Without the `\\?\` prefix canonicalize adds, which makecab can't read.
+    let root = root.canonicalize().unwrap_or(root);
+    PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"))
+}
+
+/// The plugin's locales, `data\locale\*.ini`: (name, source), en-US's first,
+/// the Locale component's key file. Anything else in `data` is refused, so
+/// that a new kind of file isn't left out unnoticed.
+fn locales(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let data = root.join("data");
+    for entry in std::fs::read_dir(&data)? {
+        let name = entry?.file_name();
+        if name != "locale" {
+            return Err(format!("{}: {name:?} isn't packaged (only locale is)", data.display()).into());
+        }
+    }
+    let mut ini: Vec<(String, PathBuf)> = Vec::new();
+    for entry in std::fs::read_dir(data.join("locale"))? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("a locale's name isn't text")?.to_string();
+        if !name.ends_with(".ini") {
+            return Err(format!("{}: isn't a locale", path.display()).into());
+        }
+        ini.push((name, path));
+    }
+    ini.sort_by_key(|(name, _)| (name != "en-US.ini", name.clone()));
+    if ini.first().is_none_or(|(name, _)| name != "en-US.ini") {
+        return Err("no data/locale/en-US.ini".into());
+    }
+    Ok(ini)
+}
+
+/// A File key from a file's name: Windows Installer's identifiers take no
+/// hyphens.
+fn file_key(file_name: &str) -> String {
+    file_name.replace('-', "_")
+}
+
+/// Every table, filled in. `version` is the package's ProductVersion, the
+/// plugin's; `runtime_min` the least Visual C++ runtime (`14.50`) the
+/// plugin needs; `license` the license page's RTF.
+fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, files: &[(Payload, u64)]) -> Vec<Table> {
+    let ui = ui::build(license);
+    let ui_properties = ui.properties();
+    let mut all = ui.into_tables();
+    let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: runtime_min.to_string() };
+
+    let mut property = schema::property();
+    // Set in the UI (FindRelatedProducts, AppSearch, the checkboxes), used
+    // by the elevated part.
+    let secure = format!("OLDERFOUND;NEWERFOUND;{OBS_FOUND};{FIX_CLOCK};{RESET_CLOCK}");
+    for (k, v) in [
+        (RUNTIME_MIN_PROPERTY, runtime_min),
+        ("ProductCode", product_code),
+        ("UpgradeCode", UPGRADE_CODE),
+        ("ProductName", "OpenClockInject"),
+        ("ProductVersion", version),
+        ("Manufacturer", MANUFACTURER),
+        ("ProductLanguage", "1033"),
+        ("ALLUSERS", "1"),
+        // ARPNOMODIFY is left unset, unlike Warlock's and Koala's: Settings'
+        // Modify opens Repair, which the plugin's clock warning points at.
+        ("ARPCOMMENTS", DESCRIPTION),
+        ("ARPURLINFOABOUT", REPOSITORY),
+        (FIX_CLOCK, "1"),
+        ("SecureCustomProperties", &secure),
+    ] {
+        property.row(vec![s(k), s(v)]);
+    }
+    for (k, v) in &ui_properties {
+        property.row(vec![s(k), s(v)]);
+    }
+    all.push(property);
+
+    // C:\ProgramData\obs-studio\plugins\openclockinject, and the template's
+    // layout under it. Short names only count where long names don't.
+    let mut directory = schema::directory();
+    for (dir, parent, name) in [
+        ("CommonAppDataFolder", "TARGETDIR", "."),
+        ("ObsStudio", "CommonAppDataFolder", "OBSSTUDI|obs-studio"),
+        ("ObsPlugins", "ObsStudio", "plugins"),
+        ("PLUGINDIR", "ObsPlugins", "OCI|openclockinject"),
+        ("Bin", "PLUGINDIR", "bin"),
+        ("Bin64", "Bin", "64bit"),
+        ("Data", "PLUGINDIR", "data"),
+        ("Locale", "Data", "locale"),
+    ] {
+        directory.row(vec![s(dir), s(parent), s(name)]);
+    }
+    directory.row(vec![s("TARGETDIR"), None, s("SourceDir")]);
+    all.push(directory);
+
+    let mut component = schema::component();
+    let components = [
+        ("Plugin", COMPONENT_PLUGIN, "Bin64", "openclockinject.dll"),
+        ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
+        ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
+    ];
+    for (name, guid, dir, key) in components {
+        component.row(vec![s(name), s(guid), s(dir), n(COMPONENT_64BIT), None, s(key)]);
+    }
+    all.push(component);
+
+    let mut feature = schema::feature();
+    feature.row(vec![s("OpenClockInject"), None, s("OpenClockInject"), s(DESCRIPTION), n(1), n(1), None, n(0)]);
+    all.push(feature);
+
+    let mut feature_components = schema::feature_components();
+    for (name, ..) in components {
+        feature_components.row(vec![s("OpenClockInject"), s(name)]);
+    }
+    all.push(feature_components);
+
+    all.push(file_table(files));
+    all.push(media_table(CABINET, files.len()));
+    // The custom actions' DLL; Database::binary adds its row.
+    all.push(schema::binary());
+
+    let mut custom_action = schema::custom_action();
+    let elevated = CA_DLL | CA_DEFERRED | CA_NO_IMPERSONATE;
+    for (action, kind) in [("CheckClock", CA_DLL), ("ApplyClock", elevated), ("ResetClock", elevated)] {
+        custom_action.row(vec![s(action), n(kind), s(CUSTOM_ACTIONS), s(action), None]);
+    }
+    all.push(custom_action);
+
+    let mut upgrade = schema::upgrade();
+    upgrade
+        // Up to and including this version: replaced.
+        .row(vec![
+            s(UPGRADE_CODE),
+            None,
+            s(version),
+            None,
+            n(UPGRADE_MIGRATE_FEATURES | UPGRADE_MAX_INCLUSIVE),
+            None,
+            s("OLDERFOUND"),
+        ])
+        // Newer: only noticed, to refuse the install.
+        .row(vec![s(UPGRADE_CODE), s(version), None, None, n(UPGRADE_ONLY_DETECT), None, s("NEWERFOUND")]);
+    all.push(upgrade);
+
+    // The Visual C++ runtime, by its DLL in System32; OBS, by `obs.dll`
+    // under the folder its installer records.
+    let mut search = Search::new();
+    runtime.search(&mut search);
+    let folder = LOCATOR_DIRECTORY | LOCATOR_64BIT;
+    search.registry("SigObsFolder", HKLM, r"SOFTWARE\OBS Studio", "", folder, &[]).file_under(
+        "SigObs",
+        "obs.dll",
+        Some(OBS_FLOOR),
+        "SigObsFolder",
+        r"bin\64bit",
+        &[OBS_FOUND],
+    );
+    all.extend(search.into_tables());
+
+    let (runtime_found, runtime_missing) = runtime.launch_condition("OpenClockInject");
+    let mut launch = schema::launch_condition();
+    launch
+        .row(vec![s("VersionNT64"), s("OpenClockInject needs 64-bit Windows.")])
+        .row(vec![s("NOT NEWERFOUND"), s("A newer version of OpenClockInject is already installed.")])
+        .row(vec![s(&runtime_found), s(&runtime_missing)])
+        // Not needed to repair or remove it.
+        .row(vec![
+            s(&format!("Installed OR {OBS_FOUND}")),
+            s(&format!(
+                "OpenClockInject needs OBS Studio {OBS_MIN} or later. Install it first (winget install \
+                 {OBS_PACKAGE}, or https://obsproject.com), then run this again."
+            )),
+        ]);
+    all.push(launch);
+
+    let ui_sequence: Vec<(&str, Option<&str>, i32)> = [
+        ("FindRelatedProducts", None, 25),
+        ("AppSearch", None, 50),
+        ("LaunchConditions", None, 100),
+        // After LaunchConditions, before the pages, which show what it found.
+        ("CheckClock", None, 150),
+        ("CostInitialize", None, 800),
+        ("FileCost", None, 900),
+        ("CostFinalize", None, 1000),
+        ("MigrateFeatureStates", None, 1200),
+        ("ExecuteAction", None, 1300),
+    ]
+    .into_iter()
+    .chain(fe_msi_kit::ui::sequence(ui::FIRST))
+    .collect();
+    all.push(sequence("InstallUISequence", &ui_sequence));
+    let apply = format!("{FIX_CLOCK} AND NOT REMOVE~=\"ALL\"");
+    // Not when an upgrade removes the old version.
+    let reset = format!("{RESET_CLOCK} AND REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE");
+    all.push(sequence(
+        "InstallExecuteSequence",
+        &[
+            ("FindRelatedProducts", None, 25),
+            ("AppSearch", None, 50),
+            ("LaunchConditions", None, 100),
+            ("ValidateProductID", None, 700),
+            ("CostInitialize", None, 800),
+            ("FileCost", None, 900),
+            ("CostFinalize", None, 1000),
+            ("MigrateFeatureStates", None, 1200),
+            ("InstallValidate", None, 1400),
+            ("InstallInitialize", None, 1500),
+            ("ProcessComponents", None, 1600),
+            ("UnpublishFeatures", None, 1800),
+            ("RemoveFiles", None, 3500),
+            ("RemoveFolders", None, 3600),
+            ("CreateFolders", None, 3700),
+            ("InstallFiles", None, 4000),
+            ("RegisterUser", None, 6000),
+            ("RegisterProduct", None, 6100),
+            ("PublishFeatures", None, 6300),
+            ("PublishProduct", None, 6400),
+            // The old version goes after the new is in, as Koala's does: a
+            // component both have keeps its files.
+            ("InstallExecute", None, 6500),
+            ("RemoveExistingProducts", None, 6550),
+            // Last, so that nothing after it can roll the install back
+            // (src/msi-ca.c).
+            ("ResetClock", Some(&reset), 6580),
+            ("ApplyClock", Some(&apply), 6590),
+            ("InstallFinalize", None, 6600),
+        ],
+    ));
+    all.push(sequence(
+        "AdminUISequence",
+        &[
+            ("CostInitialize", None, 800),
+            ("FileCost", None, 900),
+            ("CostFinalize", None, 1000),
+            ("ExecuteAction", None, 1300),
+        ],
+    ));
+    all.push(sequence(
+        "AdminExecuteSequence",
+        &[
+            ("CostInitialize", None, 800),
+            ("FileCost", None, 900),
+            ("CostFinalize", None, 1000),
+            ("InstallValidate", None, 1400),
+            ("InstallInitialize", None, 1500),
+            ("InstallAdminPackage", None, 3900),
+            ("InstallFiles", None, 4000),
+            ("InstallFinalize", None, 6600),
+        ],
+    ));
+    all.push(sequence(
+        "AdvtExecuteSequence",
+        &[
+            ("CostInitialize", None, 800),
+            ("CostFinalize", None, 1000),
+            ("InstallValidate", None, 1400),
+            ("InstallInitialize", None, 1500),
+            ("PublishFeatures", None, 6300),
+            ("PublishProduct", None, 6400),
+            ("InstallFinalize", None, 6600),
+        ],
+    ));
+    all
+}
+
+/// The ProductVersion of the plugin DLL at `plugin`: its version resource's
+/// first three numbers, which CMake writes from `buildspec.json`.
+fn version_of(plugin: &Path) -> Result<String> {
+    let (version, _) = file_version(plugin).ok_or_else(|| format!("{}: no version resource", plugin.display()))?;
+    let three: Vec<&str> = version.split('.').take(3).collect();
+    Ok(product_version(&three.join("."))?.to_string())
+}
+
+fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
+    let plugin = built.join("openclockinject.dll");
+    let custom_actions = built.join("openclockinject-msi-ca.dll");
+    let version = version_of(&plugin)?;
+    // The File key, the component, the `short|long` name, the source, and
+    // whether it's vital.
+    let mut payload = vec![
+        ("openclockinject.dll".to_string(), "Plugin", "OCI.DLL|openclockinject.dll".to_string(), plugin.clone(), true),
+        ("LICENSE.md".into(), "License", "LICENSE.MD|LICENSE.md".into(), root.join("LICENSE.md"), false),
+    ];
+    for (i, (name, source)) in locales(root)?.into_iter().enumerate() {
+        payload.push((file_key(&name), "Locale", format!("LOCALE{i}.INI|{name}"), source, true));
+    }
+    let files = with_sizes(payload.into_iter().map(|(key, component, name, source, vital)| Payload {
+        key,
+        component: component.to_string(),
+        name,
+        source,
+        vital,
+    }))?;
+
+    let runtime_min = runtime_min(&[&plugin])?;
+    let license = license::page(root)?;
+    let out = out.unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("msi")
+            .join(format!("OpenClockInject-{version}-x64.msi"))
+    });
+    // Absolute: Windows Installer's import refuses a relative path (161).
+    let out = std::path::absolute(out)?;
+    std::fs::create_dir_all(out.parent().ok_or("no folder for --out")?)?;
+
+    let product_code = new_guid()?;
+    let package_code = new_guid()?;
+    let db = Database::create(&out)?;
+    for t in tables(&version, &product_code, &runtime_min, &license, &files) {
+        db.import(&t)?;
+    }
+    db.cabinet(CABINET, &files)?;
+    db.binary(CUSTOM_ACTIONS, &custom_actions)?;
+    db.summary(&Summary {
+        subject: "OpenClockInject",
+        author: MANUFACTURER,
+        keywords: "Installer, OBS Studio, plugin, timestamps",
+        comments: "This installer database contains the logic and data required to install OpenClockInject.",
+        // x64, English.
+        template: "x64;1033",
+        package_code: &package_code,
+        application: "openclockinject-msi (Windows Installer API)",
+    })?;
+    db.commit()?;
+    println!(
+        "{} (OpenClockInject {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later)",
+        out.display()
+    );
+    Ok(())
+}
+
+/// Writes winget's three manifests (version, installer, default locale) for
+/// the package at `msi`, to be downloaded from `url`, into `out` (by default
+/// `installer/target/msi/winget/<version>`).
+fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
+    let p = package_properties(msi)?;
+    let get = |k: &str| p.get(k).map(String::as_str).ok_or_else(|| format!("{}: no {k} property", msi.display()));
+    let version = get("ProductVersion")?;
+    let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: get(RUNTIME_MIN_PROPERTY)?.to_string() };
+    let dependencies = [runtime.dependency(), Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
+    let manifest = Manifest {
+        package: PACKAGE,
+        name: "OpenClockInject",
+        generator: "openclockinject-msi",
+        license: "AGPL-3.0-or-later",
+        short_description: DESCRIPTION,
+        privacy_url: None,
+        dependencies_note: Some("OBS Studio, which loads the plugin, and the Visual C++ runtime it links to."),
+        dependencies: &dependencies,
+        // SemVer, which the ProductVersion is.
+        package_version: None,
+    };
+    let manifests = winget::manifests(&manifest, msi, &p, url)?;
+    let dir = out.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/msi/winget").join(version));
+    std::fs::create_dir_all(&dir)?;
+    for (name, text) in manifests {
+        std::fs::write(dir.join(&name), text)?;
+        println!("{}", dir.join(name).display());
+    }
+    Ok(())
+}
+
+const USAGE: &str = "usage: openclockinject-msi [--build-dir DIR] [--config NAME] [--out PATH]\n       \
+                     openclockinject-msi winget MSI --installer-url URL [--out DIR]";
+
+fn main() -> Result<()> {
+    let root = root();
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "winget") {
+        args.next();
+        let (mut msi, mut url, mut out) = (None, None, None);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--installer-url" => url = Some(args.next().ok_or("--installer-url needs a URL")?),
+                "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a folder")?)),
+                _ if msi.is_none() && !a.starts_with("--") => msi = Some(PathBuf::from(a)),
+                _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
+            }
+        }
+        let msi = msi.ok_or(USAGE)?;
+        let url = url.ok_or("--installer-url is needed: where winget will download the package from")?;
+        return winget(&msi, &url, out);
+    }
+    // The windows-x64 preset's folder and configuration (CMakePresets.json).
+    let (mut build_dir, mut config, mut out) = (root.join("build_x64"), "RelWithDebInfo".to_string(), None);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--build-dir" => build_dir = PathBuf::from(args.next().ok_or("--build-dir needs a folder")?),
+            "--config" => config = args.next().ok_or("--config needs a configuration")?,
+            "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
+            _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
+        }
+    }
+    build(&root, &build_dir.join(config), out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<Table> {
+        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", "{\\rtf1 x}", &[])
+    }
+
+    fn rows<'a>(all: &'a [Table], name: &str) -> &'a [Vec<fe_msi_kit::Cell>] {
+        &all.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no {name}")).rows
+    }
+
+    /// The custom actions name the properties as the package does.
+    #[test]
+    fn the_custom_actions_share_the_properties() {
+        let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
+        for p in [FIX_CLOCK, CLOCK_OK, CLOCK_POLICY] {
+            assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
+        }
+        let custom_action = rows(&all(), "CustomAction").to_vec();
+        for action in ["CheckClock", "ApplyClock", "ResetClock"] {
+            assert!(source.contains(&format!("__stdcall {action}(MSIHANDLE install)")), "no {action}");
+            assert!(custom_action.iter().any(|r| r[0] == s(action) && r[3] == s(action)), "{action}");
+        }
+    }
+
+    /// The clock is kept accurate by default, at install and repair, and
+    /// reset only when asked, on removal, never an upgrade's.
+    #[test]
+    fn the_clock_actions_run_when_asked() {
+        let all = all();
+        let property = rows(&all, "Property");
+        assert!(property.iter().any(|r| r[0] == s(FIX_CLOCK) && r[1] == s("1")));
+        assert!(!property.iter().any(|r| r[0] == s(RESET_CLOCK)));
+        let secure = property.iter().find(|r| r[0] == s("SecureCustomProperties")).unwrap();
+        for p in [FIX_CLOCK, RESET_CLOCK, OBS_FOUND] {
+            assert!(secure[1].as_deref().unwrap().split(';').any(|x| x == p), "{p} isn't secure");
+        }
+        let execute = rows(&all, "InstallExecuteSequence");
+        let at = |action: &str| execute.iter().find(|r| r[0] == s(action)).unwrap_or_else(|| panic!("no {action}"));
+        assert_eq!(at("ApplyClock")[1], Some(format!("{FIX_CLOCK} AND NOT REMOVE~=\"ALL\"")));
+        assert!(at("ResetClock")[1].as_deref().unwrap().contains("NOT UPGRADINGPRODUCTCODE"));
+        // The last actions before InstallFinalize.
+        let number = |action: &str| -> i32 { at(action)[2].as_deref().unwrap().parse().unwrap() };
+        let later: Vec<&str> = execute
+            .iter()
+            .filter(|r| r[2].as_deref().unwrap().parse::<i32>().unwrap() > number("RemoveExistingProducts"))
+            .map(|r| r[0].as_deref().unwrap())
+            .collect();
+        assert_eq!(later, ["ResetClock", "ApplyClock", "InstallFinalize"]);
+        // CheckClock runs before the pages, in the UI only.
+        let ui = rows(&all, "InstallUISequence");
+        let check = ui.iter().find(|r| r[0] == s("CheckClock")).unwrap();
+        let first = ui.iter().find(|r| r[0] == s(ui::FIRST)).unwrap();
+        assert!(check[2].as_deref().unwrap().parse::<i32>().unwrap() < first[2].as_deref().unwrap().parse().unwrap());
+        assert!(!execute.iter().any(|r| r[0] == s("CheckClock")));
+    }
+
+    /// OBS is found by its folder in the registry, then `obs.dll` under it;
+    /// without it, a fresh install stops.
+    #[test]
+    fn obs_is_required_to_install() {
+        let all = all();
+        let reg = rows(&all, "RegLocator");
+        let folder = reg.iter().find(|r| r[0] == s("SigObsFolder")).unwrap();
+        assert_eq!((folder[2].clone(), folder[3].clone()), (s(r"SOFTWARE\OBS Studio"), s("")));
+        let dr = rows(&all, "DrLocator").iter().find(|r| r[0] == s("SigObs")).unwrap().clone();
+        assert_eq!(dr[1..3], [s("SigObsFolder"), s(r"bin\64bit")]);
+        let launch = rows(&all, "LaunchCondition");
+        assert!(launch.iter().any(|r| r[0] == Some(format!("Installed OR {OBS_FOUND}"))));
+    }
+
+    /// Every component is the feature's.
+    #[test]
+    fn every_component_is_installed() {
+        let all = all();
+        let components: Vec<&str> = rows(&all, "Component").iter().map(|r| r[0].as_deref().unwrap()).collect();
+        let featured: Vec<&str> = rows(&all, "FeatureComponents").iter().map(|r| r[1].as_deref().unwrap()).collect();
+        assert_eq!(components, featured);
+    }
+
+    /// The repository's locales: en-US's first, and nothing else in `data`.
+    #[test]
+    fn the_locales_are_packaged() {
+        let ini = locales(&root()).unwrap();
+        assert_eq!(ini[0].0, "en-US.ini");
+        assert_eq!(file_key(&ini[0].0), "en_US.ini");
+    }
+}

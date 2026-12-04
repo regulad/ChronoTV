@@ -5,6 +5,7 @@
 !/.github
 !/cmake
 !/data
+!/installer
 !/src
 !/test
 !/.vscode
@@ -24,6 +25,9 @@
 # Of the editor settings, only the project's LanguageTool dictionary.
 /.vscode/*
 !/.vscode/ltex.dictionary.en-US.txt
+
+# The installer's build output, the MSI among it.
+/installer/target
 
 # Lock files
 *.lock.json
