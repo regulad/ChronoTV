@@ -174,10 +174,20 @@ a breaking change (see [Versioning](#versioning)).
   -bsf:v trace_headers -f null -`) prints each SEI's UUID and payload bytes
   with its packet's PTS.
 - FFmpeg's HEVC SEI parser reads `time_code` (`libavcodec/hevc/sei.c`).
+- The relay's own reader: `misb.FromAccessUnit` in `regulad/srtrelay`'s
+  `misb/misb.go`.
 
 ## Where things are
 
 - `src/` is the plugin's code, in C, like libobs and the code it reuses.
+  `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
+  the status byte and the `time_code`) don't use libobs. They build as a
+  static library, `openclockinject-bitstream`, which the plugin and the
+  tests link.
+- `test/` holds the tests, which run without OBS. `unit.c` checks what is
+  written against fixed bytes. `check-ffmpeg.ps1` encodes H.264 and HEVC
+  with B-frames, stamps them with `stamp-file.c`, and reads every stamp back
+  through FFmpeg's `trace_headers`.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:
@@ -188,7 +198,8 @@ a breaking change (see [Versioning](#versioning)).
     where the template pins Visual Studio 2022 and SDK 10.0.22621. OBS's
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
-  - `CMakeLists.txt` compiles the plugin with `/arch:AVX2` (see
+  - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
+    `openclockinject-bitstream` library and the `ENABLE_TESTS` option (see
     [Building](#building));
   - the placeholder license headers in `src/` are gone;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
@@ -222,6 +233,10 @@ a breaking change (see [Versioning](#versioning)).
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
   builds libobs and `obs-frontend-api` from OBS's sources there.
+- Tests: configure with `-DENABLE_TESTS=ON` (off by default), build, then
+  `ctest --test-dir build_x64 -C RelWithDebInfo`. The FFmpeg check needs
+  PowerShell 7, and FFmpeg with libx264 and libx265 on `PATH`; without
+  FFmpeg, CTest reports it as skipped.
 - The plugin is compiled for x86-64-v3, with `/arch:AVX2`. MSVC has no
   switch named for x86-64-v3, and `/arch:AVX2` is its nearest level: AVX2
   and FMA, and BMI where the compiler chooses (Microsoft's `/arch (x64)`
@@ -243,8 +258,8 @@ version.
 ## Commits
 
 Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
-changed: `sei`, `plugin`, `cmake`, `buildspec`, `pre-commit`, `github` for
-`.github/`, `agents` for this file, or `readme`.
+changed: `sei`, `plugin`, `test`, `cmake`, `buildspec`, `pre-commit`,
+`github` for `.github/`, `agents` for this file, or `readme`.
 
 ## License
 

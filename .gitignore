@@ -6,6 +6,7 @@
 !/cmake
 !/data
 !/src
+!/test
 !/.vscode
 !.clang-format
 !.gersemirc

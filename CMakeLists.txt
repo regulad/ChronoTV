@@ -6,6 +6,7 @@ project(${_name} VERSION ${_version})
 
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" OFF)
+option(ENABLE_TESTS "Build the tests in test/, which run without OBS" OFF)
 
 include(compilerconfig)
 
@@ -39,6 +40,17 @@ if(ENABLE_QT)
   )
 endif()
 
+# The bitstream and the time code don't depend on libobs, so the tests build
+# them without OBS.
+add_library(openclockinject-bitstream STATIC src/bitstream.c src/timestamp.c)
+target_include_directories(openclockinject-bitstream PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-bitstream)
+
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+if(ENABLE_TESTS)
+  enable_testing()
+  add_subdirectory(test)
+endif()
