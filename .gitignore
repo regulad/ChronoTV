@@ -2,6 +2,7 @@
 # ignored except what is listed here.
 /*
 
+!/.github
 !/cmake
 !/data
 !/src

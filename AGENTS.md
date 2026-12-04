@@ -169,6 +169,9 @@ a breaking change (see [Versioning](#versioning)).
   `git-conventional-commits.yaml` (the hook requires it there).
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
+- `.github/` is this project's own, not the template's: `settings.yml`
+  holds the repository's description and topics for the Settings app, which
+  takes everything else from `regulad/.github` (`_extends`).
 
 ## Building
 
@@ -206,8 +209,8 @@ version.
 ## Commits
 
 Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
-changed: `sei`, `plugin`, `cmake`, `buildspec`, `pre-commit`, `agents` for
-this file, or `readme`.
+changed: `sei`, `plugin`, `cmake`, `buildspec`, `pre-commit`, `github` for
+`.github/`, `agents` for this file, or `readme`.
 
 ## License
 
