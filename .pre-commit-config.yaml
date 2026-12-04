@@ -48,6 +48,34 @@ repos:
     rev: 400067aed447b6ab8ab6fe05cb05552fef7417e8  # frozen: 0.21.0
     hooks:
       - id: gersemi
+  # The installer's builder, a Rust crate in installer/, as Koala's and
+  # Warlock's hooks check theirs. Needs on PATH: cargo with its fmt and clippy
+  # subcommands, and cargo-deny.
+  - repo: local
+    hooks:
+      # Formats in place (installer/rustfmt.toml); a commit that needed it
+      # fails once, with the changes left to stage.
+      - id: cargo-fmt
+        name: cargo fmt (installer)
+        entry: cargo fmt --manifest-path installer/Cargo.toml
+        language: system
+        files: '^installer/(.*\.rs|rustfmt\.toml)$'
+        pass_filenames: false
+      - id: cargo-clippy
+        name: cargo clippy (installer)
+        entry: cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+        language: system
+        files: '^installer/(.*\.rs|Cargo\.(toml|lock))$'
+        pass_filenames: false
+      # Dependencies: licenses against the AGPL's, RustSec advisories, banned
+      # crates and sources (installer/deny.toml). Fetches the advisory
+      # database, so it needs the network.
+      - id: cargo-deny
+        name: cargo deny (installer)
+        entry: cargo deny --manifest-path installer/Cargo.toml check
+        language: system
+        files: '^installer/(Cargo\.(toml|lock)|deny\.toml)$'
+        pass_filenames: false
   # A TODO or FIXME names its GitHub issue, as TODO(#123). Markdown and this
   # file use the words without being sentinels.
   - repo: local
