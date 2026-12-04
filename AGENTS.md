@@ -1,8 +1,8 @@
 # Agent notes for `regulad/OpenClockInject`
 
 OpenClockInject is an OBS Studio plugin. It stamps every video frame that OBS
-streams with the UTC wall-clock time at which OBS rendered it, inside the
-H.264 or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
+streams with the wall-clock time at which OBS rendered it, inside the H.264
+or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
 stamps to line up streams from separate OBS machines.
 
 ## Scope
@@ -31,22 +31,45 @@ a breaking change (see [Versioning](#versioning)).
   - H.264 UUID: the ASCII bytes `MISPmicrosectime`.
   - HEVC UUID: `a8687dd4-d759-3758-a5ce-f0338b6545f1` (the microseconds
     variant; ST 0604 also defines a nanoseconds one, which we don't emit).
-  - Payload, 12 bytes: a status byte, then the time as microseconds since
-    1970-01-01 UTC, 64-bit big-endian, with a `0xFF` byte after every two
-    bytes to prevent start-code emulation.
+  - Payload, 12 bytes: a status byte, then MISP time in microseconds,
+    64-bit big-endian, with a `0xFF` byte after every two bytes to prevent
+    start-code emulation.
+  - MISP time is TAI - 8.000082 s: SI microseconds since 1970-01-01, without
+    leap seconds (ST 0603.5, section 6, as `misb-rs` cites it). It runs
+    (TAI - UTC) - 8.000082 s ahead of POSIX time: 28.999918 s since
+    2017-01-01, when TAI - UTC became 37 s. ST 0604.3 cites ST 0603.2,
+    whose time reference was UTC, which is why some writers, `strand-braid`
+    among them, put POSIX time here. The current ST 0603 replaced it, and
+    the relay follows the current one.
+  - The status byte is ST 0603's Precision Time Stamp Status:
+    - Bit 7, lock: set, for "lock unknown." The plugin doesn't query
+      whether Windows' clock is synchronized.
+    - Bit 6, discontinuity: set on the first frame after re-pairing (see
+      [What the time means](#what-the-time-means)) moves the clock offset
+      by more than 1 ms, and clear otherwise.
+    - Bit 5, reverse: set with bit 6 when the offset moved backward.
+    - Bits 4-0: reserved, set to 1.
+
+    So `0x9F` normally, `0xDF` after a forward step and `0xFF` after a
+    backward one. 1 ms is above the jitter of re-pairing and NTP's slewing,
+    and below the 50 ms at which the relay corrects a stream. The relay
+    reads only bit 6.
   - The UUIDs and layout are taken from GStreamer's parser,
     `gst_video_sei_user_data_unregistered_parse_precision_time_stamp` in
     `gst-libs/gst/video/video-sei.c` (with the UUIDs in `video-sei.h`), and
-    from ST 0604.4. The ST 0604.6 text hasn't been read: NGA's registry
-    refused connections and the mirrors found were dead.
+    from ST 0604.3's text (Table 2), extracted from its PDF. ST 0604.4 was
+    seen only through a search result quoting its requirement 0604.4-12,
+    which agrees. The texts of ST 0604.6 and ST 0603.5 haven't been read:
+    NGA's registry refused connections and the mirrors found were dead.
   - The SEI doesn't depend on the SPS, so no SPS or VUI flag needs to be
     set. (H.264's own timecode, in the `pic_timing` SEI, would need
     `pic_struct_present_flag` set in the SPS, which a plugin can't change
     after the encoder.)
 - **Secondary, HEVC only: the `time_code` SEI** (`payloadType` 136, H.265
-  D.2.27), derived from the same timestamp, for tools that display
-  timecode. Its time of day is UTC. It's a label for people, frame-quantized
-  and without a date; the relay syncs on ST 0604.
+  D.2.27), for tools that display timecode. It carries the same instant as
+  a UTC time of day, derived from UTC, not from the MISP value. It's a label
+  for people, frame-quantized and without a date; the relay syncs on
+  ST 0604.
 
 ### What the time means
 
@@ -60,6 +83,12 @@ a breaking change (see [Versioning](#versioning)).
   reading once per process (`libobs/util/platform.c`,
   `init_timespec_offset`), so it drifts from a disciplined system clock as
   the process runs, and isn't used.
+- From UTC, the plugin gets MISP time by adding (TAI - UTC) - 8.000082 s.
+  TAI - UTC is a constant in the plugin: 37 s, from IERS Bulletin C 72
+  (2026-07-06), which announced no leap second for the end of 2026. A new
+  leap second needs a release. Until then the stamps are 1 s off, which the
+  relay's +/-10 s clock check tolerates, and alignment between streams
+  isn't affected.
 - How close two machines agree is set by how well each one's clock is
   synchronized (NTP, PTP), not by the plugin.
 
@@ -138,7 +167,12 @@ a breaking change (see [Versioning](#versioning)).
   decodes.
 - `strawlab/strand-braid` (Apache-2.0): `show-timestamps
   --timestamp-source misp-microsectime` prints H.264 `MISPmicrosectime`
-  stamps.
+  stamps. It reads them as POSIX time, as its own writer
+  (`timestamp_to_sei_payload` in `media-utils/mp4-writer/src/lib.rs`)
+  writes them, so it shows ours 28.999918 s late.
+- FFmpeg's `trace_headers` bitstream filter (`ffmpeg -i out.ts -c copy
+  -bsf:v trace_headers -f null -`) prints each SEI's UUID and payload bytes
+  with its packet's PTS.
 - FFmpeg's HEVC SEI parser reads `time_code` (`libavcodec/hevc/sei.c`).
 
 ## Where things are

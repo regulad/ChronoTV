@@ -1,8 +1,8 @@
 # OpenClockInject
 
-An OBS Studio plugin that stamps every video frame OBS streams with the UTC
-time OBS rendered it, as a MISB ST 0604 Precision Time Stamp in the H.264 or
-HEVC bitstream. A receiver can then line up streams from separate OBS
+An OBS Studio plugin that stamps every video frame OBS streams with the
+wall-clock time OBS rendered it, as a MISB ST 0604 Precision Time Stamp in the
+H.264 or HEVC bitstream. A receiver can then line up streams from separate OBS
 machines by time.
 
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
