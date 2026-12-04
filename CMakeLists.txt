@@ -8,6 +8,11 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" OFF)
 
 include(compilerconfig)
+
+# x86-64-v3, for every target here, including the plugin-support library that
+# helpers creates. MSVC has no switch by that name; /arch:AVX2 is its nearest.
+add_compile_options($<$<C_COMPILER_ID:MSVC>:/arch:AVX2>)
+
 include(defaults)
 include(helpers)
 

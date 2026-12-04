@@ -1,4 +1,5 @@
 bitstream
+Celeron
 gersemi
 GStreamer
 libavcodec

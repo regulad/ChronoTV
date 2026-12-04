@@ -11,10 +11,11 @@ stamps to line up streams from separate OBS machines.
   but isn't supported or tested.
 - **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
   offer it.
-- **Platform: Windows x64 only.** OBS 31.0 has no Windows Arm64 build: the
-  obs-deps its `buildspec.json` pins exist for x64 and x86 only. The
-  template's macOS and Ubuntu build files stay, so the template can still be
-  updated from upstream, but nothing is built or tested there.
+- **Platform: Windows 11 on x64 only, at the x86-64-v3 level** (see
+  [Building](#building)). OBS 31.0 has no Windows Arm64 build: the obs-deps
+  its `buildspec.json` pins exist for x64 and x86 only. The template's macOS
+  and Ubuntu build files stay, so the template can still be updated from
+  upstream, but nothing is built or tested there.
 - **Minimum OBS: 31.0.0,** the first release with the two APIs the plugin
   is built on (see [The hook](#the-hook)). The build pins 31.0.0 so that
   nothing newer creeps in.
@@ -153,6 +154,8 @@ a breaking change (see [Versioning](#versioning)).
     where the template pins Visual Studio 2022 and SDK 10.0.22621. OBS's
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
+  - `CMakeLists.txt` compiles the plugin with `/arch:AVX2` (see
+    [Building](#building));
   - the placeholder license headers in `src/` are gone;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
     Pre-commit runs the formatters instead.
@@ -182,6 +185,13 @@ a breaking change (see [Versioning](#versioning)).
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
   builds libobs and `obs-frontend-api` from OBS's sources there.
+- The plugin is compiled for x86-64-v3, with `/arch:AVX2`. MSVC has no
+  switch named for x86-64-v3, and `/arch:AVX2` is its nearest level: AVX2
+  and FMA, and BMI where the compiler chooses (Microsoft's `/arch (x64)`
+  reference). Not every CPU that Windows 11 supports has AVX2: some Intel
+  Celeron and Pentium models on its list lack it, such as Gemini Lake's
+  Celeron N4000. On such a CPU the plugin can crash OBS with an illegal
+  instruction; nothing checks for AVX2 before it runs.
 - Formatters, at the versions OBS's own tooling requires: clang-format
   19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
   other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).

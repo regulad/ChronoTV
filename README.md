@@ -7,7 +7,9 @@ machines by time.
 
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
 - H.264 and HEVC.
-- OBS Studio 31.0 or later, on Windows (x64).
+- OBS Studio 31.0 or later, on Windows 11 (x64), on a CPU with AVX2
+  (x86-64-v3). Most CPUs that Windows 11 supports have it, but some Intel
+  Celeron and Pentium models don't.
 
 It's in early development: nothing is implemented yet.
 
