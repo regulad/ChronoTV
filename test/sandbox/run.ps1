@@ -9,9 +9,10 @@
 # In each sandbox, setup.ps1 installs the Visual C++ runtime, OBS and the MSI
 # as SYSTEM, and seeds OBS's settings; stream.ps1 streams over SRT to FFmpeg
 # as the sandbox's user; then analyze.ps1 reads every stamp back, here on the
-# host. It exits 1 unless every version passes, and leaves what each run
-# kept (the capture, OBS's logs, the MSI's log, screenshots) in a temporary
-# folder, whose path it prints.
+# host. Both scripts in the sandbox set DO_NOT_TRACK, so that a release's MSI
+# reports nothing to Sentry. It exits 1 unless every version passes, and
+# leaves what each run kept (the capture, OBS's logs, the MSI's log,
+# screenshots) in a temporary folder, whose path it prints.
 #
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);
@@ -106,7 +107,7 @@ function Test-Obs($installer, [string] $out) {
         wsb exec --id $id -r System -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\setup.ps1 -Obs $($installer.File) -Msi $(Split-Path $Msi -Leaf)" | Out-Null
         if (-not (Wait-File "$out\setup.done" 12)) { throw 'Setup never finished.' }
         Get-Content "$out\setup.txt" |
-            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec) |CheckProcessor|problems:|clock passed|setup finished|FAILED' |
+            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec) |CheckProcessor|diagnostics$|problems:|clock passed|setup finished|FAILED' |
             Out-Host
         if (Select-String -Path "$out\setup.txt" -Pattern '^FAILED' -Quiet) { return $false }
 

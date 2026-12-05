@@ -1,8 +1,8 @@
 # run.ps1's setup, as SYSTEM in Windows Sandbox (Windows PowerShell 5.1).
-# Turns Smart App Control off, installs the Visual C++ runtime, OBS and
-# OpenClockInject's MSI, waits for the clock to pass the plugin's check, and
-# seeds OBS's settings for the sandbox's user: an SRT stream to a local
-# listener, x264, no wizard.
+# Turns Smart App Control off, sets DO_NOT_TRACK, installs the Visual C++
+# runtime, OBS and OpenClockInject's MSI, waits for the clock to pass the
+# plugin's check, and seeds OBS's settings for the sandbox's user: an SRT
+# stream to a local listener, x264, no wizard.
 param(
     # The file names of OBS's installer, in C:\dl, and of the MSI, in C:\msi.
     [Parameter(Mandatory)] [string] $Obs,
@@ -19,6 +19,15 @@ try {
     & CiTool.exe -r | Out-Null
     "CiTool exit $LASTEXITCODE"
 
+    # A release's MSI has Sentry's DSNs built in, and the test reports
+    # nothing: DO_NOT_TRACK for the installer's custom actions, in Windows
+    # Installer's service's environment, which it reads as it starts (so
+    # before the Visual C++ runtime's installer starts it), and in the
+    # machine's. stream.ps1 sets it for OBS.
+    Stop-Service msiserver
+    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\msiserver' -Name Environment -Value @('DO_NOT_TRACK=1') -Type MultiString
+    [Environment]::SetEnvironmentVariable('DO_NOT_TRACK', '1', 'Machine')
+
     $p = Start-Process C:\dl\vc_redist.x64.exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
     "vc_redist exit $($p.ExitCode)"
     $p = Start-Process "C:\dl\$Obs" -ArgumentList '/S' -Wait -PassThru
@@ -29,7 +38,7 @@ try {
     $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\msi\$Msi`"", '/qn', '/l*v', "`"$out\msi.log`"" -Wait -PassThru
     "msiexec exit $($p.ExitCode)"
     if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
-    Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: ' | ForEach-Object { $_.Line }
+    Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
     Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\openclockinject' | ForEach-Object { $_.FullName }
 
     # Until the clock passes, the plugin shows a modal warning as OBS starts.
