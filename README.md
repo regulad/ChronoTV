@@ -7,11 +7,18 @@ machines by time.
 
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
 - H.264 and HEVC.
-- OBS Studio 31.0 or later, on Windows 11 (x64), on a CPU with AVX2
-  (x86-64-v3). Most CPUs that Windows 11 supports have it, but some Intel
-  Celeron and Pentium models don't.
 
 It's in early development, and has no release yet.
+
+## Requirements
+
+- **An x86-64 PC whose processor has AVX2** (the x86-64-v3 level). Most
+  processors that Windows 11 supports have it, but some Intel Celeron and
+  Pentium models don't, and the installer won't install on those. PCs with
+  Arm processors aren't supported, even running OBS's x64 build under
+  emulation.
+- **Windows 11.**
+- **OBS Studio 31.0 or later,** its x64 build.
 
 ## Privacy
 

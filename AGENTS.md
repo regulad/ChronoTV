@@ -12,8 +12,12 @@ stamps to line up streams from separate OBS machines.
 - **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
   offer it.
 - **Platform: Windows 11 on x64 only, at the x86-64-v3 level** (see
-  [Building](#building)). OBS 31.0 has no Windows Arm64 build: the obs-deps
-  its `buildspec.json` pins exist for x64 and x86 only. The template's macOS
+  [Building](#building)), which the README states as a requirement: an
+  x86-64 PC whose processor has AVX2. Arm64 is out of scope, as Parker
+  decided (2026-12-05), and so is OBS's x64 build under emulation on an Arm
+  PC. OBS 31.0 has no Windows Arm64 build (the obs-deps its
+  `buildspec.json` pins exist for x64 and x86 only); 31.1.0, 32 and 33
+  have one. The template's macOS
   and Ubuntu build files stay, so the template can still be updated from
   upstream, but nothing is built or tested there.
 - **Minimum OBS: 31.0.0,** the first release with the two APIs the plugin
