@@ -421,7 +421,9 @@ a breaking change (see [Versioning](#versioning)).
   verdicts.
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
   `stamp-file.c`, and reads every stamp back through FFmpeg's
-  `trace_headers`. `timesync-probe.c` prints what the clock check reads on
+  `trace_headers`, with `read-stamps.ps1`, which the release test's
+  `sandbox/analyze.ps1` reads H.264 and HEVC stamps with too.
+  `timesync-probe.c` prints what the clock check reads on
   the computer it runs on. `diagnostics.c` runs the diagnostics through
   sentry-native with its own transport, which keeps what would be sent, and checks
   that the host's handlers stay, that a crash is reported, and that nothing
