@@ -320,9 +320,11 @@ a breaking change (see [Versioning](#versioning)).
   the submodule's files as the package is built (`installer/src/notices.rs`)
   and installed as `THIRD-PARTY-NOTICES.txt`. Updating sentry-native means
   reading its `CMakeLists.txt` again for what it compiles in.
-- **Updated by hand,** not by Dependabot: its `gitsubmodule` ecosystem
-  follows the submodule's branch, sentry-native's `master`, not its
-  releases, and an update needs the reading above. Pin a release's commit.
+- **Dependabot proposes its releases,** two weeks after each: its
+  `gitsubmodule` ecosystem moves a submodule to the newest SemVer tag on its
+  branch, sentry-native's `master`, where its releases are tagged
+  (`dependabot/dependabot-core#13052`). Its 1.0 betas are on another branch
+  (2026-12-05). Merging one needs the reading above.
 
 ## Prior art
 
@@ -541,11 +543,11 @@ a breaking change (see [Versioning](#versioning)).
   OBS and builds libobs and `obs-frontend-api` again on every fresh
   configure. Restoring it and configuring took 53 to 54 seconds, against 67
   to 98 without it (six runs, 2026-12-04).
-- `.github/dependabot.yml` updates the installer's crates, the actions, and
-  the hooks weekly, after two weeks, as Koala's and Warlock's does. What
-  `buildspec.json` pins and the tools the workflows download by hash are
-  moved by hand, and so are clang-format and gersemi, which follow OBS's
-  tooling, and sentry-native (see [Diagnostics](#diagnostics)).
+- `.github/dependabot.yml` updates the installer's crates, the actions, the
+  hooks and sentry-native (see [Diagnostics](#diagnostics)) weekly, after
+  two weeks, as Koala's and Warlock's does. What `buildspec.json` pins and
+  the tools the workflows download by hash are moved by hand, and so are
+  clang-format and gersemi, which follow OBS's tooling.
 
 ## Versioning
 

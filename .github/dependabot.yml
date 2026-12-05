@@ -2,16 +2,14 @@
 # Koala's and Warlock's does:
 #   * the installer's crates (installer/Cargo.toml, Cargo.lock);
 #   * the GitHub Actions in .github/workflows/;
-#   * the pre-commit hooks' revisions (.pre-commit-config.yaml).
+#   * the pre-commit hooks' revisions (.pre-commit-config.yaml);
+#   * sentry-native, the submodule in third_party/ (below).
 #
 # Not what buildspec.json pins: OBS 31.0.0 is the minimum the plugin
 # supports, and obs-deps and Qt are the ones that release pins (AGENTS.md,
 # "Building"). Nor the formatters, which follow OBS's tooling (below), or
 # the tools the workflows download by their SHA-256 (cargo-deny and FFmpeg
-# in check.yml, sentry-cli in build.yml). Nor sentry-native
-# (third_party/sentry-native): the gitsubmodule ecosystem would follow its
-# master branch, not its releases, and an update needs reading what it
-# changes (AGENTS.md, "Diagnostics"). Those are moved by hand.
+# in check.yml, sentry-cli in build.yml). Those are moved by hand.
 #
 # Each ecosystem gets one PR a week, on Monday morning, grouping its minor and
 # patch updates; each major comes on its own. An update waits until its
@@ -75,3 +73,21 @@ updates:
       # 0.21.0. Dependabot names a hook by its repository's URL.
       - dependency-name: https://github.com/pre-commit/mirrors-clang-format
       - dependency-name: https://github.com/BlankSpruce/gersemi
+
+  # A submodule moves to the newest SemVer tag on its branch, if one is newer
+  # than its commit (dependabot/dependabot-core#13052, deployed 2026-02-17):
+  # here sentry-native's master, where its releases are tagged, and not its
+  # 1.0 betas, which are on another branch (2026-12-05). An update needs the
+  # reading AGENTS.md's "Diagnostics" asks for; test/diagnostics.c checks
+  # that the host's handlers stay.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
