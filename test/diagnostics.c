@@ -8,6 +8,7 @@
  *   SIGABRT handler and error mode as they were;
  * - a crash inside an entry point's __except goes on to the handler above
  *   it, and the next start sends it, with the module that crashed;
+ * - a stream's encoder and codec are on its errors, and gone after it;
  * - nothing identifying leaves: neither this computer's name, nor the
  *   user's, nor the SDK's installation ID, nor any module's folder, nor an
  *   organization's time server.
@@ -111,6 +112,28 @@ static bool contains_ignoring_case(const char *haystack, const char *needle)
 	return false;
 }
 
+/* Whether the line of what was sent that holds needle, one item's payload,
+ * also holds other. */
+static bool on_the_line_of(const char *needle, const char *other)
+{
+	const char *at = sent ? strstr(sent, needle) : NULL;
+	const char *start = at;
+	const char *end;
+	const size_t n = strlen(other);
+
+	if (!at)
+		return false;
+	while (start > sent && start[-1] != '\n')
+		start--;
+	end = strchr(at, '\n');
+	if (!end)
+		end = at + strlen(at);
+	for (const char *p = start; p + n <= end; p++)
+		if (strncmp(p, other, n) == 0)
+			return true;
+	return false;
+}
+
 /* The handlers are as the test set them: the filter, the SIGABRT handler
  * and the error mode. */
 static void check_handlers(const char *when, UINT mode)
@@ -203,11 +226,17 @@ int wmain(int argc, wchar_t **argv)
 	wcscpy_s(clock.ntp_server, _countof(clock.ntp_server),
 		 L"time.windows.com,0x9 ntp.corp.example.org,0x1 192.0.2.7,0x9");
 	oci_diagnostics_clock(&clock, true);
+	/* As plugin-main.c does for a stream, from its first packet to its end. */
+	oci_diagnostics_tag("encoder", "jim_nvenc");
+	oci_diagnostics_tag("codec", "h264");
 	oci_diagnostics_error("writing a video packet's stamp failed");
 	stream = oci_diagnostics_begin("stream", "obs.stream");
 	CHECK(stream != NULL, "no transaction");
 	oci_diagnostics_data(stream, "frames.stamped", sentry_value_new_uint64(1800));
 	oci_diagnostics_end(stream, SENTRY_SPAN_STATUS_OK);
+	oci_diagnostics_untag("encoder");
+	oci_diagnostics_untag("codec");
+	oci_diagnostics_error("after the stream");
 
 	CHECK(crash_reaches_the_handler_above(), "the crash stopped at the entry point");
 	oci_diagnostics_stop();
@@ -224,6 +253,12 @@ int wmain(int argc, wchar_t **argv)
 	CHECK(sent && strstr(sent, "\"id\":\"anonymous\""), "the fixed user");
 	CHECK(sent && strstr(sent, "\"did\":\"anonymous\""), "the session's user");
 	CHECK(sent && strstr(sent, "writing a video packet's stamp failed"), "the error");
+	CHECK(on_the_line_of("writing a video packet's stamp failed", "\"encoder\":\"jim_nvenc\"") &&
+		      on_the_line_of("writing a video packet's stamp failed", "\"codec\":\"h264\""),
+	      "the stream's encoder and codec on its error");
+	CHECK(sent && strstr(sent, "after the stream") && !on_the_line_of("after the stream", "jim_nvenc") &&
+		      !on_the_line_of("after the stream", "\"codec\""),
+	      "an encoder or codec left on an error after the stream");
 	CHECK(sent && strstr(sent, "without its render time"), "the warning before it");
 	CHECK(sent && strstr(sent, "\"transaction\":\"stream\""), "the stream's transaction");
 	CHECK(sent && strstr(sent, "\"ntp_server\":\"time.windows.com,0x9 other other\""), "the redacted servers");

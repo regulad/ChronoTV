@@ -81,6 +81,9 @@ void oci_diagnostics_error(const char *text);
 /* A tag on every event that follows. */
 void oci_diagnostics_tag(const char *key, const char *value);
 
+/* Takes key's tag off the events that follow. */
+void oci_diagnostics_untag(const char *key);
+
 /* The clock as the check read it, as the "clock" context and tags: where the
  * time comes from only as the public services' names, or "other"
  * (oci_timesync_ntp_server_redacted()). */

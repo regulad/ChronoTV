@@ -324,8 +324,9 @@ a breaking change (see [Versioning](#versioning)).
   - the plugin: a session for each run of OBS; a `stream` transaction
     (`obs.stream`) for each stream, with its counts (`finish_transaction()`
     in `src/plugin-main.c`); its faults as errors, other trouble as
-    breadcrumbs; and the clock's state as a context
-    (`src/timesync-warning.c`);
+    breadcrumbs; the stream's encoder and codec as tags, from its first
+    packet until it's unhooked, so that its errors name them; and the
+    clock's state as a context (`src/timesync-warning.c`);
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
     (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full

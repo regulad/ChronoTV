@@ -115,6 +115,10 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 
 		strncpy_s(hook->encoder, sizeof(hook->encoder), id ? id : "unknown", _TRUNCATE);
 		strncpy_s(hook->codec, sizeof(hook->codec), codec_name ? codec_name : "unknown", _TRUNCATE);
+		/* Before any error of the stream's, so that each names them, until
+		 * unhook() takes them off. Once a stream: setting a tag allocates. */
+		oci_diagnostics_tag("encoder", hook->encoder);
+		oci_diagnostics_tag("codec", hook->codec);
 	}
 
 	if (!packet_codec(pkt, &codec, &name)) {
@@ -265,6 +269,8 @@ static void unhook(void)
 	obs_log(LOG_INFO, "stopped stamping output '%s': %llu frames stamped", obs_output_get_name(current->output),
 		(unsigned long long)current->stamped);
 	finish_transaction(current);
+	oci_diagnostics_untag("encoder");
+	oci_diagnostics_untag("codec");
 	obs_output_release(current->output);
 	bfree(current);
 	current = NULL;

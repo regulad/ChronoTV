@@ -381,6 +381,12 @@ void oci_diagnostics_tag(const char *key, const char *value)
 		sentry_set_tag(key, value);
 }
 
+void oci_diagnostics_untag(const char *key)
+{
+	if (running)
+		sentry_remove_tag(key);
+}
+
 /* The names of enum oci_timesync_problem's bits, in order. */
 static const char *const PROBLEMS[] = {"not-steered", "not-automatic", "triggered", "poll-too-long"};
 
