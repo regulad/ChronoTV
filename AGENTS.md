@@ -34,7 +34,8 @@ stamps to line up streams from separate OBS machines.
     (`libobs/obs-encoder.h`), and the frontend events' numbers, since new
     events are appended (`420f9e5490`).
   - Before a release, it's loaded and stamps a stream in OBS 31.0 and in
-    the newest OBS.
+    the newest OBS: `test/sandbox/run.ps1` installs the MSI in a fresh
+    Windows Sandbox for each, streams over SRT, and reads every stamp back.
 
 ## The bitstream contract
 
@@ -414,8 +415,9 @@ a breaking change (see [Versioning](#versioning)).
   theirs. The installer shows it on its Privacy page, installs it beside the
   plugin, and links it from winget's manifests as of the tag. A change to
   what's collected changes it in the same commit, with its effective date.
-- `test/` holds the tests, which run without OBS. `unit.c` checks what is
-  written against fixed bytes, and the clock check's verdicts.
+- `test/` holds the tests. The ones CTest runs work without OBS. `unit.c`
+  checks what is written against fixed bytes, and the clock check's
+  verdicts.
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
   `stamp-file.c`, and reads every stamp back through FFmpeg's
   `trace_headers`. `timesync-probe.c` prints what the clock check reads on
@@ -423,6 +425,9 @@ a breaking change (see [Versioning](#versioning)).
   sentry-native with its own transport, which keeps what would be sent, and checks
   that the host's handlers stay, that a crash is reported, and that nothing
   identifying leaves; `OCI_SHOW_DIAGNOSTICS=1` prints what it kept.
+  `sandbox/` is the release test (see [Scope](#scope)), started by hand
+  rather than by CTest or CI, since it needs Windows Sandbox and downloads
+  OBS; `run.ps1` says how to run it and what it depends on.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:

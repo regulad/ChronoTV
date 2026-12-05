@@ -1,0 +1,74 @@
+# run.ps1's setup, as SYSTEM in Windows Sandbox (Windows PowerShell 5.1).
+# Turns Smart App Control off, installs the Visual C++ runtime, OBS and
+# OpenClockInject's MSI, waits for the clock to pass the plugin's check, and
+# seeds OBS's settings for the sandbox's user: an SRT stream to a local
+# listener, x264, no wizard.
+param(
+    # The file names of OBS's installer, in C:\dl, and of the MSI, in C:\msi.
+    [Parameter(Mandatory)] [string] $Obs,
+    [Parameter(Mandatory)] [string] $Msi
+)
+
+$ErrorActionPreference = 'Stop'
+$out = 'C:\out'
+Start-Transcript -Path "$out\setup.txt" | Out-Null
+try {
+    # Smart App Control blocks a build that isn't signed, and the probe
+    # (VerifiedAndReputablePolicyState 0, then a policy refresh).
+    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -Value 0 -Type DWord
+    & CiTool.exe -r | Out-Null
+    "CiTool exit $LASTEXITCODE"
+
+    $p = Start-Process C:\dl\vc_redist.x64.exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+    "vc_redist exit $($p.ExitCode)"
+    $p = Start-Process "C:\dl\$Obs" -ArgumentList '/S' -Wait -PassThru
+    "OBS installer exit $($p.ExitCode)"
+    $bin = 'C:\Program Files\obs-studio\bin\64bit'
+    "obs64.exe $((Get-Item "$bin\obs64.exe").VersionInfo.ProductVersion)"
+
+    $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\msi\$Msi`"", '/qn', '/l*v', "`"$out\msi.log`"" -Wait -PassThru
+    "msiexec exit $($p.ExitCode)"
+    if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
+    Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: ' | ForEach-Object { $_.Line }
+    Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\openclockinject' | ForEach-Object { $_.FullName }
+
+    # Until the clock passes, the plugin shows a modal warning as OBS starts.
+    $deadline = (Get-Date).AddMinutes(6)
+    do {
+        Start-Sleep -Seconds 10
+        $probe = & C:\probe\openclockinject-timesync-probe.exe
+    } until (($probe -match '\(disciplined\)') -or (Get-Date) -gt $deadline)
+    $probe
+    if (-not ($probe -match '\(disciplined\)')) { throw 'the clock never passed the check' }
+    "clock passed at $((Get-Date).ToUniversalTime().ToString('o'))"
+
+    $cfg = 'C:\Users\WDAGUtilityAccount\AppData\Roaming\obs-studio'
+    New-Item -ItemType Directory -Force "$cfg\basic\profiles\OCI" | Out-Null
+    # Without this, OBS 31 moves global.ini to user.ini, and refuses with an
+    # error box when user.ini exists (OBSApp::MigrateGlobalSettings).
+    Set-Content -Encoding ascii "$cfg\global.ini" @('[General]', 'Pre31Migrated=true')
+    Set-Content -Encoding ascii "$cfg\user.ini" @(
+        '[General]', 'FirstRun=true', '',
+        '[BasicWindow]', 'WarnBeforeStoppingStream=false', 'WarnBeforeStartingStream=false', '',
+        '[Basic]', 'Profile=OCI', 'ProfileDir=OCI'
+    )
+    Set-Content -Encoding ascii "$cfg\basic\profiles\OCI\basic.ini" @(
+        '[General]', 'Name=OCI', '',
+        '[Output]', 'Mode=Simple', '',
+        '[SimpleOutput]', 'StreamEncoder=x264', 'VBitrate=2500', 'ABitrate=160', 'Preset=veryfast', '',
+        '[Video]', 'BaseCX=1280', 'BaseCY=720', 'OutputCX=1280', 'OutputCY=720', 'FPSType=0', 'FPSCommon=30'
+    )
+    Set-Content -Encoding ascii "$cfg\basic\profiles\OCI\service.json" `
+        '{"type":"rtmp_custom","settings":{"server":"srt://127.0.0.1:9000?mode=caller","key":"","use_auth":false,"bwtest":false}}'
+    # obs-websocket, local and without a password, so that stream.ps1 can stop
+    # the stream before closing OBS, which otherwise asks "Exit OBS?".
+    New-Item -ItemType Directory -Force "$cfg\plugin_config\obs-websocket" | Out-Null
+    Set-Content -Encoding ascii "$cfg\plugin_config\obs-websocket\config.json" `
+        '{"alerts_enabled":false,"auth_required":false,"first_load":false,"server_enabled":true,"server_password":"","server_port":4455}'
+    'setup finished'
+} catch {
+    "FAILED: $_"
+} finally {
+    Stop-Transcript | Out-Null
+    New-Item -ItemType File -Force "$out\setup.done" | Out-Null
+}
