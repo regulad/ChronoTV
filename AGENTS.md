@@ -248,6 +248,82 @@ a breaking change (see [Versioning](#versioning)).
   is wrong; don't copy it either.
 - Every SEI payload gets emulation-prevention bytes.
 
+## Diagnostics
+
+- **What and where:** crash reports and diagnostics go to Sentry, through
+  its SDK for C, sentry-native (`third_party/sentry-native`, a submodule at
+  0.17.7, MIT), as Warlock's do. The plugin reports to the
+  `openclockinject` project, the installer's custom actions to
+  `openclockinject-installer`, both from regulad/homelab's `tofu/sentry`,
+  which stores no IP addresses. `PRIVACY.md` says what's sent, and a change
+  to what's sent changes it, with its effective date. `src/diagnostics.c`
+  is the only code that calls the SDK, apart from the contexts the custom
+  actions set.
+- **Only a release sends anything.** The DSNs are built in for a tag's build
+  on GitHub (`GITHUB_REF_TYPE` is `tag`) and for a trial
+  (`-DOCI_DIAGNOSTICS=ON`), as in Warlock. Without them, link-time code
+  generation drops the SDK: the plugin was 128,512 bytes without and
+  220,672 with, and imported WinHTTP only with (2026-12-05). The release is
+  `openclockinject@<version>`, with `+<commit>` (12 characters) for any
+  build but a tag's, and the environment `production` for a tag's build,
+  `development` for any other.
+- **Nothing that identifies anyone:** a fixed user, `anonymous`, set before
+  the session starts, so that sentry-native never sends the installation ID
+  it keeps in its database; module paths cut to file names (`before_send`);
+  Windows Time's server through `oci_timesync_ntp_server_redacted()`; and
+  `DO_NOT_TRACK`, which counts when set to anything but empty, `0` or
+  `false`.
+- **Crashes only in OpenClockInject's own code.** Each entry point (the
+  packet callback, the frontend's events, the module's load and unload, each
+  custom action) runs its body under
+  `__try`/`__except (oci_diagnostics_crashed(...))`. The filter reports the
+  crash through `sentry_handle_exception()` and returns
+  `EXCEPTION_CONTINUE_SEARCH`, so OBS's own crash handler still runs. It
+  skips breakpoints, single steps, C++ exceptions and stack overflows. The
+  clock warning's `MessageBoxW` stays outside its guard: its modal loop runs
+  OBS's windows, whose crashes aren't ours. A crash is written to the SDK's
+  database (`sentry` in the plugin's folder of OBS's settings,
+  `OpenClockInject-installer` in the installer's temporary folder) and sent
+  at the next start.
+- **The SDK's in-process backend takes over the process** as it starts
+  (`startup_inproc_backend` in
+  `src/backends/sentry_backend_inproc.c`): the unhandled-exception filter,
+  without ever calling the one it replaced, the error mode
+  (`SEM_FAILCRITICALERRORS`), and the C runtime's SIGABRT handler. In OBS
+  and in Windows Installer's custom-action server, those are the host's, so
+  `oci_diagnostics_start()` puts all three back right after `sentry_init()`,
+  with a stand-in filter in between so that there's never none, and SIGABRT
+  again around `sentry_close()`. `test/diagnostics.c` checks them. Updating
+  sentry-native means reading `startup_inproc_backend` again.
+- **Built twice,** as each DLL that links it is built (`_oci_sentry_native`
+  in `CMakeLists.txt`, through `ExternalProject`): the plugin's with the C
+  runtime's DLL and `/arch:AVX2`, the custom actions' with the runtime
+  linked in and without AVX2. Only the in-process backend and WinHTTP, so
+  none of sentry-native's own submodules. Its debug information goes in its
+  objects (`/Z7`), and from them into each DLL's PDB, which `build.yml`
+  uploads for a tag. `SENTRY_THREAD_STACK_GUARANTEE_AUTO_INIT` is off: the
+  threads that start it are OBS's and Windows Installer's.
+- **What each sends:**
+  - the plugin: a session for each run of OBS; a `stream` transaction
+    (`obs.stream`) for each stream, with its counts (`finish_transaction()`
+    in `src/plugin-main.c`); its faults as errors, other trouble as
+    breadcrumbs; and the clock's state as a context
+    (`src/timesync-warning.c`);
+  - the custom actions: a transaction for each, and one for the whole
+    install, named by its kind, from `Finished`, `Failed` and `Cancelled`
+    (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full
+    UI, `Failed` and `Cancelled` run from their pages' Finish; without it,
+    as the execute sequence's ending actions (`installer/src/main.rs`, as
+    in Warlock).
+- **Third-party notices:** sentry-native's license, and those of the
+  vendored code its Windows build compiles in, MPack and jsmn, written from
+  the submodule's files as the package is built (`installer/src/notices.rs`)
+  and installed as `THIRD-PARTY-NOTICES.txt`. Updating sentry-native means
+  reading its `CMakeLists.txt` again for what it compiles in.
+- **Updated by hand,** not by Dependabot: its `gitsubmodule` ecosystem
+  follows the submodule's branch, sentry-native's `master`, not its
+  releases, and an update needs the reading above. Pin a release's commit.
+
 ## Prior art
 
 - **OBS's BPM** (`shared/bpm/`) already writes UTC wall-clock stamps into
@@ -295,13 +371,18 @@ a breaking change (see [Versioning](#versioning)).
   the status byte and the `time_code`) don't use libobs. They build as a
   static library, `openclockinject-bitstream`, which the plugin and the
   tests link. Neither does the clock check, `timesync.c`, which builds as
-  `openclockinject-timesync` for the plugin and the tests. `clock.c` pairs
-  the clocks, `timesync-warning.c` reports the check in OBS, and
-  `plugin-main.c` hooks the stream output.
+  `openclockinject-timesync` for the plugin and the tests, nor do the
+  diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
+  build as `openclockinject-diagnostics`. `clock.c` pairs the clocks,
+  `timesync-warning.c` reports the check in OBS, and `plugin-main.c` hooks
+  the stream output.
 - `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
   `openclockinject-msi-ca`. Windows Installer loads it as OpenClockInject
   is removed too, when the Visual C++ runtime may be gone, so it links the
-  C runtime in, and compiles `timesync.c` in with it.
+  C runtime in, and compiles `timesync.c` and `diagnostics.c` in with it,
+  with a build of sentry-native of its own.
+- `third_party/` holds the code built in from other projects, as
+  submodules: sentry-native.
 - `installer/` builds the MSI: a Rust crate on `regulad/fe-msi-kit`, as
   Warlock's and Koala's installers are. Its module docs
   (`installer/src/main.rs`) say how to run it, what it installs where, and
@@ -320,7 +401,10 @@ a breaking change (see [Versioning](#versioning)).
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
   `stamp-file.c`, and reads every stamp back through FFmpeg's
   `trace_headers`. `timesync-probe.c` prints what the clock check reads on
-  the computer it runs on.
+  the computer it runs on. `diagnostics.c` runs the diagnostics through
+  sentry-native with its own transport, which keeps what would be sent, and checks
+  that the host's handlers stay, that a crash is reported, and that nothing
+  identifying leaves; `OCI_SHOW_DIAGNOSTICS=1` prints what it kept.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:
@@ -332,9 +416,11 @@ a breaking change (see [Versioning](#versioning)).
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `openclockinject-bitstream` and `openclockinject-timesync` libraries,
+    `openclockinject-bitstream`, `openclockinject-timesync` and
+    `openclockinject-diagnostics` libraries, the two builds of sentry-native,
     the installer's custom actions (`openclockinject-msi-ca`), and the
-    `ENABLE_TESTS` option (see [Building](#building));
+    `ENABLE_TESTS` and `OCI_DIAGNOSTICS` options (see [Building](#building)
+    and [Diagnostics](#diagnostics));
   - the placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
     as warnings (see [Building](#building));
@@ -348,9 +434,10 @@ a breaking change (see [Versioning](#versioning)).
   (`cmake/common/bootstrap.cmake` reads it from the source root);
   `.clang-format` and `.gersemirc` (both formatters search upward from each
   file, and they cover `src/` and `cmake/` alike);
-  `git-conventional-commits.yaml` (the hook requires it there); and
-  `PRIVACY.md`, beside `LICENSE.md` and `README.md`, where GitHub shows it
-  and the installer and winget's `PrivacyUrl` take it from.
+  `git-conventional-commits.yaml` (the hook requires it there);
+  `.gitmodules` (git reads it there); and `PRIVACY.md`, beside `LICENSE.md`
+  and `README.md`, where GitHub shows it and the installer and winget's
+  `PrivacyUrl` take it from.
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`
@@ -370,6 +457,8 @@ a breaking change (see [Versioning](#versioning)).
   - `prebuilt` and `qt6` 2024-09-12, with the Qt debug symbols: versions and
     hashes copied by script from `buildspec.json` in `obsproject/obs-studio`
     at tag 31.0.0. Its `macos-universal` key is the template's `macos`.
+- `git submodule update --init` first, for sentry-native, without
+  `--recursive`: its own submodules are for backends the build doesn't use.
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
   builds libobs and `obs-frontend-api` from OBS's sources there.
@@ -436,6 +525,12 @@ a breaking change (see [Versioning](#versioning)).
   - Submitting the manifests to winget, as regubot, with Komac, is the
     `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
     until #1 brings it to `master`.
+  - A tag's build has the Sentry DSNs built in. Its debug files go to
+    Sentry from a job of their own, and once the release is published,
+    another makes it a release in Sentry, with its commits and a `deploy`
+    (Sentry's term) to `production`, as Warlock's `build.yml` does (see
+    [Diagnostics](#diagnostics)). Both take `SENTRY_AUTH_TOKEN` from the
+    `release` environment.
 - Both run on `windows-2025`, which has had Visual Studio 2026 since June
   2026 (actions/runner-images#14016), as the presets' generator needs.
 - Only Check on `master` saves the caches; pull requests and Build read
@@ -450,7 +545,7 @@ a breaking change (see [Versioning](#versioning)).
   the hooks weekly, after two weeks, as Koala's and Warlock's does. What
   `buildspec.json` pins and the tools the workflows download by hash are
   moved by hand, and so are clang-format and gersemi, which follow OBS's
-  tooling.
+  tooling, and sentry-native (see [Diagnostics](#diagnostics)).
 
 ## Versioning
 

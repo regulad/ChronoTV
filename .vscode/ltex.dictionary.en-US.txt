@@ -3,11 +3,13 @@ Celeron
 CTest
 gersemi
 GStreamer
+jsmn
 libavcodec
 libcaption
 libobs
 MISB
 MISP
+MPack
 OBUs
 OpenClockInject
 regubot
@@ -16,4 +18,5 @@ timecode
 unticked
 VUI
 Wahle
+WinHTTP
 winget
