@@ -1,0 +1,67 @@
+# Dependabot keeps OpenClockInject's dependencies current, weekly, as
+# Koala's and Warlock's does:
+#   * the installer's crates (installer/Cargo.toml, Cargo.lock);
+#   * the GitHub Actions in .github/workflows/;
+#   * the pre-commit hooks' revisions (.pre-commit-config.yaml).
+#
+# Not what buildspec.json pins: OBS 31.0.0 is the minimum the plugin
+# supports, and obs-deps and Qt are the ones that release pins (AGENTS.md,
+# "Building"). Nor the tools the workflows download by their SHA-256
+# (cargo-deny and FFmpeg in check.yml), which are moved by hand.
+#
+# Each ecosystem gets one PR a week, on Monday morning, grouping its minor and
+# patch updates; each major comes on its own. An update waits until its
+# release is two weeks old (`cooldown`); security updates don't wait.
+#
+# Dependabot's pull requests run .github/workflows/check.yml: the
+# pre-commit hooks, whose cargo-deny holds the crates to deny.toml's
+# licenses, the build and the tests. Its `dependencies` label comes from
+# regulad/.github's settings.yml, which this repository's extends.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /installer
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      # Minor and patch updates together; each major on its own.
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      pre-commit:
+        patterns: ["*"]

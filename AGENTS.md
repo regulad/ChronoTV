@@ -349,7 +349,7 @@ a breaking change (see [Versioning](#versioning)).
 - `.github/` is this project's own, not the template's: `settings.yml`
   holds the repository's description and topics for the Settings app, which
   takes everything else from `regulad/.github` (`_extends`), and
-  `workflows/` the pipeline (see [Pipeline](#pipeline)).
+  `workflows/` and `dependabot.yml` the pipeline (see [Pipeline](#pipeline)).
 
 ## Building
 
@@ -439,6 +439,10 @@ a breaking change (see [Versioning](#versioning)).
   OBS and builds libobs and `obs-frontend-api` again on every fresh
   configure. Restoring it and configuring took 53 to 54 seconds, against 67
   to 98 without it (six runs, 2026-12-04).
+- `.github/dependabot.yml` updates the installer's crates, the actions, and
+  the hooks weekly, after two weeks, as Koala's and Warlock's does. What
+  `buildspec.json` pins, and the tools the workflows download by hash, are
+  moved by hand.
 
 ## Versioning
 
