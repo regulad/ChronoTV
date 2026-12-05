@@ -1,0 +1,166 @@
+# Checks every pull request, Dependabot's among them, and every push to
+# master, as Koala's and Warlock's check.yml do: the pre-commit hooks a
+# commit runs (.pre-commit-config.yaml), over the whole tree; the plugin's
+# tests (test/), the FFmpeg check among them; and the installer's builder,
+# its tests, and that it packages what CMake built. Among the hooks,
+# cargo-deny holds the builder's dependencies to the license zone
+# (installer/deny.toml).
+#
+# windows-2025 is the image with Visual Studio 2026, which the windows-x64
+# preset's generator names (CMakePresets.json; actions/runner-images'
+# README). The CI preset, windows-ci-x64, adds warnings as errors.
+#
+# What the job downloads or builds outside this repository is cached, and
+# only a push to master saves the caches: pull requests read them, and so do
+# build.yml's jobs, which never save.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Hooks and tests
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PRE_COMMIT_VERSION: 4.7.0
+      # The cargo-deny the hooks use, as Koala's and Warlock's check.yml pin
+      # it: its x86_64-pc-windows-msvc archive's SHA-256, as GitHub lists it
+      # for 0.20.2. Not CARGO_*: rust-cache's key takes those.
+      DENY_VERSION: 0.20.2
+      DENY_SHA256: 975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc
+      # An FFmpeg with libx264 and libx265, for the FFmpeg check: BtbN's
+      # win64 GPL shared build of 9.1 from November 2026's last autobuild,
+      # which that project keeps for two years (its README). The SHA-256 is
+      # GitHub's digest of the asset, read through its API on 2026-12-04.
+      FFMPEG_RELEASE: autobuild-2026-11-30-12-45
+      FFMPEG_BUILD: ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
+      FFMPEG_SHA256: 65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What the first configure downloads and builds into .deps (AGENTS.md,
+      # "Pipeline"): OBS's sources and the libobs and obs-frontend-api built
+      # from them, obs-deps and Qt, and a second copy of both that OBS's own
+      # configure downloads into its sources. Configure still configures OBS
+      # and builds those two targets again from it, incrementally
+      # (cmake/common/buildspec_common.cmake). The plugin only links against
+      # libobs, so the key leaves the compiler out: it's what decides what's
+      # downloaded and how it's configured. Saved once configure has filled
+      # it.
+      - name: Restore .deps
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps
+          key: deps-${{ runner.os }}-${{ hashFiles('buildspec.json', 'CMakePresets.json', 'cmake/**') }}
+      # cargo-deny and FFmpeg, as pinned above.
+      - name: Restore the tools
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\tools
+          key: tools-${{ runner.os }}-${{ env.DENY_SHA256 }}-${{ env.FFMPEG_SHA256 }}
+      # The hooks' environments, which pre-commit builds from the revisions
+      # .pre-commit-config.yaml pins, and pip's downloads of pre-commit and
+      # of the hooks' packages.
+      - name: Restore pre-commit
+        id: pre-commit
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\.cache\pre-commit
+            ~\AppData\Local\pip\Cache
+          key: pre-commit-${{ runner.os }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add rustfmt clippy
+      # Cargo's downloads and the installer's dependencies' object files
+      # (Swatinem/rust-cache), under one key for this workflow and build.yml
+      # (`shared-key`). The builder's own crate isn't cached: a checkout
+      # makes its files newer than any cached build, so Cargo rebuilds it
+      # anyway, as Koala and Warlock found.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: installer -> target
+          shared-key: openclockinject
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Tools
+        shell: pwsh
+        run: |
+          $tools = "$env:RUNNER_TEMP\tools"
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          function Get-Pinned([string] $url, [string] $sha256) {
+            $file = Join-Path $tools ([IO.Path]::GetFileName($url))
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $sha256) { throw "$url has SHA-256 $hash, not the pinned $sha256" }
+            tar -xf $file -C $tools
+            Remove-Item $file
+          }
+          $deny = "cargo-deny-$env:DENY_VERSION-x86_64-pc-windows-msvc"
+          if (-not (Test-Path "$tools\$deny\cargo-deny.exe")) {
+            Get-Pinned "https://github.com/EmbarkStudios/cargo-deny/releases/download/$env:DENY_VERSION/$deny.tar.gz" $env:DENY_SHA256
+          }
+          if (-not (Test-Path "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe")) {
+            Get-Pinned "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE/$env:FFMPEG_BUILD.zip" $env:FFMPEG_SHA256
+          }
+          # Without both encoders, the FFmpeg check would fail, not skip.
+          $encoders = & "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe" -hide_banner -encoders
+          foreach ($e in 'libx264', 'libx265') {
+            if (-not ($encoders -match " $e ")) { throw "$env:FFMPEG_BUILD has no $e" }
+          }
+          "$tools\$deny", "$tools\$env:FFMPEG_BUILD\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Save the tools
+        if: github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - name: pre-commit
+        run: python -m pip install "pre-commit==$env:PRE_COMMIT_VERSION"
+      # LTeX+ runs with the settings regulad/dotfiles installs, which CI
+      # doesn't have.
+      - name: Hooks
+        env:
+          SKIP: ltex-plus
+        run: python -m pre_commit run --all-files --show-diff-on-failure
+      - name: Save pre-commit
+        if: github.ref == 'refs/heads/master' && steps.pre-commit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\.cache\pre-commit
+            ~\AppData\Local\pip\Cache
+          key: ${{ steps.pre-commit.outputs.cache-primary-key }}
+      - name: Configure
+        run: cmake --preset windows-ci-x64 -DENABLE_TESTS=ON
+      - name: Save .deps
+        if: github.ref == 'refs/heads/master' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Build
+        run: cmake --build --preset windows-ci-x64
+      - name: Tests
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+      - name: Installer tests
+        run: cargo test --locked --manifest-path installer/Cargo.toml
+      # From what CMake built, as build.yml packages it, but unsigned.
+      - name: Package
+        run: cargo run --locked --manifest-path installer/Cargo.toml
