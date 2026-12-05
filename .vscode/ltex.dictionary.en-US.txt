@@ -10,7 +10,9 @@ MISB
 MISP
 OBUs
 OpenClockInject
+regubot
 SEI
 timecode
 unticked
 VUI
+winget

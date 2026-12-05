@@ -331,8 +331,11 @@ a breaking change (see [Versioning](#versioning)).
     the installer's custom actions (`openclockinject-msi-ca`), and the
     `ENABLE_TESTS` option (see [Building](#building));
   - the placeholder license headers in `src/` are gone;
-  - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken.
-    Pre-commit runs the formatters instead.
+  - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
+    as warnings (see [Building](#building));
+  - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken:
+    this project's own workflows and pre-commit replace them (see
+    [Pipeline](#pipeline)).
 - `cmake/` is marked `linguist-vendored` in `.gitattributes`: Linguist has
   no rule for it, and would count it as this project's CMake.
 - **What stays in the root, and why:** `CMakeLists.txt` and
@@ -345,7 +348,8 @@ a breaking change (see [Versioning](#versioning)).
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`
   holds the repository's description and topics for the Settings app, which
-  takes everything else from `regulad/.github` (`_extends`).
+  takes everything else from `regulad/.github` (`_extends`), and
+  `workflows/` the pipeline (see [Pipeline](#pipeline)).
 
 ## Building
 
@@ -362,6 +366,15 @@ a breaking change (see [Versioning](#versioning)).
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
   builds libobs and `obs-frontend-api` from OBS's sources there.
+- OBS builds itself with warnings as errors
+  (`cmake/common/compiler_common.cmake` in its sources), and compilers newer
+  than its release warn in it: MSVC 14.52 (Visual Studio 18.12, on GitHub's
+  `windows-2025` image) gives C4244 at `libobs/obs-properties.c:1252` in OBS
+  31.0, where 14.50 (Visual Studio 18.5) gives nothing (2026-12-04). libobs
+  is built only to link against, so the bootstrap configures OBS with
+  `CMAKE_COMPILE_WARNING_AS_ERROR` off (`_setup_obs_studio` in
+  `cmake/common/buildspec_common.cmake`). The plugin's own warnings stay
+  errors in the `windows-ci-x64` preset.
 - Tests: configure with `-DENABLE_TESTS=ON` (off by default), build, then
   `ctest --test-dir build_x64 -C RelWithDebInfo`. The FFmpeg check needs
   PowerShell 7, and FFmpeg with libx264 and libx265 on `PATH`; without
@@ -392,13 +405,40 @@ a breaking change (see [Versioning](#versioning)).
   The installer's Rust goes through `cargo fmt`, `cargo clippy` and
   `cargo deny`, as Koala's and Warlock's does.
 
-## Signing
+## Pipeline
 
-- Releases sign everything, as Warlock's and Koala's `build.yml` do: Azure
-  Artifact Signing signs every binary built here, the plugin DLL and the
-  installer's custom-action DLL, before they're packaged, and then the MSI.
-  Smart App Control blocks unsigned code, a DLL that OBS loads included
-  (see [Keeping the clock accurate](#keeping-the-clock-accurate)).
+- `.github/workflows/check.yml` checks every pull request and every push to
+  `master`: the hooks over the whole tree, the `windows-ci-x64` preset's
+  build with the tests, the FFmpeg check among them, and the installer's
+  tests and package. LTeX+ is skipped (`SKIP=ltex-plus`): CI doesn't have
+  the settings it runs with.
+- `.github/workflows/build.yml` builds, signs and packages, as Warlock's and
+  Koala's `build.yml` do. Releases sign everything: Azure Artifact Signing
+  signs every binary built here, the plugin DLL and the installer's
+  custom-action DLL, before they're packaged, and then the MSI. Smart App
+  Control blocks unsigned code, a DLL that OBS loads included (see [Keeping
+  the clock accurate](#keeping-the-clock-accurate)). The MSI's check finds
+  the custom-action DLL in its `Binary` table with the Windows SDK's
+  `msidb.exe`, since `msiexec /a` doesn't unpack it there.
+  - A run started by hand signs from the `testing` environment, with a test
+    certificate, `CN=Parker Wahle(TEST ONLY)`, which Windows doesn't trust.
+    A `v*` tag signs from `release` and publishes a GitHub release with the
+    MSI and winget's manifests, the annotated tag's message as its notes.
+    The tag names `buildspec.json`'s version: `v0.1.0` for
+    `OpenClockInject-0.1.0-x64.msi`.
+  - Submitting the manifests to winget, as regubot, with Komac, is the
+    `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
+    until #1 brings it to `master`.
+- Both run on `windows-2025`, which has had Visual Studio 2026 since June
+  2026 (actions/runner-images#14016), as the presets' generator needs.
+- Only Check on `master` saves the caches; pull requests and Build read
+  them: `.deps`, Cargo's (rust-cache), the hooks' environments, and
+  cargo-deny and FFmpeg. `.deps` is 1.1 GB compressed, 3 GB on disk, half of
+  it the second copy of obs-deps and Qt that OBS's own configure downloads
+  into its sources. It saves little: the template's bootstrap configures
+  OBS and builds libobs and `obs-frontend-api` again on every fresh
+  configure. Restoring it and configuring took 53 to 54 seconds, against 67
+  to 98 without it (six runs, 2026-12-04).
 
 ## Versioning
 
@@ -412,7 +452,9 @@ version.
 Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
 changed: `sei`, `plugin`, `installer` (`installer/` and `src/msi-ca.c`),
 `test`, `cmake`, `buildspec`, `pre-commit`, `github` for `.github/`,
-`agents` for this file, or `readme`.
+`agents` for this file, or `readme`. The types are
+`git-conventional-commits.yaml`'s, which has no `ci`: a change to the
+pipeline is `build`.
 
 ## License
 
