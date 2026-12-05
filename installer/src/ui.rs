@@ -11,11 +11,12 @@
 //! - Clock, then Install: whether to keep this computer's clock accurate
 //!   (AGENTS.md, "Keeping the clock accurate"), as Parker laid it out
 //!   (2026-12-04). The checkbox starts ticked. Unticked where the clock
-//!   fails the check, a bold warning says Windows' defaults are too loose;
-//!   grayed out and unticked where Group Policy manages Windows Time, a note
-//!   says so, and the warning stays; where the clock passes, a note in
-//!   italics says its settings are sufficient. `CheckClock` (`src/msi-ca.c`)
-//!   finds which, before the pages.
+//!   fails the check, a bold warning says Windows' defaults are too loose.
+//!   It's grayed out and unticked where Group Policy manages Windows Time,
+//!   where a note says so and the warning stays, and where the clock passes,
+//!   where a note in italics says its settings are sufficient, and nothing
+//!   is done (2026-12-05). `CheckClock` (`src/msi-ca.c`) finds which, before
+//!   the pages.
 //! - Repair or remove: the same checkbox under Repair, which the plugin's
 //!   warning points at, and "Reset time settings (not recommended)" under
 //!   Remove.
@@ -46,6 +47,11 @@ const TOO_LOOSE: &str = "WARNING: Windows' default time settings are too loose f
 /// Where the clock fails the check and the checkbox is unticked.
 fn warning() -> String {
     format!("NOT {FIX_CLOCK} AND NOT {CLOCK_OK}")
+}
+
+/// Where the checkbox is grayed out, and `CheckClock` has unticked it.
+fn grayed() -> String {
+    format!("{CLOCK_POLICY} OR {CLOCK_OK}")
 }
 
 /// The pages. `license` and `privacy` are the license and privacy pages'
@@ -122,7 +128,7 @@ fn clock(ui: &mut Ui) {
          computers line up only as well as their clocks agree, so Windows has to keep this one accurate.",
     );
     ui.check_box(d, "Keep", (20, 94, 330, 14), FIX_CLOCK, KEEP, Some("Back"));
-    ui.disabled_if(d, "Keep", CLOCK_POLICY);
+    ui.disabled_if(d, "Keep", &grayed());
     ui.text(
         d,
         "KeepNote",
@@ -160,7 +166,7 @@ fn maintenance(ui: &mut Ui) {
 
     ui.check_box(d, "Keep", (x, y, 240, 14), FIX_CLOCK, KEEP, None);
     ui.tab_after(d, "Repair", "Keep");
-    ui.disabled_if(d, "Keep", CLOCK_POLICY);
+    ui.disabled_if(d, "Keep", &grayed());
     // One line under it: Group Policy's, the clock's, or the warning.
     let note = (x, y + 14, 240, 26);
     let policy = "Your organization manages this computer's time settings, so setup can't change them.";
@@ -233,15 +239,14 @@ mod tests {
     #[test]
     fn the_clock_page_says_what_the_clock_needs() {
         let tables = tables();
-        // A state, and the notes it shows.
-        let cases: [(State, &[&str]); 7] = [
+        // A state, and the notes it shows. Where the clock passes or Group
+        // Policy manages it, CheckClock has unticked the checkbox.
+        let cases: [(State, &[&str]); 5] = [
             ((false, false, true), &[]),
             ((false, false, false), &["Warning"]),
-            ((true, false, true), &["Sufficient"]),
             ((true, false, false), &["Sufficient"]),
-            // Grayed out and unticked by CheckClock: the warning stays.
+            // The warning stays.
             ((false, true, false), &["Policy", "Warning"]),
-            ((true, true, true), &["Policy", "Sufficient"]),
             ((true, true, false), &["Policy", "Sufficient"]),
         ];
         for (state, expected) in cases {
@@ -267,15 +272,20 @@ mod tests {
         assert_eq!(shown(&tables, "MaintenanceDlg", (false, false, false)), ["Warning"]);
     }
 
-    /// Both pages gray the checkbox out under Group Policy.
+    /// Both pages gray the checkbox out where the clock passes or Group
+    /// Policy manages it, and only there.
     #[test]
-    fn group_policy_grays_the_checkbox_out() {
+    fn the_checkbox_is_grayed_out_where_setup_changes_nothing() {
         let tables = tables();
         for d in ["ClockDlg", "MaintenanceDlg"] {
             let disable = rows(&tables, "ControlCondition").iter().find(|r| {
                 r[0].as_deref() == Some(d) && r[1].as_deref() == Some("Keep") && r[2].as_deref() == Some("Disable")
             });
-            assert_eq!(disable.and_then(|r| r[3].as_deref()), Some(CLOCK_POLICY), "{d}");
+            let condition = disable.and_then(|r| r[3].as_deref()).unwrap_or_else(|| panic!("{d}"));
+            for (ok, policy) in [(false, false), (true, false), (false, true), (true, true)] {
+                let values = BTreeMap::from([(CLOCK_OK, ok), (CLOCK_POLICY, policy)]);
+                assert_eq!(evaluate(condition, &values), ok || policy, "{d} {ok} {policy}");
+            }
         }
     }
 

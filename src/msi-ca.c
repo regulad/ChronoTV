@@ -12,7 +12,8 @@
  *   say so.
  * - CheckClock, before the pages: whether the clock passes the plugin's own
  *   check (timesync.c), and whether Group Policy manages Windows Time, for
- *   the pages to say so.
+ *   the pages to say so. Where either holds, it unticks "Keep this
+ *   computer's clock accurate," which the pages gray out.
  * - ApplyClock, when "Keep this computer's clock accurate" is ticked, at
  *   install or repair: Microsoft's high-accuracy profile for Windows Time,
  *   and Windows Time kept running. It changes nothing on a computer that
@@ -306,8 +307,10 @@ static void check_clock(MSIHANDLE install)
 	say_state(install, L"CheckClock", &state, complete);
 	MsiSetPropertyW(install, CLOCK_OK, problems == 0 ? L"1" : L"");
 	MsiSetPropertyW(install, CLOCK_POLICY, state.policy_managed ? L"1" : L"");
-	/* Grayed out, the checkbox shows what will happen: nothing. */
-	if (state.policy_managed && problems)
+	/* The pages gray the checkbox out where the clock passes already or
+	 * Group Policy manages it, and there it shows what will happen:
+	 * nothing. */
+	if (state.policy_managed || problems == 0)
 		MsiSetPropertyW(install, FIX_CLOCK, L"");
 	oci_diagnostics_clock(&state, complete);
 	oci_diagnostics_data(t, "clock.problems", sentry_value_new_int64(problems));

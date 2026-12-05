@@ -155,10 +155,12 @@ a breaking change (see [Versioning](#versioning)).
   the installer's Clock page and under Repair (`installer/src/ui.rs`), as
   Parker laid them out. It's ticked by default, and a silent installation
   takes the default too; `FIXCLOCK=""` opts out. Where Group Policy manages
-  Windows Time, it's grayed out and unticked, and the page says so.
-  Unticked on a computer that fails the check, the page shows a bold
-  warning that Windows' defaults are too loose; on one that passes, an
-  italic note says its settings are sufficient.
+  Windows Time, it's grayed out and unticked, and the page says so. On a
+  computer that passes the check, it's grayed out and unticked too, so that
+  `ApplyClock` doesn't run, and an italic note says its settings are
+  sufficient, as Parker decided (2026-12-05). Unticked on a computer that
+  fails the check, the page shows a bold warning that Windows' defaults are
+  too loose.
 - `src/msi-ca.c` does the work: `CheckClock` before the pages, then
   `ApplyClock` and `ResetClock` deferred, as SYSTEM, last before
   `InstallFinalize`. None fails the installation. `ApplyClock` restarts Windows
