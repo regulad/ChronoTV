@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The license page's text: what OpenClockInject is licensed under, then the
-//! license itself, from the repository's `LICENSE.md`, which
-//! `fe_msi_kit::rtf` makes the RTF a ScrollableText control shows.
+//! license itself, from the repository's `LICENSE.md`; and the privacy page's,
+//! `PRIVACY.md`, as Warlock's are. `fe_msi_kit::rtf` makes them the RTF a
+//! ScrollableText control shows.
 
 use std::path::Path;
 
@@ -18,6 +19,12 @@ const INTRO: [&str; 3] = [
 
 /// The licenses, in the order the page shows them.
 const FILES: [&str; 1] = ["LICENSE.md"];
+
+/// The privacy page's RTF, on one line: `PRIVACY.md`, as it's installed.
+pub fn privacy(root: &Path) -> Result<String> {
+    let text = std::fs::read_to_string(root.join("PRIVACY.md")).map_err(|e| format!("PRIVACY.md: {e}"))?;
+    Ok(rtf::document(&text))
+}
 
 /// The license page's RTF, on one line.
 pub fn page(root: &Path) -> Result<String> {
@@ -37,5 +44,13 @@ mod tests {
         let rtf = page(&crate::root()).unwrap();
         assert!(rtf.is_ascii() && !rtf.contains(['\n', '\r', '\t', '[', ']']));
         assert!(rtf.contains("GNU AFFERO GENERAL PUBLIC LICENSE"), "{rtf}");
+    }
+
+    #[test]
+    fn the_privacy_page_is_the_policy() {
+        let rtf = privacy(&crate::root()).unwrap();
+        assert!(rtf.is_ascii() && !rtf.contains(['\n', '\r', '\t', '[', ']']));
+        assert!(rtf.contains("privacy policy") && rtf.contains("DO_NOT_TRACK"), "{rtf}");
+        assert!(!rtf.contains('*'), "{rtf}");
     }
 }

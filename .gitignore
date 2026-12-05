@@ -20,6 +20,7 @@
 !CMakePresets.json
 !git-conventional-commits.yaml
 !LICENSE.md
+!PRIVACY.md
 !README.md
 
 # Of the editor settings, only the project's LanguageTool dictionary.

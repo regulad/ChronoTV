@@ -19,7 +19,9 @@
 //! plugins from for all its users, in the layout OBS reads there and the
 //! plugin template installs (`bin\64bit`, `data`):
 //! - `openclockinject.dll`, the plugin, and its text (`data\locale`);
-//! - the license, `LICENSE.md`.
+//! - the license, `LICENSE.md`;
+//! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
+//!   winget's manifests link as of the release's tag.
 //!
 //! It installs only where the plugin can run, and says what's missing
 //! otherwise:
@@ -75,6 +77,8 @@ const COMPONENT_PLUGIN: &str = "{0A9688F3-A691-46CA-BA9B-0D7C50FD0C59}";
 const COMPONENT_LOCALE: &str = "{A84A3B2C-F18C-4F24-A0A4-74E6721D565E}";
 /// Key file `LICENSE.md`.
 const COMPONENT_LICENSE: &str = "{EBCB7B39-62DF-4F6A-8A25-8407FAC11A6C}";
+/// Key file `PRIVACY.md`. Generated 2026-12-04, as above.
+const COMPONENT_PRIVACY: &str = "{E308CEE8-ECCD-40BD-B43B-BA1355E1469C}";
 
 /// The least OBS: 31.0.0, the first with the APIs the plugin is built on
 /// (AGENTS.md, "Scope").
@@ -158,9 +162,15 @@ fn file_key(file_name: &str) -> String {
 
 /// Every table, filled in. `version` is the package's ProductVersion, the
 /// plugin's; `runtime_min` the least Visual C++ runtime (`14.50`) the
-/// plugin needs; `license` the license page's RTF.
-fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, files: &[(Payload, u64)]) -> Vec<Table> {
-    let ui = ui::build(license);
+/// plugin needs; `license` and `privacy` the license and privacy pages' RTF.
+fn tables(
+    version: &str,
+    product_code: &str,
+    runtime_min: &str,
+    (license, privacy): (&str, &str),
+    files: &[(Payload, u64)],
+) -> Vec<Table> {
+    let ui = ui::build(license, privacy);
     let ui_properties = ui.properties();
     let mut all = ui.into_tables();
     let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: runtime_min.to_string() };
@@ -215,6 +225,7 @@ fn tables(version: &str, product_code: &str, runtime_min: &str, license: &str, f
         ("Plugin", COMPONENT_PLUGIN, "Bin64", "openclockinject.dll"),
         ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
         ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
+        ("Privacy", COMPONENT_PRIVACY, "PLUGINDIR", "PRIVACY.md"),
     ];
     for (name, guid, dir, key) in components {
         component.row(vec![s(name), s(guid), s(dir), n(COMPONENT_64BIT), None, s(key)]);
@@ -406,6 +417,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let mut payload = vec![
         ("openclockinject.dll".to_string(), "Plugin", "OCI.DLL|openclockinject.dll".to_string(), plugin.clone(), true),
         ("LICENSE.md".into(), "License", "LICENSE.MD|LICENSE.md".into(), root.join("LICENSE.md"), false),
+        ("PRIVACY.md".into(), "Privacy", "PRIVACY.MD|PRIVACY.md".into(), root.join("PRIVACY.md"), false),
     ];
     for (i, (name, source)) in locales(root)?.into_iter().enumerate() {
         payload.push((file_key(&name), "Locale", format!("LOCALE{i}.INI|{name}"), source, true));
@@ -420,6 +432,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
 
     let runtime_min = runtime_min(&[&plugin])?;
     let license = license::page(root)?;
+    let privacy = license::privacy(root)?;
     let out = out.unwrap_or_else(|| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target")
@@ -433,7 +446,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let product_code = new_guid()?;
     let package_code = new_guid()?;
     let db = Database::create(&out)?;
-    for t in tables(&version, &product_code, &runtime_min, &license, &files) {
+    for t in tables(&version, &product_code, &runtime_min, (&license, &privacy), &files) {
         db.import(&t)?;
     }
     db.cabinet(CABINET, &files)?;
@@ -471,7 +484,9 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
         generator: "openclockinject-msi",
         license: "AGPL-3.0-or-later",
         short_description: DESCRIPTION,
-        privacy_url: None,
+        // The privacy policy as of this version's tag, as Warlock's: build.yml
+        // tags `v<version>`.
+        privacy_url: Some(format!("{REPOSITORY}/blob/v{version}/PRIVACY.md")),
         dependencies_note: Some("OBS Studio, which loads the plugin, and the Visual C++ runtime it links to."),
         dependencies: &dependencies,
         // SemVer, which the ProductVersion is.
@@ -526,7 +541,7 @@ mod tests {
     use super::*;
 
     fn all() -> Vec<Table> {
-        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", "{\\rtf1 x}", &[])
+        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
     }
 
     fn rows<'a>(all: &'a [Table], name: &str) -> &'a [Vec<fe_msi_kit::Cell>] {

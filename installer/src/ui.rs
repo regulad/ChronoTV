@@ -5,6 +5,9 @@
 //!
 //! - License ([`crate::license`]). It asks nothing: the AGPL needn't be
 //!   accepted to install or run a program.
+//! - Privacy: the privacy policy, `PRIVACY.md`, as it's installed, as
+//!   Warlock's installer shows its own. It asks nothing either: the policy
+//!   says how to turn diagnostics off.
 //! - Clock, then Install: whether to keep this computer's clock accurate
 //!   (AGENTS.md, "Keeping the clock accurate"), as Parker laid it out
 //!   (2026-12-04). The checkbox starts ticked. Unticked where the clock
@@ -44,8 +47,9 @@ fn warning() -> String {
     format!("NOT {FIX_CLOCK} AND NOT {CLOCK_OK}")
 }
 
-/// The pages. `license` is the license page's RTF.
-pub fn build(license: &str) -> Ui {
+/// The pages. `license` and `privacy` are the license and privacy pages'
+/// RTF.
+pub fn build(license: &str, privacy: &str) -> Ui {
     let mut ui = Ui::new("OpenClockInject");
 
     let step = Step {
@@ -53,12 +57,24 @@ pub fn build(license: &str) -> Ui {
         title: "License",
         description: "OpenClockInject is free software, under this license.",
         back: None,
-        next: Some("ClockDlg"),
+        next: Some("PrivacyDlg"),
         before: &[],
     };
     let note = "You don't have to accept this license to install or use OpenClockInject. It says what you may do \
                 when you copy, change or share it.";
     ui.document_page(&step, "LicenseText", license, note);
+
+    let step = Step {
+        dialog: "PrivacyDlg",
+        title: "Privacy",
+        description: "What OpenClockInject sends to find and fix problems, and how to turn it off.",
+        back: Some(FIRST),
+        next: Some("ClockDlg"),
+        before: &[],
+    };
+    let note = "This is OpenClockInject's privacy policy, which is installed with it. Nothing on this page changes \
+                your computer.";
+    ui.document_page(&step, "PrivacyText", privacy, note);
 
     clock(&mut ui);
     maintenance(&mut ui);
@@ -90,7 +106,7 @@ fn clock(ui: &mut Ui) {
         dialog: d,
         title: "Clock",
         description: "The stamps are only as accurate as this computer's clock.",
-        back: Some(FIRST),
+        back: Some("PrivacyDlg"),
         next: None,
         before: &[],
     };
@@ -170,7 +186,7 @@ mod tests {
     use super::*;
 
     fn tables() -> Vec<Table> {
-        build("{\\rtf1 x}").into_tables()
+        build("{\\rtf1 x}", "{\\rtf1 y}").into_tables()
     }
 
     fn rows<'a>(tables: &'a [Table], name: &str) -> &'a [Vec<Cell>] {

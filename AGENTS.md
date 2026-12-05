@@ -310,6 +310,11 @@ a breaking change (see [Versioning](#versioning)).
   `cargo fmt` and `cargo deny` find them.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock
   warning.
+- `PRIVACY.md` is the privacy policy: what the plugin and the installer send
+  to Sentry, and how to turn it off, as Koala's and Warlock's say for
+  theirs. The installer shows it on its Privacy page, installs it beside the
+  plugin, and links it from winget's manifests as of the tag. A change to
+  what's collected changes it in the same commit, with its effective date.
 - `test/` holds the tests, which run without OBS. `unit.c` checks what is
   written against fixed bytes, and the clock check's verdicts.
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
@@ -343,7 +348,9 @@ a breaking change (see [Versioning](#versioning)).
   (`cmake/common/bootstrap.cmake` reads it from the source root);
   `.clang-format` and `.gersemirc` (both formatters search upward from each
   file, and they cover `src/` and `cmake/` alike);
-  `git-conventional-commits.yaml` (the hook requires it there).
+  `git-conventional-commits.yaml` (the hook requires it there); and
+  `PRIVACY.md`, beside `LICENSE.md` and `README.md`, where GitHub shows it
+  and the installer and winget's `PrivacyUrl` take it from.
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`

@@ -1,0 +1,43 @@
+# OpenClockInject privacy policy
+
+*Effective 4 December 2026. Publisher: Parker Wahle, regulad@regulad.xyz.*
+
+OpenClockInject is a plugin for OBS Studio. It writes into the video OBS streams the time at which OBS made each frame, by this computer's clock, so that streams from several computers can be lined up. It comes as two programs: the plugin, which OBS runs, and its installer.
+
+## The video goes only where OBS sends it
+
+OpenClockInject reads the video OBS encodes only to add the time to each frame. It doesn't keep the video or send it anywhere else. The time it adds goes with the stream, so whoever receives the stream can read when OBS made each frame.
+
+## Diagnostics
+
+To find and fix problems, OpenClockInject's releases send crash reports and diagnostics (a build of OpenClockInject from its source code sends none) to Sentry (Functional Software, Inc., sentry.io), a service that stores them on our behalf, in the United States:
+
+- **Errors and crash reports:** what went wrong and where in OpenClockInject's code, with the warnings that came before and the names (not the folders) of the program files OBS had loaded. A crash is reported only if it happens in OpenClockInject's code, the next time OBS starts. Crashes elsewhere in OBS, or in its other plugins, aren't.
+- **Usage statistics:** when OBS loads and unloads the plugin, and each stream it stamps: when it started and stopped, the kind of output (SRT or RTMP), the codec and which of OBS's encoders made the video, how many frames it stamped and how many it couldn't, and each time the clock jumped during it. And each install, upgrade, repair, or removal: its steps, how it ended, whether it showed its pages, the options chosen, and why it refused to install, if it did.
+- **This computer:** OpenClockInject's and OBS's versions, the Windows version, the processor, and the amount of memory.
+- **This computer's clock:** whether something keeps it on time; if that's Windows Time, how it starts, how often it checks the time, and whether Group Policy sets it; and where the time comes from: one of the public time services by name (Microsoft, Cloudflare, the NTP Pool, or NIST), or only that it's another server, the organization's domain, or another program.
+
+OpenClockInject doesn't send names (yours, this computer's, or your servers'), user, account, or device IDs, network (MAC or IP) addresses, the stream's address and key, or anything else that identifies you or your organization, and our diagnostics service is set not to store IP addresses. It does note roughly where each report came from (the city, region, and country), which it works out from the connection before discarding the address.
+
+This is used only to diagnose and improve OpenClockInject. It isn't sold, shared for advertising, or combined with other data. Sentry keeps it for up to 90 days.
+
+## Turning diagnostics off
+
+Set the environment variable `DO_NOT_TRACK` to `1` (any value but empty, `0`, or `false` will do), and a program that sees it sends nothing. Each reads its own environment:
+
+- **The plugin** reads OBS's: `setx DO_NOT_TRACK 1` for your account is enough, then start OBS again.
+- **The installer** reads what Windows Installer runs it with: set `DO_NOT_TRACK` system-wide before installing, for instance with `setx /M DO_NOT_TRACK 1` as an administrator, and it sends nothing either.
+
+Set system-wide, it turns off both.
+
+## Children
+
+OpenClockInject isn't directed at children and doesn't knowingly collect children's personal information.
+
+## Contact
+
+Questions: regulad@regulad.xyz.
+
+## Changes
+
+We'll update this page, and its effective date, if any of it changes.
