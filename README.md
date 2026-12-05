@@ -8,7 +8,7 @@ machines by time.
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
 - H.264 and HEVC.
 
-It's in early development, and has no release yet.
+It's in early development.
 
 ## Requirements
 
@@ -19,6 +19,16 @@ It's in early development, and has no release yet.
   emulation.
 - **Windows 11.**
 - **OBS Studio 31.0 or later,** its x64 build.
+- **The Microsoft Visual C++ v14 Redistributable (x64),** recent enough for
+  the plugin; the installer names the version it needs if yours is older.
+
+## Installing
+
+Download `OpenClockInject-<version>-x64.msi` from the
+[latest release](https://github.com/regulad/OpenClockInject/releases/latest)
+and run it; OBS loads the plugin the next time it starts. Unless you clear
+`Keep this computer's clock accurate`, it sets Windows Time to keep the clock
+synchronized, since the stamps are only as accurate as the clock.
 
 ## Privacy
 
