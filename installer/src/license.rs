@@ -9,12 +9,15 @@ use std::path::Path;
 use fe_msi_kit::{Result, rtf};
 
 /// What the page says before the license.
-const INTRO: [&str; 3] = [
+const INTRO: [&str; 4] = [
     "**OpenClockInject is free software.**",
     "`openclockinject.dll`, the plugin, and this installer's own code are licensed under the GNU Affero General \
      Public License, version 3 or (at your option) any later version. Its source code is at \
      https://github.com/regulad/OpenClockInject.",
     "The license follows, and is installed with the plugin.",
+    "The plugin and the installer are built with other free software, Sentry's SDK for C among it, which sends OpenClockInject's \
+     diagnostics (PRIVACY.md says what, and how to turn them off): THIRD-PARTY-NOTICES.txt, installed with the \
+     plugin, has its licenses.",
 ];
 
 /// The licenses, in the order the page shows them.

@@ -11,7 +11,14 @@ machines by time.
   (x86-64-v3). Most CPUs that Windows 11 supports have it, but some Intel
   Celeron and Pentium models don't.
 
-It's in early development: nothing is implemented yet.
+It's in early development, and has no release yet.
+
+## Privacy
+
+Releases send crash reports and diagnostics to Sentry, and nothing that
+identifies you; a build from source sends none.
+[PRIVACY.md](./PRIVACY.md) says what's sent, and how to turn it off with
+`DO_NOT_TRACK`.
 
 ## License
 
@@ -20,3 +27,6 @@ General Public License, version 3 or (at your option) any later version; see
 [LICENSE.md](./LICENSE.md). The build system and the stubs in `src/` come
 from [`obs-plugintemplate`](https://github.com/obsproject/obs-plugintemplate),
 under the GNU General Public License, version 2 or later.
+[`sentry-native`](https://github.com/getsentry/sentry-native), in
+`third_party/`, is under the MIT License, as is the code it vendors; the
+installer installs their licenses as `THIRD-PARTY-NOTICES.txt`.

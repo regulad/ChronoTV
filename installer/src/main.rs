@@ -21,7 +21,9 @@
 //! - `openclockinject.dll`, the plugin, and its text (`data\locale`);
 //! - the license, `LICENSE.md`;
 //! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
-//!   winget's manifests link as of the release's tag.
+//!   winget's manifests link as of the release's tag;
+//! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written from
+//!   `third_party/sentry-native` as it packages ([`notices`]).
 //!
 //! It installs only where the plugin can run, and says what's missing
 //! otherwise:
@@ -49,16 +51,17 @@
 //! winget's among them, show none.
 
 mod license;
+mod notices;
 mod ui;
 
 use std::path::{Path, PathBuf};
 
 use fe_msi_kit::winget::{self, Dependency, Manifest};
 use fe_msi_kit::{
-    CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT, LOCATOR_DIRECTORY, Payload,
-    Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES, UPGRADE_ONLY_DETECT, VcRuntime,
-    file_table, file_version, media_table, n, new_guid, package_properties, product_version, runtime_min, s, schema,
-    sequence, with_sizes,
+    CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT,
+    LOCATOR_DIRECTORY, Payload, Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES,
+    UPGRADE_ONLY_DETECT, VcRuntime, file_table, file_version, media_table, n, new_guid, package_properties,
+    product_version, runtime_min, s, schema, sequence, with_sizes,
 };
 
 // GUIDs that never change. Generated once with PowerShell 7.6.10's
@@ -79,6 +82,9 @@ const COMPONENT_LOCALE: &str = "{A84A3B2C-F18C-4F24-A0A4-74E6721D565E}";
 const COMPONENT_LICENSE: &str = "{EBCB7B39-62DF-4F6A-8A25-8407FAC11A6C}";
 /// Key file `PRIVACY.md`. Generated 2026-12-04, as above.
 const COMPONENT_PRIVACY: &str = "{E308CEE8-ECCD-40BD-B43B-BA1355E1469C}";
+/// Key file `THIRD-PARTY-NOTICES.txt` ([`notices`]). Generated 2026-12-05,
+/// as above.
+const COMPONENT_NOTICES: &str = "{01DD6974-B620-46F4-8591-B8124FA883FD}";
 
 /// The least OBS: 31.0.0, the first with the APIs the plugin is built on
 /// (AGENTS.md, "Scope").
@@ -118,6 +124,14 @@ const DESCRIPTION: &str = "Stamps every video frame OBS Studio streams with the 
 const CABINET: &str = "openclockinject.cab";
 /// The custom actions' DLL, in the Binary table.
 const CUSTOM_ACTIONS: &str = "OciCustomActions";
+/// How setup ended, for the diagnostics (`src/msi-ca.c`): the custom
+/// actions' entry points, which `ui` names too.
+pub const FINISHED: &str = "Finished";
+pub const FAILED: &str = "Failed";
+pub const CANCELLED: &str = "Cancelled";
+/// An install without the full UI (`UILevel` 5), whose own pages report how
+/// it ended: silent (2), basic (3) or reduced (4).
+const NO_FULL_UI: &str = "UILevel < 5";
 
 /// The repository.
 fn root() -> PathBuf {
@@ -226,6 +240,7 @@ fn tables(
         ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
         ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
         ("Privacy", COMPONENT_PRIVACY, "PLUGINDIR", "PRIVACY.md"),
+        ("Notices", COMPONENT_NOTICES, "PLUGINDIR", "THIRD_PARTY_NOTICES.txt"),
     ];
     for (name, guid, dir, key) in components {
         component.row(vec![s(name), s(guid), s(dir), n(COMPONENT_64BIT), None, s(key)]);
@@ -253,6 +268,10 @@ fn tables(
         [("CheckProcessor", CA_DLL), ("CheckClock", CA_DLL), ("ApplyClock", elevated), ("ResetClock", elevated)]
     {
         custom_action.row(vec![s(action), n(kind), s(CUSTOM_ACTIONS), s(action), None]);
+    }
+    // Their return value isn't checked: a report never fails setup.
+    for action in [FINISHED, FAILED, CANCELLED] {
+        custom_action.row(vec![s(action), n(CA_DLL | CA_CONTINUE), s(CUSTOM_ACTIONS), s(action), None]);
     }
     all.push(custom_action);
 
@@ -361,6 +380,13 @@ fn tables(
             ("ResetClock", Some(&reset), 6580),
             ("ApplyClock", Some(&apply), 6590),
             ("InstallFinalize", None, 6600),
+            // How it ended, for the diagnostics, as Warlock's: finished,
+            // whatever the UI; with no full UI, failed or cancelled as the
+            // ending actions (with one, the Failed and Cancelled pages' Finish
+            // reports it, `ui`).
+            (FINISHED, None, 6650),
+            (CANCELLED, Some(NO_FULL_UI), -2),
+            (FAILED, Some(NO_FULL_UI), -3),
         ],
     ));
     all.push(sequence(
@@ -412,12 +438,16 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let plugin = built.join("openclockinject.dll");
     let custom_actions = built.join("openclockinject-msi-ca.dll");
     let version = version_of(&plugin)?;
+    let notices = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(notices::FILE);
+    std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
+    std::fs::write(&notices, notices::generate(root)?)?;
     // The File key, the component, the `short|long` name, the source, and
     // whether it's vital.
     let mut payload = vec![
         ("openclockinject.dll".to_string(), "Plugin", "OCI.DLL|openclockinject.dll".to_string(), plugin.clone(), true),
         ("LICENSE.md".into(), "License", "LICENSE.MD|LICENSE.md".into(), root.join("LICENSE.md"), false),
         ("PRIVACY.md".into(), "Privacy", "PRIVACY.MD|PRIVACY.md".into(), root.join("PRIVACY.md"), false),
+        (file_key(notices::FILE), "Notices", format!("NOTICES.TXT|{}", notices::FILE), notices, false),
     ];
     for (i, (name, source)) in locales(root)?.into_iter().enumerate() {
         payload.push((file_key(&name), "Locale", format!("LOCALE{i}.INI|{name}"), source, true));
@@ -552,13 +582,42 @@ mod tests {
     #[test]
     fn the_custom_actions_share_the_properties() {
         let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
-        for p in [AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY] {
+        for p in [AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY, RESET_CLOCK, OBS_FOUND, RUNTIME_DLLS[0].0] {
             assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
-        for action in ["CheckProcessor", "CheckClock", "ApplyClock", "ResetClock"] {
+        for action in ["CheckProcessor", "CheckClock", "ApplyClock", "ResetClock", FINISHED, FAILED, CANCELLED] {
             assert!(source.contains(&format!("__stdcall {action}(MSIHANDLE install)")), "no {action}");
             assert!(custom_action.iter().any(|r| r[0] == s(action) && r[3] == s(action)), "{action}");
+        }
+    }
+
+    /// How setup ended reaches the diagnostics once, whatever the UI:
+    /// finished after InstallFinalize; failed or cancelled from the Failed
+    /// and Cancelled pages' Finish with the full UI, and as the execute
+    /// sequence's ending actions without it. None can fail setup.
+    #[test]
+    fn how_setup_ended_is_reported() {
+        let all = all();
+        let execute = rows(&all, "InstallExecuteSequence");
+        let at = |action: &str| execute.iter().find(|r| r[0] == s(action)).unwrap_or_else(|| panic!("no {action}"));
+        let number = |action: &str| -> i32 { at(action)[2].as_deref().unwrap().parse().unwrap() };
+        assert!(number(FINISHED) > number("InstallFinalize"));
+        assert_eq!(at(FINISHED)[1], None);
+        assert_eq!((at(CANCELLED)[1].as_deref(), number(CANCELLED)), (Some(NO_FULL_UI), -2));
+        assert_eq!((at(FAILED)[1].as_deref(), number(FAILED)), (Some(NO_FULL_UI), -3));
+        for action in [FINISHED, FAILED, CANCELLED] {
+            let row = rows(&all, "CustomAction").iter().find(|r| r[0] == s(action)).unwrap();
+            assert_eq!(row[1], n(CA_DLL | CA_CONTINUE), "{action}");
+        }
+        let events = rows(&all, "ControlEvent");
+        for (dialog, action) in [("UserExitDlg", CANCELLED), ("FatalErrorDlg", FAILED)] {
+            let finish: Vec<_> = events
+                .iter()
+                .filter(|r| r[0] == s(dialog) && r[1] == s("Finish"))
+                .map(|r| (r[2].clone(), r[3].clone()))
+                .collect();
+            assert!(finish.contains(&(s("DoAction"), s(action))), "{dialog}: {finish:?}");
         }
     }
 
@@ -582,7 +641,10 @@ mod tests {
         let number = |action: &str| -> i32 { at(action)[2].as_deref().unwrap().parse().unwrap() };
         let later: Vec<&str> = execute
             .iter()
-            .filter(|r| r[2].as_deref().unwrap().parse::<i32>().unwrap() > number("RemoveExistingProducts"))
+            .filter(|r| {
+                let at = r[2].as_deref().unwrap().parse::<i32>().unwrap();
+                at > number("RemoveExistingProducts") && at <= number("InstallFinalize")
+            })
             .map(|r| r[0].as_deref().unwrap())
             .collect();
         assert_eq!(later, ["ResetClock", "ApplyClock", "InstallFinalize"]);

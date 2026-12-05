@@ -19,13 +19,14 @@
 //! - Repair or remove: the same checkbox under Repair, which the plugin's
 //!   warning points at, and "Reset time settings (not recommended)" under
 //!   Remove.
-//! - Progress, then Done, Cancelled or Failed; a confirmation before
-//!   cancelling; the error dialog Windows Installer reports through.
+//! - Progress, then Done, Cancelled or Failed, whose Finish reports how setup
+//!   ended to the diagnostics; a confirmation before cancelling; the error
+//!   dialog Windows Installer reports through.
 
 use fe_msi_kit::s;
 use fe_msi_kit::ui::{Ends, Step, Ui};
 
-use crate::{CLOCK_OK, CLOCK_POLICY, FIX_CLOCK, RESET_CLOCK};
+use crate::{CANCELLED, CLOCK_OK, CLOCK_POLICY, FAILED, FIX_CLOCK, RESET_CLOCK};
 
 /// The first page of an install.
 pub const FIRST: &str = "LicenseDlg";
@@ -79,13 +80,15 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     clock(&mut ui);
     maintenance(&mut ui);
     ui.progress_page();
+    // The Cancelled and Failed pages' Finish reports how setup ended, for the
+    // diagnostics (`src/msi-ca.c`), then ends it.
     ui.ends(&Ends {
         installed: "OpenClockInject is installed. OBS loads it the next time it starts, and from then on stamps \
                     every frame it streams with this computer's time.",
         removed: "OpenClockInject is removed.",
         finish: &[],
-        cancelled: None,
-        failed: None,
+        cancelled: Some(CANCELLED),
+        failed: Some(FAILED),
     });
     ui.cancel_dialog();
     ui.error_dialog();

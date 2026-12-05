@@ -26,11 +26,29 @@
  *
  * ApplyClock has no rollback action: it's the last action before
  * InstallFinalize, so only cancelling during it would roll the install back
- * around it, and its settings are then left as it made them. */
+ * around it, and its settings are then left as it made them.
+ *
+ * Diagnostics (AGENTS.md, "Diagnostics"; PRIVACY.md): every action reports
+ * to Sentry's openclockinject-installer project (diagnostics.h), as
+ * Warlock's custom actions do, unless DO_NOT_TRACK is set in its own
+ * environment:
+ * - each action as a transaction, with what it found and did, and its
+ *   failures as errors; the crashes of its own code;
+ * - the install's kind (install, upgrade, repair, uninstall), its UI, and
+ *   the options chosen, which immediate actions read from its properties
+ *   (deferred ones can't);
+ * - how the install ended: Finished after InstallFinalize; Failed and
+ *   Cancelled from the Failed and Cancelled pages' Finish, or, without the
+ *   full UI, as the execute sequence's ending actions; and why it refused
+ *   to install, if it did, from the launch conditions' properties.
+ * Windows Installer may unload this DLL between actions, so each starts
+ * and stops the diagnostics itself. */
 
+#include "diagnostics.h"
 #include "timesync.h"
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -38,6 +56,16 @@
 #include <windows.h>
 #include <msi.h>
 #include <msiquery.h>
+
+/* The installer's Sentry project, regulad/openclockinject-installer
+ * (platform native, from regulad/homelab's tofu/sentry), built in only for a
+ * release (OCI_DSNS, CMakeLists.txt). A DSN only lets a client send events,
+ * so it isn't a secret. */
+#if OCI_DSNS
+#define DSN "https://74beb885dbd243f6d0c68f8c96475e96@o4506961510596608.ingest.us.sentry.io/4512545198047232"
+#else
+#define DSN ""
+#endif
 
 /* The property CheckProcessor sets, which a launch condition reads; the MSI
  * builder (installer/src/main.rs) names it too. */
@@ -48,6 +76,12 @@
 #define CLOCK_POLICY L"CLOCKPOLICY"
 /* The checkbox "Keep this computer's clock accurate", ticked by default. */
 #define FIX_CLOCK L"FIXCLOCK"
+/* For the diagnostics: the remove path's "Reset time settings (not
+ * recommended)", and what the launch conditions' searches set; the MSI
+ * builder names them too. */
+#define RESET_CLOCK L"RESETCLOCK"
+#define OBS_FOUND L"OBSFOUND"
+#define RUNTIME_FOUND L"VCRUNTIME140"
 
 #define W32TIME L"W32Time"
 #define CONFIG_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Config"
@@ -56,23 +90,155 @@
 /* How long to wait for Windows Time to start or stop, and for w32tm. */
 #define WAIT_MS 30000
 
-/* A line in the install's log. */
-static void say(MSIHANDLE install, const wchar_t *format, ...)
+static void say_text(MSIHANDLE install, const wchar_t *text)
 {
-	wchar_t text[2048];
-	va_list args;
-	MSIHANDLE record;
+	const MSIHANDLE record = MsiCreateRecord(0);
 
-	va_start(args, format);
-	_vsnwprintf_s(text, _countof(text), _TRUNCATE, format, args);
-	va_end(args);
-
-	record = MsiCreateRecord(0);
 	if (!record)
 		return;
 	MsiRecordSetStringW(record, 0, text);
 	MsiProcessMessage(install, INSTALLMESSAGE_INFO, record);
 	MsiCloseHandle(record);
+}
+
+/* A line in the install's log. */
+static void say(MSIHANDLE install, const wchar_t *format, ...)
+{
+	wchar_t text[2048];
+	va_list args;
+
+	va_start(args, format);
+	_vsnwprintf_s(text, _countof(text), _TRUNCATE, format, args);
+	va_end(args);
+	say_text(install, text);
+}
+
+/* The current action's failures, which make its transaction's status an
+ * internal error. */
+static unsigned failures;
+
+/* A failure: a line in the install's log, and an error in the diagnostics.
+ * They name only Windows Time's own keys, its service and w32tm. */
+static void fail(MSIHANDLE install, const wchar_t *format, ...)
+{
+	wchar_t text[2048];
+	char utf8[4096];
+	va_list args;
+
+	va_start(args, format);
+	_vsnwprintf_s(text, _countof(text), _TRUNCATE, format, args);
+	va_end(args);
+	failures++;
+	say_text(install, text);
+	if (WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, sizeof(utf8), NULL, NULL) > 0)
+		oci_diagnostics_error(utf8);
+}
+
+/* Whether property is set to anything. Deferred actions see none. */
+static bool has(MSIHANDLE install, const wchar_t *property)
+{
+	wchar_t value[2];
+	DWORD size = _countof(value);
+	const UINT rc = MsiGetPropertyW(install, property, value, &size);
+
+	return rc == ERROR_MORE_DATA || (rc == ERROR_SUCCESS && size > 0);
+}
+
+/* What kind of install this is. */
+static const char *install_kind(MSIHANDLE install)
+{
+	wchar_t remove[8];
+	DWORD size = _countof(remove);
+
+	if (MsiGetPropertyW(install, L"REMOVE", remove, &size) == ERROR_SUCCESS && _wcsicmp(remove, L"ALL") == 0)
+		return "uninstall";
+	if (has(install, L"Installed"))
+		return "repair";
+	if (has(install, L"OLDERFOUND"))
+		return "upgrade";
+	return "install";
+}
+
+/* How much of its UI it shows. */
+static const char *install_ui(MSIHANDLE install)
+{
+	wchar_t level[8];
+	DWORD size = _countof(level);
+
+	if (MsiGetPropertyW(install, L"UILevel", level, &size) != ERROR_SUCCESS)
+		return "unknown";
+	switch (_wtoi(level)) {
+	case 2:
+		return "none";
+	case 3:
+		return "basic";
+	case 4:
+		return "reduced";
+	case 5:
+		return "full";
+	default:
+		return "unknown";
+	}
+}
+
+static void set_bool(sentry_value_t object, const char *key, bool value)
+{
+	sentry_value_set_by_key(object, key, sentry_value_new_bool(value));
+}
+
+/* The install's kind, its UI, the options chosen and what the searches
+ * found, as the "install" context: none of it identifying. The clock's state
+ * is the clock context's (oci_diagnostics_clock), not CheckClock's
+ * properties, which the execute sequence doesn't get. */
+static void set_install_context(MSIHANDLE install)
+{
+	const char *kind = install_kind(install);
+	const char *ui = install_ui(install);
+	sentry_value_t facts;
+
+	if (!oci_diagnostics_on())
+		return;
+	facts = sentry_value_new_object();
+	sentry_value_set_by_key(facts, "kind", sentry_value_new_string(kind));
+	sentry_value_set_by_key(facts, "ui", sentry_value_new_string(ui));
+	/* This version, removed by a newer one's install. */
+	set_bool(facts, "upgrading", has(install, L"UPGRADINGPRODUCTCODE"));
+	set_bool(facts, "fix_clock", has(install, FIX_CLOCK));
+	set_bool(facts, "reset_clock", has(install, RESET_CLOCK));
+	set_bool(facts, "avx2_found", has(install, AVX2_FOUND));
+	set_bool(facts, "obs_found", has(install, OBS_FOUND));
+	set_bool(facts, "runtime_found", has(install, RUNTIME_FOUND));
+	set_bool(facts, "older_found", has(install, L"OLDERFOUND"));
+	set_bool(facts, "newer_found", has(install, L"NEWERFOUND"));
+	sentry_set_context("install", facts);
+	oci_diagnostics_tag("install.kind", kind);
+	oci_diagnostics_tag("install.ui", ui);
+}
+
+/* Starts the diagnostics for an action, keeping what isn't sent yet in the
+ * temporary folder of the account it runs as, and its transaction. Deferred
+ * actions read no properties, so theirs has no install context. */
+static sentry_transaction_t *begin(MSIHANDLE install, const char *name, const char *operation, bool deferred)
+{
+	wchar_t database[MAX_PATH + 1];
+	const DWORD n = GetTempPath2W(_countof(database), database);
+
+	failures = 0;
+	if (n && n < _countof(database) && wcscat_s(database, _countof(database), L"OpenClockInject-installer") == 0)
+		oci_diagnostics_start(DSN, database, NULL, NULL);
+	say(install, L"%hs: %hs", name, oci_diagnostics_state(DSN));
+	if (!deferred)
+		set_install_context(install);
+	return oci_diagnostics_begin(name, operation);
+}
+
+/* Finishes the action's transaction, an internal error if it failed at
+ * something, and stops the diagnostics. */
+static void end(sentry_transaction_t *transaction, sentry_span_status_t status)
+{
+	oci_diagnostics_end(transaction,
+			    status == SENTRY_SPAN_STATUS_OK && failures ? SENTRY_SPAN_STATUS_INTERNAL_ERROR : status);
+	oci_diagnostics_stop();
 }
 
 /* The state, as the plugin logs it. */
@@ -89,28 +255,53 @@ static void say_state(MSIHANDLE install, const wchar_t *action, const struct oci
 	    names, state->type, state->ntp_server, complete ? L"" : L"; some settings couldn't be read");
 }
 
-UINT __declspec(dllexport) __stdcall CheckProcessor(MSIHANDLE install)
+/* Finds whether the processor has AVX2. */
+static void check_processor(MSIHANDLE install)
 {
+	sentry_transaction_t *t = begin(install, "CheckProcessor", "msi.custom_action", false);
 	/* Documented for Windows 10 2004 and later, which Windows 11 is. */
 	const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
 
 	say(install, L"CheckProcessor: AVX2 %d", avx2);
 	MsiSetPropertyW(install, AVX2_FOUND, avx2 ? L"1" : L"");
+	oci_diagnostics_data(t, "avx2", sentry_value_new_bool(avx2));
+	end(t, SENTRY_SPAN_STATUS_OK);
+}
+
+UINT __declspec(dllexport) __stdcall CheckProcessor(MSIHANDLE install)
+{
+	__try {
+		check_processor(install);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	return ERROR_SUCCESS;
+}
+
+/* Checks the clock, for the pages. */
+static void check_clock(MSIHANDLE install)
+{
+	sentry_transaction_t *t = begin(install, "CheckClock", "msi.custom_action", false);
+	struct oci_timesync_state state;
+	const bool complete = oci_timesync_read(&state);
+	const uint32_t problems = oci_timesync_problems(&state);
+
+	say_state(install, L"CheckClock", &state, complete);
+	MsiSetPropertyW(install, CLOCK_OK, problems == 0 ? L"1" : L"");
+	MsiSetPropertyW(install, CLOCK_POLICY, state.policy_managed ? L"1" : L"");
+	/* Grayed out, the checkbox shows what will happen: nothing. */
+	if (state.policy_managed && problems)
+		MsiSetPropertyW(install, FIX_CLOCK, L"");
+	oci_diagnostics_clock(&state, complete);
+	oci_diagnostics_data(t, "clock.problems", sentry_value_new_int64(problems));
+	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
 UINT __declspec(dllexport) __stdcall CheckClock(MSIHANDLE install)
 {
-	struct oci_timesync_state state;
-	const bool complete = oci_timesync_read(&state);
-	const bool ok = oci_timesync_problems(&state) == 0;
-
-	say_state(install, L"CheckClock", &state, complete);
-	MsiSetPropertyW(install, CLOCK_OK, ok ? L"1" : L"");
-	MsiSetPropertyW(install, CLOCK_POLICY, state.policy_managed ? L"1" : L"");
-	/* Grayed out, the checkbox shows what will happen: nothing. */
-	if (state.policy_managed && !ok)
-		MsiSetPropertyW(install, FIX_CLOCK, L"");
+	__try {
+		check_clock(install);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	return ERROR_SUCCESS;
 }
 
@@ -119,7 +310,7 @@ static bool set_dword(MSIHANDLE install, const wchar_t *key, const wchar_t *name
 	const LSTATUS rc = RegSetKeyValueW(HKEY_LOCAL_MACHINE, key, name, REG_DWORD, &value, sizeof(value));
 
 	if (rc != ERROR_SUCCESS)
-		say(install, L"setting %ls\\%ls to %lu: error %ld", key, name, value, rc);
+		fail(install, L"setting %ls\\%ls to %lu: error %ld", key, name, value, rc);
 	return rc == ERROR_SUCCESS;
 }
 
@@ -139,7 +330,7 @@ static bool wait_for(SC_HANDLE service, DWORD state)
 }
 
 /* Runs %SystemRoot%\System32\w32tm.exe with arguments, logging what it
- * printed and how it exited. */
+ * printed and how it exited. Only how it exited goes to the diagnostics. */
 static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 {
 	wchar_t program[MAX_PATH];
@@ -158,7 +349,7 @@ static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 
 	const UINT folder = GetSystemDirectoryW(program, MAX_PATH);
 	if (!folder || folder >= MAX_PATH - 11) {
-		say(install, L"w32tm %ls: no system folder (error %lu)", arguments, GetLastError());
+		fail(install, L"w32tm %ls: no system folder (error %lu)", arguments, GetLastError());
 		return;
 	}
 	wcscat_s(program, MAX_PATH, L"\\w32tm.exe");
@@ -166,7 +357,7 @@ static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 
 	/* Its output fits the pipe's buffer, so it never waits on us to read. */
 	if (!CreatePipe(&read, &write, &inherit, 65536)) {
-		say(install, L"w32tm %ls: no pipe (error %lu)", arguments, GetLastError());
+		fail(install, L"w32tm %ls: no pipe (error %lu)", arguments, GetLastError());
 		return;
 	}
 	SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
@@ -174,7 +365,7 @@ static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 	startup.hStdOutput = write;
 	startup.hStdError = write;
 	if (!CreateProcessW(program, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process)) {
-		say(install, L"w32tm %ls: didn't start (error %lu)", arguments, GetLastError());
+		fail(install, L"w32tm %ls: didn't start (error %lu)", arguments, GetLastError());
 		CloseHandle(read);
 		CloseHandle(write);
 		return;
@@ -182,7 +373,7 @@ static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 	CloseHandle(write);
 	if (WaitForSingleObject(process.hProcess, WAIT_MS) != WAIT_OBJECT_0) {
 		TerminateProcess(process.hProcess, 1);
-		say(install, L"w32tm %ls: still running after %u s, stopped", arguments, WAIT_MS / 1000);
+		fail(install, L"w32tm %ls: still running after %u s, stopped", arguments, WAIT_MS / 1000);
 	}
 	GetExitCodeProcess(process.hProcess, &code);
 	if (PeekNamedPipe(read, NULL, 0, NULL, &available, NULL) && available)
@@ -191,6 +382,8 @@ static void w32tm(MSIHANDLE install, const wchar_t *arguments)
 	converted = MultiByteToWideChar(CP_OEMCP, 0, output, (int)length, text, _countof(text) - 1);
 	text[converted > 0 ? converted : 0] = L'\0';
 	say(install, L"w32tm %ls: exit %lu: %ls", arguments, code, text);
+	if (code != 0)
+		fail(install, L"w32tm %ls: exit %lu", arguments, code);
 	CloseHandle(process.hProcess);
 	CloseHandle(process.hThread);
 	CloseHandle(read);
@@ -202,18 +395,18 @@ static void stop(MSIHANDLE install, SC_HANDLE service)
 	SERVICE_STATUS status;
 
 	if (!ControlService(service, SERVICE_CONTROL_STOP, &status) && GetLastError() != ERROR_SERVICE_NOT_ACTIVE)
-		say(install, L"stopping Windows Time: error %lu", GetLastError());
+		fail(install, L"stopping Windows Time: error %lu", GetLastError());
 	else if (!wait_for(service, SERVICE_STOPPED))
-		say(install, L"Windows Time didn't stop in %u s", WAIT_MS / 1000);
+		fail(install, L"Windows Time didn't stop in %u s", WAIT_MS / 1000);
 }
 
 /* Starts the service and waits for it to run. */
 static void start(MSIHANDLE install, SC_HANDLE service)
 {
 	if (!StartServiceW(service, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
-		say(install, L"starting Windows Time: error %lu", GetLastError());
+		fail(install, L"starting Windows Time: error %lu", GetLastError());
 	else if (!wait_for(service, SERVICE_RUNNING))
-		say(install, L"Windows Time didn't reach running in %u s", WAIT_MS / 1000);
+		fail(install, L"Windows Time didn't reach running in %u s", WAIT_MS / 1000);
 }
 
 /* Windows Time as a service: Automatic, without its start triggers,
@@ -241,17 +434,17 @@ static void keep_running(MSIHANDLE install, bool triggered)
 	SERVICE_FAILURE_ACTIONSW failure = {86400, NULL, NULL, _countof(restart), restart};
 
 	if (!service) {
-		say(install, L"opening Windows Time's service: error %lu", GetLastError());
+		fail(install, L"opening Windows Time's service: error %lu", GetLastError());
 		goto done;
 	}
 	if (!ChangeServiceConfigW(service, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE, NULL, NULL, NULL,
 				  NULL, NULL, NULL, NULL))
-		say(install, L"making Windows Time start with Windows: error %lu", GetLastError());
+		fail(install, L"making Windows Time start with Windows: error %lu", GetLastError());
 	/* Deleting triggers fails (87) when there are none. */
 	if (triggered && !ChangeServiceConfig2W(service, SERVICE_CONFIG_TRIGGER_INFO, &no_triggers))
-		say(install, L"removing Windows Time's start triggers: error %lu", GetLastError());
+		fail(install, L"removing Windows Time's start triggers: error %lu", GetLastError());
 	if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS, &failure))
-		say(install, L"restarting Windows Time when it fails: error %lu", GetLastError());
+		fail(install, L"restarting Windows Time when it fails: error %lu", GetLastError());
 	stop(install, service);
 	start(install, service);
 
@@ -262,19 +455,29 @@ done:
 		CloseServiceHandle(manager);
 }
 
-UINT __declspec(dllexport) __stdcall ApplyClock(MSIHANDLE install)
+/* Microsoft's high-accuracy profile for Windows Time, unless the clock
+ * passes the check already, or Group Policy manages it. */
+static void apply_clock(MSIHANDLE install)
 {
+	sentry_transaction_t *t = begin(install, "ApplyClock", "msi.custom_action", true);
 	struct oci_timesync_state state;
 	bool complete = oci_timesync_read(&state);
+	const uint32_t before = oci_timesync_problems(&state);
 
 	say_state(install, L"ApplyClock, before", &state, complete);
-	if (oci_timesync_problems(&state) == 0) {
+	oci_diagnostics_clock(&state, complete);
+	oci_diagnostics_data(t, "clock.problems_before", sentry_value_new_int64(before));
+	if (before == 0) {
 		say(install, L"ApplyClock: the clock passes the check already, so nothing is changed");
-		return ERROR_SUCCESS;
+		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: the clock passes"));
+		end(t, SENTRY_SPAN_STATUS_OK);
+		return;
 	}
 	if (state.policy_managed) {
 		say(install, L"ApplyClock: Group Policy manages Windows Time, so nothing is changed");
-		return ERROR_SUCCESS;
+		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: Group Policy manages it"));
+		end(t, SENTRY_SPAN_STATUS_OK);
+		return;
 	}
 
 	/* Microsoft's "Configuring systems for high accuracy", with
@@ -292,17 +495,33 @@ UINT __declspec(dllexport) __stdcall ApplyClock(MSIHANDLE install)
 
 	complete = oci_timesync_read(&state);
 	say_state(install, L"ApplyClock, after", &state, complete);
+	oci_diagnostics_clock(&state, complete);
+	oci_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
+	/* Windows Time may not have synced yet: not a failure. */
+	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	end(t, SENTRY_SPAN_STATUS_OK);
+}
+
+UINT __declspec(dllexport) __stdcall ApplyClock(MSIHANDLE install)
+{
+	__try {
+		apply_clock(install);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	return ERROR_SUCCESS;
 }
 
-UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
+/* Windows' own reset of Windows Time. */
+static void reset_clock(MSIHANDLE install)
 {
+	sentry_transaction_t *t = begin(install, "ResetClock", "msi.custom_action", true);
 	struct oci_timesync_state state;
 	bool complete = oci_timesync_read(&state);
 	SC_HANDLE manager;
 	SC_HANDLE service;
 
 	say_state(install, L"ResetClock, before", &state, complete);
+	oci_diagnostics_data(t, "clock.problems_before", sentry_value_new_int64(oci_timesync_problems(&state)));
 
 	/* Microsoft's reset: stop it, unregister and register it, start it. */
 	manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
@@ -310,7 +529,7 @@ UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
 	if (service)
 		stop(install, service);
 	else
-		say(install, L"opening Windows Time's service: error %lu", GetLastError());
+		fail(install, L"opening Windows Time's service: error %lu", GetLastError());
 	if (service)
 		CloseServiceHandle(service);
 
@@ -322,7 +541,7 @@ UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
 	if (service)
 		start(install, service);
 	else
-		say(install, L"opening Windows Time's service again: error %lu", GetLastError());
+		fail(install, L"opening Windows Time's service again: error %lu", GetLastError());
 	if (service)
 		CloseServiceHandle(service);
 	if (manager)
@@ -330,5 +549,101 @@ UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
 
 	complete = oci_timesync_read(&state);
 	say_state(install, L"ResetClock, after", &state, complete);
+	oci_diagnostics_clock(&state, complete);
+	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	end(t, SENTRY_SPAN_STATUS_OK);
+}
+
+UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
+{
+	__try {
+		reset_clock(install);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+	return ERROR_SUCCESS;
+}
+
+/* Why the install refused to go on, from the properties the launch
+ * conditions read (installer/src/main.rs): their names, joined by "+", or
+ * "none". */
+static void refusals(MSIHANDLE install, char *out, size_t size)
+{
+	const bool installed = has(install, L"Installed");
+	const struct {
+		bool refused;
+		const char *name;
+	} reasons[] = {
+		{!has(install, L"VersionNT64"), "not-64-bit"},
+		{has(install, L"NEWERFOUND"), "newer-installed"},
+		{!installed && !has(install, RUNTIME_FOUND), "no-runtime"},
+		{!installed && !has(install, AVX2_FOUND), "no-avx2"},
+		{!installed && !has(install, OBS_FOUND), "no-obs"},
+	};
+
+	out[0] = '\0';
+	for (size_t i = 0; i < _countof(reasons); i++) {
+		if (!reasons[i].refused)
+			continue;
+		if (out[0])
+			strcat_s(out, size, "+");
+		strcat_s(out, size, reasons[i].name);
+	}
+	if (!out[0])
+		strcpy_s(out, size, "none");
+}
+
+/* How the install ended, as a transaction named by its kind, with why it
+ * refused to go on, if it did, and the clock as it was left; a failure as an
+ * error too. */
+static void ended(MSIHANDLE install, const char *outcome, sentry_span_status_t status)
+{
+	const char *kind = install_kind(install);
+	sentry_transaction_t *t = begin(install, kind, "msi.install", false);
+	struct oci_timesync_state state;
+	const bool complete = oci_timesync_read(&state);
+	char refused[96];
+	char text[160];
+
+	oci_diagnostics_clock(&state, complete);
+	refusals(install, refused, sizeof(refused));
+	say(install, L"the %hs %hs; refused for: %hs", kind, outcome, refused);
+	oci_diagnostics_data(t, "outcome", sentry_value_new_string(outcome));
+	oci_diagnostics_data(t, "refused", sentry_value_new_string(refused));
+	if (status == SENTRY_SPAN_STATUS_INTERNAL_ERROR) {
+		snprintf(text, sizeof(text), "the %s failed; refused for: %s", kind, refused);
+		oci_diagnostics_error(text);
+	}
+	end(t, status);
+}
+
+/* After InstallFinalize, in the execute sequence, whatever the UI. */
+UINT __declspec(dllexport) __stdcall Finished(MSIHANDLE install)
+{
+	__try {
+		ended(install, "finished", SENTRY_SPAN_STATUS_OK);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+	return ERROR_SUCCESS;
+}
+
+/* The Failed page's Finish, or without the full UI the execute sequence's
+ * ending action. */
+UINT __declspec(dllexport) __stdcall Failed(MSIHANDLE install)
+{
+	__try {
+		ended(install, "failed", SENTRY_SPAN_STATUS_INTERNAL_ERROR);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+	return ERROR_SUCCESS;
+}
+
+/* The Cancelled page's Finish, or without the full UI the execute
+ * sequence's ending action. */
+UINT __declspec(dllexport) __stdcall Cancelled(MSIHANDLE install)
+{
+	__try {
+		ended(install, "cancelled", SENTRY_SPAN_STATUS_CANCELLED);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	return ERROR_SUCCESS;
 }
