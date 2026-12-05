@@ -441,8 +441,9 @@ a breaking change (see [Versioning](#versioning)).
   to 98 without it (six runs, 2026-12-04).
 - `.github/dependabot.yml` updates the installer's crates, the actions, and
   the hooks weekly, after two weeks, as Koala's and Warlock's does. What
-  `buildspec.json` pins, and the tools the workflows download by hash, are
-  moved by hand.
+  `buildspec.json` pins and the tools the workflows download by hash are
+  moved by hand, and so are clang-format and gersemi, which follow OBS's
+  tooling.
 
 ## Versioning
 
