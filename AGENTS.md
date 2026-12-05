@@ -527,6 +527,13 @@ a breaking change (see [Versioning](#versioning)).
   `installer/target/msi/OpenClockInject-<version>-x64.msi`.
   `cargo test --manifest-path installer/Cargo.toml` checks its tables and
   pages.
+- A build doesn't replace an installed build of the same version: Windows
+  Installer keeps an existing file of equal version (`Existing file is of an
+  equal version` in its log), and `RemoveExistingProducts` runs after the
+  new files are in. Uninstall the old build first, or reinstall with
+  `msiexec /fa`. A release raises the version, so its upgrade replaces the
+  files. Found when the MSI was installed over a build copied in by hand
+  (2026-12-05).
 - Formatters, at the versions OBS's own tooling requires: clang-format
   19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
   other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).
