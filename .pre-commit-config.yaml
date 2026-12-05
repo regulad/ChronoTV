@@ -39,13 +39,13 @@ repos:
   # C, formatted by the clang-format version obs-plugintemplate requires
   # (exactly 19.1.1, per its build-aux/.run-format.zsh).
   - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: e9cd1c0a026ff2998216a54a7129d5d0ed3f6c46  # frozen: v19.1.1
+    rev: ce4bd7270237e95464b37d808b942f02785192c4  # frozen: v23.1.5
     hooks:
       - id: clang-format
         types_or: [c, c++]
   # CMake, formatted by the gersemi version obsproject/homebrew-tools installs.
   - repo: https://github.com/BlankSpruce/gersemi
-    rev: 400067aed447b6ab8ab6fe05cb05552fef7417e8  # frozen: 0.21.0
+    rev: 953df975047d8014014a4f818e6a8c80e3b5efc2  # frozen: 0.29.2
     hooks:
       - id: gersemi
   # The installer's builder, a Rust crate in installer/, as Koala's and
