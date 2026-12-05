@@ -5,10 +5,11 @@
  * the clock accurate, which takes the administrator rights only it has, and
  * a check of the processor.
  *
- * - CheckProcessor, before the launch conditions: whether the processor has
- *   AVX2, which the plugin is compiled for (AGENTS.md, "Building"). This DLL
- *   is compiled without it (CMakeLists.txt), so that it runs where the
- *   plugin can't, and setup can say so.
+ * - CheckProcessor, before the launch conditions: whether this is an x86-64
+ *   PC, and whether its processor has AVX2, which the plugin is compiled for
+ *   (AGENTS.md, "Scope" and "Building"). This DLL is compiled without AVX2
+ *   (CMakeLists.txt), so that it runs where the plugin can't, and setup can
+ *   say so.
  * - CheckClock, before the pages: whether the clock passes the plugin's own
  *   check (timesync.c), and whether Group Policy manages Windows Time, for
  *   the pages to say so.
@@ -67,8 +68,9 @@
 #define DSN ""
 #endif
 
-/* The property CheckProcessor sets, which a launch condition reads; the MSI
- * builder (installer/src/main.rs) names it too. */
+/* The properties CheckProcessor sets, which the launch conditions read; the
+ * MSI builder (installer/src/main.rs) names them too. */
+#define X64_FOUND L"X64FOUND"
 #define AVX2_FOUND L"AVX2FOUND"
 /* The properties CheckClock sets, which the pages' conditions read; the MSI
  * builder names them too. */
@@ -205,6 +207,7 @@ static void set_install_context(MSIHANDLE install)
 	set_bool(facts, "upgrading", has(install, L"UPGRADINGPRODUCTCODE"));
 	set_bool(facts, "fix_clock", has(install, FIX_CLOCK));
 	set_bool(facts, "reset_clock", has(install, RESET_CLOCK));
+	set_bool(facts, "x64_found", has(install, X64_FOUND));
 	set_bool(facts, "avx2_found", has(install, AVX2_FOUND));
 	set_bool(facts, "obs_found", has(install, OBS_FOUND));
 	set_bool(facts, "runtime_found", has(install, RUNTIME_FOUND));
@@ -255,15 +258,30 @@ static void say_state(MSIHANDLE install, const wchar_t *action, const struct oci
 	    names, state->type, state->ntp_server, complete ? L"" : L"; some settings couldn't be read");
 }
 
-/* Finds whether the processor has AVX2. */
+/* Finds whether this is an x86-64 PC, and whether its processor has AVX2.
+ * On an Arm PC, this DLL runs under Windows' x64 emulation, which shows it
+ * the processor it emulates, AVX2 included from Windows 11 24H2 on; only
+ * IsWow64Process2 reports the PC's own (Microsoft Learn, "How emulation
+ * works on Arm" and "Adjust emulation settings on Arm"). */
 static void check_processor(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "CheckProcessor", "msi.custom_action", false);
+	USHORT process = IMAGE_FILE_MACHINE_UNKNOWN;
+	USHORT native = IMAGE_FILE_MACHINE_UNKNOWN;
 	/* Documented for Windows 10 2004 and later, which Windows 11 is. */
 	const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
+	bool x64 = true;
 
-	say(install, L"CheckProcessor: AVX2 %d", avx2);
+	if (IsWow64Process2(GetCurrentProcess(), &process, &native))
+		x64 = native == IMAGE_FILE_MACHINE_AMD64;
+	else
+		/* Not refused for want of an answer: on an Arm PC, OBS would only
+		 * decline to load the plugin. */
+		fail(install, L"CheckProcessor: IsWow64Process2 failed (%lu)", GetLastError());
+	say(install, L"CheckProcessor: native machine 0x%04x, x86-64 %d, AVX2 %d", native, x64, avx2);
+	MsiSetPropertyW(install, X64_FOUND, x64 ? L"1" : L"");
 	MsiSetPropertyW(install, AVX2_FOUND, avx2 ? L"1" : L"");
+	oci_diagnostics_data(t, "x64", sentry_value_new_bool(x64));
 	oci_diagnostics_data(t, "avx2", sentry_value_new_bool(avx2));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
@@ -576,7 +594,8 @@ static void refusals(MSIHANDLE install, char *out, size_t size)
 		{!has(install, L"VersionNT64"), "not-64-bit"},
 		{has(install, L"NEWERFOUND"), "newer-installed"},
 		{!installed && !has(install, RUNTIME_FOUND), "no-runtime"},
-		{!installed && !has(install, AVX2_FOUND), "no-avx2"},
+		{!installed && !has(install, X64_FOUND), "not-x86-64"},
+		{!installed && has(install, X64_FOUND) && !has(install, AVX2_FOUND), "no-avx2"},
 		{!installed && !has(install, OBS_FOUND), "no-obs"},
 	};
 

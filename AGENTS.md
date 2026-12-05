@@ -501,8 +501,14 @@ a breaking change (see [Versioning](#versioning)).
   Celeron N4000. On such a CPU the plugin can crash OBS with an illegal
   instruction, so the MSI won't install there, as Parker decided: before
   its launch conditions, its custom actions ask
-  `IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)`. They're
-  compiled without `/arch:AVX2`, so that they run on such a CPU too. In
+  `IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)`. On an Arm
+  PC, they'd get the answer for the processor that Windows' x64 emulation
+  shows them, which has AVX2 from Windows 11 24H2 on (Microsoft Learn,
+  "Adjust emulation settings on Arm"). So they also ask `IsWow64Process2`
+  for the PC's own, and the MSI refuses anything but x86-64 (see
+  [Scope](#scope)), with only that reason on an Arm PC. Arm hardware wasn't
+  at hand to try it on. They're compiled without `/arch:AVX2`, so that they
+  run on such a CPU too. In
   their linked DLL, only the static C runtime's `memcpy`, `memset`,
   `log10` and string functions have AVX code, which they pick only after
   checking the CPU themselves (`dumpbin /disasm`, 2026-12-04; the objects

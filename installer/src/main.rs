@@ -36,8 +36,10 @@
 //!   records and the version of `obs.dll` in it;
 //! - the Visual C++ runtime the plugin links to, at least as new as the
 //!   toolset that linked it, as Warlock's and Koala's packages check;
-//! - a processor with AVX2, which the plugin is compiled for (AGENTS.md,
-//!   "Building"), as the custom actions' `CheckProcessor` finds.
+//! - an x86-64 PC whose processor has AVX2, which the plugin is compiled
+//!   for (AGENTS.md, "Scope" and "Building"), as the custom actions'
+//!   `CheckProcessor` finds: not an Arm PC, though it would run OBS's x64
+//!   build under emulation.
 //!
 //! winget installs both first: the manifests [`winget`] writes depend on
 //! them. A newer version replaces an older one, and a rebuild of the same
@@ -103,7 +105,11 @@ const OBS_FLOOR: &str = "30.65535.65535.65535";
 const OBS_FOUND: &str = "OBSFOUND";
 const OBS_PACKAGE: &str = "OBSProject.OBSStudio";
 
-/// Set by `CheckProcessor` when the processor has AVX2.
+/// Set by `CheckProcessor` when this is an x86-64 PC, not an Arm PC running
+/// setup under emulation.
+const X64_FOUND: &str = "X64FOUND";
+/// Set by `CheckProcessor` when the processor has AVX2, or an Arm PC's
+/// emulation of one does.
 const AVX2_FOUND: &str = "AVX2FOUND";
 
 /// "Keep this computer's clock accurate", ticked by default.
@@ -317,9 +323,14 @@ fn tables(
         .row(vec![s("VersionNT64"), s("OpenClockInject needs 64-bit Windows.")])
         .row(vec![s("NOT NEWERFOUND"), s("A newer version of OpenClockInject is already installed.")])
         .row(vec![s(&runtime_found), s(&runtime_missing)])
-        // These two aren't needed to repair or remove it.
+        // These aren't needed to repair or remove it. Only one is about the
+        // processor: on an Arm PC, the first, whatever its emulation offers.
         .row(vec![
-            s(&format!("Installed OR {AVX2_FOUND}")),
+            s(&format!("Installed OR {X64_FOUND}")),
+            s("OpenClockInject needs a PC with an x86-64 (Intel or AMD) processor, and this one has an Arm processor."),
+        ])
+        .row(vec![
+            s(&format!("Installed OR {AVX2_FOUND} OR NOT {X64_FOUND}")),
             s("OpenClockInject needs a processor with AVX2, and this one doesn't have it."),
         ])
         .row(vec![
@@ -587,7 +598,7 @@ mod tests {
     #[test]
     fn the_custom_actions_share_the_properties() {
         let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
-        for p in [AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY, RESET_CLOCK, OBS_FOUND, RUNTIME_DLLS[0].0] {
+        for p in [X64_FOUND, AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY, RESET_CLOCK, OBS_FOUND, RUNTIME_DLLS[0].0] {
             assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
@@ -676,9 +687,10 @@ mod tests {
     }
 
     /// The processor is checked before the launch conditions, in both
-    /// sequences; without AVX2, a fresh install stops.
+    /// sequences; on a PC that isn't x86-64, or without AVX2, a fresh
+    /// install stops, with only the first reason on an Arm PC.
     #[test]
-    fn avx2_is_required_to_install() {
+    fn an_x86_64_processor_with_avx2_is_required_to_install() {
         let all = all();
         for name in ["InstallUISequence", "InstallExecuteSequence"] {
             let at = |action: &str| -> i32 {
@@ -688,7 +700,10 @@ mod tests {
             assert!(at("CheckProcessor") < at("LaunchConditions"), "{name}");
         }
         let launch = rows(&all, "LaunchCondition");
-        assert!(launch.iter().any(|r| r[0] == Some(format!("Installed OR {AVX2_FOUND}"))));
+        for condition in [format!("Installed OR {X64_FOUND}"), format!("Installed OR {AVX2_FOUND} OR NOT {X64_FOUND}")]
+        {
+            assert!(launch.iter().any(|r| r[0] == Some(condition.clone())), "{condition}");
+        }
     }
 
     /// Every component is the feature's.
