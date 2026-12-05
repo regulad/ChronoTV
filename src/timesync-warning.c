@@ -5,6 +5,7 @@
  * one elevation it already has, and the plugin only reads them and warns. */
 
 #include "timesync-warning.h"
+#include "diagnostics.h"
 #include "timesync.h"
 
 #include <inttypes.h>
@@ -18,16 +19,23 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+/* A task on OBS's UI thread, so an entry point: under the diagnostics' crash
+ * filter, but for MessageBoxW, which runs OBS's windows while it waits. */
 static void show_dialog(void *param)
 {
 	const bool managed = param != NULL;
+	HWND window = NULL;
 	wchar_t *title = NULL;
 	wchar_t *text = NULL;
 
-	os_utf8_to_wcs_ptr(obs_module_text("ClockWarning.Title"), 0, &title);
-	os_utf8_to_wcs_ptr(obs_module_text(managed ? "ClockWarning.Managed" : "ClockWarning.Repair"), 0, &text);
+	__try {
+		os_utf8_to_wcs_ptr(obs_module_text("ClockWarning.Title"), 0, &title);
+		os_utf8_to_wcs_ptr(obs_module_text(managed ? "ClockWarning.Managed" : "ClockWarning.Repair"), 0, &text);
+		window = (HWND)obs_frontend_get_main_window_handle();
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	if (title && text)
-		MessageBoxW((HWND)obs_frontend_get_main_window_handle(), text, title, MB_OK | MB_ICONWARNING);
+		MessageBoxW(window, text, title, MB_OK | MB_ICONWARNING);
 	bfree(title);
 	bfree(text);
 }
@@ -90,6 +98,15 @@ void oci_timesync_warn(void)
 		problems ? "not disciplined: " : "disciplined", problems ? why.array : "", state.steered,
 		state.w32time_running, state.w32time_automatic, state.w32time_triggered, state.poll_s,
 		OCI_TIMESYNC_MAX_POLL_S, state.policy_managed, complete ? "" : "; some settings couldn't be read");
+	/* The readings go to the diagnostics as the clock's context, where the
+	 * time comes from only as the public services' names; the problems as
+	 * a warning. Not the source's log line, which names NtpServer as it
+	 * is. */
+	oci_diagnostics_clock(&state, complete);
+	if (problems) {
+		dstr_insert(&why, 0, "clock not disciplined: ");
+		oci_diagnostics_warning(why.array);
+	}
 	dstr_free(&why);
 	log_sources(&state);
 

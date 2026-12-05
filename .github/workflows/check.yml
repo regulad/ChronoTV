@@ -48,8 +48,11 @@ jobs:
       FFMPEG_BUILD: ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
       FFMPEG_SHA256: 65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
     steps:
+      # With sentry-native (third_party/), not its own submodules, which its
+      # in-process backend doesn't use.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: true
           persist-credentials: false
       # What the first configure downloads and builds into .deps (AGENTS.md,
       # "Pipeline"): OBS's sources and the libobs and obs-frontend-api built

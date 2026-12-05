@@ -3,27 +3,70 @@
 /* Hooks OBS's stream output and stamps every video packet it sends (AGENTS.md,
  * "The hook"). The frontend's events run on the UI thread, which alone
  * hooks and unhooks; the packet callback runs on the output's interleave
- * thread, which alone touches a hook's tracker. */
+ * thread, which alone touches a hook's tracker and counts.
+ *
+ * Every entry point from OBS runs under the diagnostics' crash filter
+ * (diagnostics.h), and each stream is a transaction (AGENTS.md,
+ * "Diagnostics"). */
 
 #include "bitstream.h"
 #include "clock.h"
+#include "diagnostics.h"
 #include "timestamp.h"
 #include "timesync-warning.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <plugin-support.h>
+#include <util/platform.h>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
+/* The plugin's Sentry project, regulad/openclockinject (platform native,
+ * from regulad/homelab's tofu/sentry), built in only for a release
+ * (OCI_DSNS, CMakeLists.txt). A DSN only lets a client send events, so it
+ * isn't a secret. */
+#if OCI_DSNS
+#define DSN "https://1ed718fac9156bdaa35da5e33a58bdd3@o4506961510596608.ingest.us.sentry.io/4512545198047233"
+#else
+#define DSN ""
+#endif
+
+/* Why a video frame went unstamped. */
+enum unstamped {
+	UNSTAMPED_CODEC,  /* neither H.264 nor HEVC */
+	UNSTAMPED_TIMING, /* libobs passed no render time */
+	UNSTAMPED_SLICE,  /* no Annex B slice to put the SEI before */
+	UNSTAMPED_CLOCK,  /* the clocks hadn't been paired yet */
+	UNSTAMPED_FAILED, /* writing the SEI failed */
+	UNSTAMPED_COUNT,
+};
+
+/* Their names in the stream's transaction. */
+static const char *const UNSTAMPED_DATA[UNSTAMPED_COUNT] = {
+	"frames.unstamped.codec", "frames.unstamped.timing", "frames.unstamped.slice",
+	"frames.unstamped.clock", "frames.unstamped.failed",
+};
+
+/* The clock's jumps a stream's transaction lists; it counts them all. */
+#define MAX_JUMPS 64
+
 struct hook {
 	obs_output_t *output; /* a strong reference */
 	struct oci_offset_tracker tracker;
-	bool warned_codec;
-	bool warned_timing;
-	bool warned_slice;
-	bool warned_clock;
+
+	/* For the diagnostics: the stream's transaction, and what it carries. */
+	sentry_transaction_t *transaction;
+	uint64_t started_ns; /* os_gettime_ns() as the stream started */
+	char codec[16];
+	char encoder[64];
+	uint64_t stamped;
+	uint64_t unstamped[UNSTAMPED_COUNT];
+	uint64_t pairings_failed;
+	uint32_t jumps;
+	double jump_ms[MAX_JUMPS];
+	double jump_at_s[MAX_JUMPS];
 };
 
 static struct hook *current;
@@ -42,40 +85,56 @@ static bool packet_codec(const struct encoder_packet *pkt, enum oci_codec *codec
 	return true;
 }
 
-static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struct encoder_packet_time *pkt_time,
-			 void *param)
+/* Counts a frame that went unstamped. The first of a stream for each reason
+ * goes in OBS's log, and to the diagnostics: as an error if it's a fault, as
+ * a warning if not. text names nothing identifying. */
+static void unstamped(struct hook *hook, enum unstamped why, const char *text, bool fault)
 {
-	struct hook *hook = param;
+	if (hook->unstamped[why]++)
+		return;
+	obs_log(LOG_WARNING, "%s", text);
+	if (fault)
+		oci_diagnostics_error(text);
+	else
+		oci_diagnostics_warning(text);
+}
+
+static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_packet_time *pkt_time)
+{
 	enum oci_codec codec;
 	const char *name;
 	int64_t offset_ns;
 	size_t sei_offset;
 
-	UNUSED_PARAMETER(output);
-
 	if (pkt->type != OBS_ENCODER_VIDEO || !pkt->data || !pkt->size)
 		return;
 
+	if (!hook->encoder[0] && pkt->encoder) {
+		const char *id = obs_encoder_get_id(pkt->encoder);
+		const char *codec_name = obs_encoder_get_codec(pkt->encoder);
+
+		strncpy_s(hook->encoder, sizeof(hook->encoder), id ? id : "unknown", _TRUNCATE);
+		strncpy_s(hook->codec, sizeof(hook->codec), codec_name ? codec_name : "unknown", _TRUNCATE);
+	}
+
 	if (!packet_codec(pkt, &codec, &name)) {
-		if (!hook->warned_codec)
-			obs_log(LOG_WARNING, "not stamping video encoded as %s: only H.264 and HEVC are stamped",
-				name ? name : "an unknown codec");
-		hook->warned_codec = true;
+		char text[128];
+
+		snprintf(text, sizeof(text), "not stamping video encoded as %s: only H.264 and HEVC are stamped",
+			 name ? name : "an unknown codec");
+		unstamped(hook, UNSTAMPED_CODEC, text, false);
 		return;
 	}
 
 	/* libobs passes no timing when it finds none for the packet's PTS. */
 	if (!pkt_time) {
-		if (!hook->warned_timing)
-			obs_log(LOG_WARNING, "a video packet came without its render time, and isn't stamped");
-		hook->warned_timing = true;
+		unstamped(hook, UNSTAMPED_TIMING, "a video packet came without its render time, and isn't stamped",
+			  true);
 		return;
 	}
 
 	if (!oci_annexb_sei_offset(codec, pkt->data, pkt->size, &sei_offset)) {
-		if (!hook->warned_slice)
-			obs_log(LOG_WARNING, "a video packet has no Annex B slice to stamp");
-		hook->warned_slice = true;
+		unstamped(hook, UNSTAMPED_SLICE, "a video packet has no Annex B slice to stamp", true);
 		return;
 	}
 
@@ -83,14 +142,31 @@ static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struc
 	 * system clock as NTP or an operator moves it. A failed pairing keeps
 	 * the last offset. */
 	if (oci_clock_offset(&offset_ns)) {
+		const int64_t step_ns = offset_ns - hook->tracker.offset_ns;
+
 		oci_offset_tracker_update(&hook->tracker, offset_ns);
-	} else if (!hook->warned_clock) {
-		obs_log(LOG_WARNING, "couldn't pair the clocks within %d ns; keeping the last offset",
-			OCI_CLOCK_MAX_BRACKET_NS);
-		hook->warned_clock = true;
+		/* The tracker's pending bits are taken with every stamped frame,
+		 * so a discontinuity pending now is this step's. */
+		if (hook->tracker.pending & OCI_STATUS_DISCONTINUITY) {
+			if (hook->jumps < MAX_JUMPS) {
+				hook->jump_ms[hook->jumps] = (double)step_ns / 1e6;
+				hook->jump_at_s[hook->jumps] = (double)(os_gettime_ns() - hook->started_ns) / 1e9;
+			}
+			hook->jumps++;
+		}
+	} else if (!hook->pairings_failed++) {
+		char text[96];
+
+		snprintf(text, sizeof(text), "couldn't pair the clocks within %d ns; keeping the last offset",
+			 OCI_CLOCK_MAX_BRACKET_NS);
+		obs_log(LOG_WARNING, "%s", text);
+		oci_diagnostics_warning(text);
 	}
-	if (!hook->tracker.have_offset)
+	if (!hook->tracker.have_offset) {
+		unstamped(hook, UNSTAMPED_CLOCK,
+			  "a video packet came before the clocks could be paired, and isn't stamped", false);
 		return;
+	}
 
 	const int64_t utc_ns = (int64_t)pkt_time->cts + hook->tracker.offset_ns;
 	struct oci_stamp stamp = {
@@ -119,6 +195,7 @@ static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struc
 
 	if (!size) {
 		bfree(block);
+		unstamped(hook, UNSTAMPED_FAILED, "writing a video packet's stamp failed", true);
 		return;
 	}
 	*block = 1;
@@ -126,6 +203,55 @@ static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struc
 	*pkt = backup;
 	pkt->data = data;
 	pkt->size = size;
+	hook->stamped++;
+}
+
+static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struct encoder_packet_time *pkt_time,
+			 void *param)
+{
+	UNUSED_PARAMETER(output);
+
+	__try {
+		stamp(param, pkt, pkt_time);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+}
+
+/* The stream's transaction, finished: what the stream was, and how its
+ * stamping went. */
+static void finish_transaction(struct hook *hook)
+{
+	sentry_transaction_t *t = hook->transaction;
+	const uint32_t listed = hook->jumps < MAX_JUMPS ? hook->jumps : MAX_JUMPS;
+	sentry_value_t jump_ms;
+	sentry_value_t jump_at_s;
+	bool fault = false;
+
+	if (!t)
+		return;
+	oci_diagnostics_data(t, "output", sentry_value_new_string(obs_output_get_id(hook->output)));
+	oci_diagnostics_data(t, "codec", sentry_value_new_string(hook->codec[0] ? hook->codec : "none"));
+	oci_diagnostics_data(t, "encoder", sentry_value_new_string(hook->encoder[0] ? hook->encoder : "none"));
+	oci_diagnostics_data(t, "frames.stamped", sentry_value_new_uint64(hook->stamped));
+	for (int i = 0; i < UNSTAMPED_COUNT; i++) {
+		oci_diagnostics_data(t, UNSTAMPED_DATA[i], sentry_value_new_uint64(hook->unstamped[i]));
+		if (i != UNSTAMPED_CODEC && i != UNSTAMPED_CLOCK && hook->unstamped[i])
+			fault = true;
+	}
+	oci_diagnostics_data(t, "clock.pairings_failed", sentry_value_new_uint64(hook->pairings_failed));
+	oci_diagnostics_data(t, "clock.jumps", sentry_value_new_uint64(hook->jumps));
+	jump_ms = sentry_value_new_list();
+	jump_at_s = sentry_value_new_list();
+	for (uint32_t i = 0; i < listed; i++) {
+		sentry_value_append(jump_ms, sentry_value_new_double(hook->jump_ms[i]));
+		sentry_value_append(jump_at_s, sentry_value_new_double(hook->jump_at_s[i]));
+	}
+	oci_diagnostics_data(t, "clock.jump_ms", jump_ms);
+	oci_diagnostics_data(t, "clock.jump_at_s", jump_at_s);
+	oci_diagnostics_end(t, fault                              ? SENTRY_SPAN_STATUS_INTERNAL_ERROR
+			       : hook->unstamped[UNSTAMPED_CODEC] ? SENTRY_SPAN_STATUS_UNIMPLEMENTED
+								  : SENTRY_SPAN_STATUS_OK);
+	hook->transaction = NULL;
 }
 
 static void unhook(void)
@@ -133,9 +259,12 @@ static void unhook(void)
 	if (!current)
 		return;
 	/* libobs calls packet callbacks holding the mutex that removing one
-	 * takes, so none is running once this returns. */
+	 * takes, so none is running once this returns, and the counts are the
+	 * UI thread's. */
 	obs_output_remove_packet_callback(current->output, stamp_packet, current);
-	obs_log(LOG_INFO, "stopped stamping output '%s'", obs_output_get_name(current->output));
+	obs_log(LOG_INFO, "stopped stamping output '%s': %llu frames stamped", obs_output_get_name(current->output),
+		(unsigned long long)current->stamped);
+	finish_transaction(current);
 	obs_output_release(current->output);
 	bfree(current);
 	current = NULL;
@@ -145,8 +274,11 @@ static void hook_streaming_output(void)
 {
 	obs_output_t *output = obs_frontend_get_streaming_output();
 
-	if (!output)
+	if (!output) {
+		obs_log(LOG_WARNING, "the stream is starting without a stream output, so it isn't stamped");
+		oci_diagnostics_error("the stream is starting without a stream output, so it isn't stamped");
 		return;
+	}
 	if (current && current->output == output) {
 		obs_output_release(output);
 		return;
@@ -155,14 +287,14 @@ static void hook_streaming_output(void)
 
 	current = bzalloc(sizeof(*current));
 	current->output = output;
+	current->started_ns = os_gettime_ns();
+	current->transaction = oci_diagnostics_begin("stream", "obs.stream");
 	obs_output_add_packet_callback(output, stamp_packet, current);
 	obs_log(LOG_INFO, "stamping output '%s'", obs_output_get_name(output));
 }
 
-static void on_frontend_event(enum obs_frontend_event event, void *param)
+static void frontend_event(enum obs_frontend_event event)
 {
-	UNUSED_PARAMETER(param);
-
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		oci_timesync_warn();
@@ -180,15 +312,64 @@ static void on_frontend_event(enum obs_frontend_event event, void *param)
 	}
 }
 
+static void on_frontend_event(enum obs_frontend_event event, void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	__try {
+		frontend_event(event);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+}
+
+/* What Sentry's SDK says of itself, to OBS's log. */
+static void sdk_log(const char *text)
+{
+	obs_log(LOG_WARNING, "Sentry's SDK: %s", text);
+}
+
+/* Starts the diagnostics, keeping what isn't sent yet in the plugin's
+ * folder of OBS's settings; each run of OBS with the plugin is a session. */
+static void start_diagnostics(void)
+{
+	char *path = obs_module_config_path("sentry");
+	wchar_t *database = NULL;
+
+	if (path && os_utf8_to_wcs_ptr(path, 0, &database) && oci_diagnostics_start(DSN, database, sdk_log, NULL)) {
+		oci_diagnostics_tag("obs_version", obs_get_version_string());
+		oci_diagnostics_session();
+	}
+	bfree(database);
+	bfree(path);
+}
+
+static void load(void)
+{
+	start_diagnostics();
+	obs_frontend_add_event_callback(on_frontend_event, NULL);
+	obs_log(LOG_INFO, "loaded (version %s); %s", PLUGIN_VERSION, oci_diagnostics_state(DSN));
+}
+
 bool obs_module_load(void)
 {
-	obs_frontend_add_event_callback(on_frontend_event, NULL);
-	obs_log(LOG_INFO, "loaded (version %s)", PLUGIN_VERSION);
+	__try {
+		load();
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 	return true;
+}
+
+static void unload(void)
+{
+	obs_frontend_remove_event_callback(on_frontend_event, NULL);
+	unhook();
+	oci_diagnostics_stop();
 }
 
 void obs_module_unload(void)
 {
-	obs_frontend_remove_event_callback(on_frontend_event, NULL);
-	unhook();
+	__try {
+		unload();
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
 }

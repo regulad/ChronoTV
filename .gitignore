@@ -8,11 +8,13 @@
 !/installer
 !/src
 !/test
+!/third_party
 !/.vscode
 !.clang-format
 !.gersemirc
 !.gitattributes
 !.gitignore
+!.gitmodules
 !.pre-commit-config.yaml
 !AGENTS.md
 !buildspec.json

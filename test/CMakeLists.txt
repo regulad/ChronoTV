@@ -8,6 +8,12 @@ add_executable(openclockinject-timesync-probe timesync-probe.c)
 target_link_libraries(openclockinject-timesync-probe PRIVATE openclockinject-timesync)
 add_test(NAME timesync-read COMMAND openclockinject-timesync-probe)
 
+# The diagnostics through sentry-native, with a transport of the test's: no
+# network.
+add_executable(openclockinject-diagnostics-test diagnostics.c)
+target_link_libraries(openclockinject-diagnostics-test PRIVATE openclockinject-diagnostics shell32)
+add_test(NAME diagnostics COMMAND openclockinject-diagnostics-test "${CMAKE_CURRENT_BINARY_DIR}/diagnostics-database")
+
 add_executable(openclockinject-stamp-file stamp-file.c)
 target_link_libraries(openclockinject-stamp-file PRIVATE openclockinject-bitstream)
 
