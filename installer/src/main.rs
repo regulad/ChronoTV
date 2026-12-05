@@ -25,6 +25,11 @@
 //! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written from
 //!   `third_party/sentry-native` as it packages ([`notices`]).
 //!
+//! OBS 33.0 added a layout with the DLL beside `data` (`11a8445aa4`), and
+//! calls this one legacy, but still loads it
+//! (`PluginManager::loadLegacyPlugins`). OBS 31 and 32 load only this one,
+//! so it stays until OBS stops loading it.
+//!
 //! It installs only where the plugin can run, and says what's missing
 //! otherwise:
 //! - **OBS Studio** [`OBS_MIN`] or later, found by the folder its installer

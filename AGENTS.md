@@ -17,8 +17,20 @@ stamps to line up streams from separate OBS machines.
   and Ubuntu build files stay, so the template can still be updated from
   upstream, but nothing is built or tested there.
 - **Minimum OBS: 31.0.0,** the first release with the two APIs the plugin
-  is built on (see [The hook](#the-hook)). The build pins 31.0.0 so that
-  nothing newer creeps in.
+  is built on (see [The hook](#the-hook)), and one build serves every OBS
+  from there on, as Parker decided (2026-12-05):
+  - The build pins 31.0.0 so that nothing newer creeps in. libobs refuses a
+    plugin built against a newer major or minor version than its own, never
+    an older one (`obs_open_module` in `libobs/obs-module.c`, since 32.0.0's
+    `505b76e8a7`).
+  - Every function the plugin imports from `obs.dll` and
+    `obs-frontend-api.dll` is exported by OBS 32.0.1 and 33.0.3 (`dumpbin`,
+    2026-12-05). What it shares with them by layout is unchanged through
+    33.0.3: `struct encoder_packet` and `encoder_packet_time`
+    (`libobs/obs-encoder.h`), and the frontend events' numbers, since new
+    events are appended (`420f9e5490`).
+  - Before a release, it's loaded and stamps a stream in OBS 31.0 and in
+    the newest OBS.
 
 ## The bitstream contract
 
