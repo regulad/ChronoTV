@@ -9,28 +9,48 @@
 #include "timesync.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <plugin-support.h>
 #include <util/dstr.h>
 #include <util/platform.h>
+#include <util/task.h>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+/* The check's thread, OBS's own task queue: from when OBS has loaded until
+ * the plugin unloads, which waits for it. */
+static os_task_queue_t *queue;
+
+/* The warning's text for what the computer needs (data/locale). */
+static const char *message(enum oci_timesync_advice advice)
+{
+	switch (advice) {
+	case OCI_TIMESYNC_ADVICE_MANAGED:
+		return "ClockWarning.Managed";
+	case OCI_TIMESYNC_ADVICE_NOT_SYNCED:
+		return "ClockWarning.NotSynced";
+	default:
+		return "ClockWarning.Repair";
+	}
+}
+
 /* A task on OBS's UI thread, so an entry point: under the diagnostics' crash
- * filter, but for MessageBoxW, which runs OBS's windows while it waits. */
+ * filter, but for MessageBoxW, which runs OBS's windows while it waits.
+ * param is the text's key (message()). */
 static void show_dialog(void *param)
 {
-	const bool managed = param != NULL;
+	const char *key = param;
 	HWND window = NULL;
 	wchar_t *title = NULL;
 	wchar_t *text = NULL;
 
 	__try {
 		os_utf8_to_wcs_ptr(obs_module_text("ClockWarning.Title"), 0, &title);
-		os_utf8_to_wcs_ptr(obs_module_text(managed ? "ClockWarning.Managed" : "ClockWarning.Repair"), 0, &text);
+		os_utf8_to_wcs_ptr(obs_module_text(key), 0, &text);
 		window = (HWND)obs_frontend_get_main_window_handle();
 	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
 	}
@@ -80,28 +100,36 @@ static void log_sources(const struct oci_timesync_state *state)
 	bfree(servers);
 }
 
-void oci_timesync_warn(void)
+static void check(void)
 {
 	struct oci_timesync_state state;
 	const bool complete = oci_timesync_read(&state);
 	const uint32_t problems = oci_timesync_problems(&state);
+	const enum oci_timesync_advice advice = oci_timesync_advice(&state);
+	char sources[16] = "unknown";
+	char offset[32] = "unknown";
 	struct dstr why = {0};
 
 	append_problem(&why, problems, OCI_TIMESYNC_NOT_STEERED, "nothing is steering the clock");
 	append_problem(&why, problems, OCI_TIMESYNC_NOT_AUTOMATIC, "Windows Time doesn't start with Windows");
 	append_problem(&why, problems, OCI_TIMESYNC_TRIGGERED, "Windows Time stops itself between syncs");
 	append_problem(&why, problems, OCI_TIMESYNC_POLL_TOO_LONG, "Windows Time polls too rarely");
+	if (state.ntp_sources != OCI_TIMESYNC_UNKNOWN)
+		snprintf(sources, sizeof(sources), "%" PRId32, state.ntp_sources);
+	if (state.offset_us != OCI_TIMESYNC_UNKNOWN)
+		snprintf(offset, sizeof(offset), "%.1f ms", (double)state.offset_us / 1000.0);
 
 	obs_log(problems ? LOG_WARNING : LOG_INFO,
 		"clock %s%s (steered %d, Windows Time running %d, automatic %d, triggered %d, polls every %" PRIu32
-		" s, at most %u allowed, set by Group Policy %d%s)",
+		" s, at most %u allowed, set by Group Policy %d; Windows Time's NTP sources %s, offset %s; advice %s%s)",
 		problems ? "not disciplined: " : "disciplined", problems ? why.array : "", state.steered,
 		state.w32time_running, state.w32time_automatic, state.w32time_triggered, state.poll_s,
-		OCI_TIMESYNC_MAX_POLL_S, state.policy_managed, complete ? "" : "; some settings couldn't be read");
-	/* The readings go to the diagnostics as the clock's context, where the
-	 * time comes from only as the public services' names; the problems as
-	 * a warning. Not the source's log line, which names NtpServer as it
-	 * is. */
+		OCI_TIMESYNC_MAX_POLL_S, state.policy_managed, sources, offset, oci_timesync_advice_name(advice),
+		complete ? "" : "; some settings couldn't be read");
+	/* The readings go to the diagnostics as the clock's context and tags,
+	 * where the time comes from only as the public services' names; the
+	 * problems as a warning. Not the source's log line, which names
+	 * NtpServer as it is. */
 	oci_diagnostics_clock(&state, complete);
 	if (problems) {
 		dstr_insert(&why, 0, "clock not disciplined: ");
@@ -110,8 +138,33 @@ void oci_timesync_warn(void)
 	dstr_free(&why);
 	log_sources(&state);
 
-	/* After the frontend has finished dispatching this event, so the dialog
-	 * doesn't hold up other plugins' handlers. */
 	if (problems)
-		obs_queue_task(OBS_TASK_UI, show_dialog, state.policy_managed ? (void *)1 : NULL, false);
+		obs_queue_task(OBS_TASK_UI, show_dialog, (void *)message(advice), false);
+}
+
+/* A task on the check's thread, so an entry point. */
+static void check_task(void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	__try {
+		check();
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+}
+
+void oci_timesync_warn(void)
+{
+	if (!queue)
+		queue = os_task_queue_create();
+	/* Without a thread, here, holding up OBS's window. */
+	if (!queue || !os_task_queue_queue_task(queue, check_task, NULL))
+		check_task(NULL);
+}
+
+void oci_timesync_warn_stop(void)
+{
+	/* Runs what's queued, then ends its thread. */
+	os_task_queue_destroy(queue);
+	queue = NULL;
 }

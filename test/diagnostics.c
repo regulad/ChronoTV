@@ -225,6 +225,8 @@ int wmain(int argc, wchar_t **argv)
 	wcscpy_s(clock.type, _countof(clock.type), L"NTP");
 	wcscpy_s(clock.ntp_server, _countof(clock.ntp_server),
 		 L"time.windows.com,0x9 ntp.corp.example.org,0x1 192.0.2.7,0x9");
+	clock.ntp_sources = 2;
+	clock.offset_us = 1405;
 	oci_diagnostics_clock(&clock, true);
 	/* As plugin-main.c does for a stream, from its first packet to its end. */
 	oci_diagnostics_tag("encoder", "jim_nvenc");
@@ -262,6 +264,12 @@ int wmain(int argc, wchar_t **argv)
 	CHECK(sent && strstr(sent, "without its render time"), "the warning before it");
 	CHECK(sent && strstr(sent, "\"transaction\":\"stream\""), "the stream's transaction");
 	CHECK(sent && strstr(sent, "\"ntp_server\":\"time.windows.com,0x9 other other\""), "the redacted servers");
+	/* Sentry keeps tags on transactions, not contexts. The transaction's
+	 * name is in its envelope's header too, its counts only in it. */
+	CHECK(on_the_line_of("\"frames.stamped\"", "\"clock.advice\":\"none\"") &&
+		      on_the_line_of("\"frames.stamped\"", "\"clock.ntp_sources\":\"2\"") &&
+		      on_the_line_of("\"frames.stamped\"", "\"clock.offset_ms\":\"1\""),
+	      "Windows Time's counters on the stream's transaction");
 	CHECK(sent && strstr(sent, "\"windows_build\""), "the system context");
 	CHECK(sent && strstr(sent, "AccessViolation"), "the crash");
 	CHECK(sent && strstr(sent, "\"status\":\"crashed\""), "the crashed session");

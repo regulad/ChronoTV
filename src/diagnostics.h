@@ -86,7 +86,8 @@ void oci_diagnostics_untag(const char *key);
 
 /* The clock as the check read it, as the "clock" context and tags: where the
  * time comes from only as the public services' names, or "other"
- * (oci_timesync_ntp_server_redacted()). */
+ * (oci_timesync_ntp_server_redacted()); Windows Time's counters, and what
+ * the computer needs (oci_timesync_advice()). */
 void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete);
 
 /* Starts a transaction, or returns NULL while diagnostics are off. */

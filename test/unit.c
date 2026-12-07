@@ -261,6 +261,43 @@ static void test_timesync_problems(void)
 	CHECK(oci_timesync_problems(&s) == OCI_TIMESYNC_NOT_STEERED);
 }
 
+static void test_timesync_advice(void)
+{
+	/* After the installer's ApplyClock: set up, running, not steering yet,
+	 * as the operators' computers were on 2026-12-06. */
+	const struct oci_timesync_state applied = {
+		.w32time_running = true,
+		.w32time_automatic = true,
+		.poll_s = 64,
+		.ntp_sources = OCI_TIMESYNC_UNKNOWN,
+		.offset_us = OCI_TIMESYNC_UNKNOWN,
+	};
+	struct oci_timesync_state s = applied;
+
+	/* Repair would change nothing, whoever sets the settings. */
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_NOT_SYNCED);
+	s.policy_managed = true;
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_NOT_SYNCED);
+
+	/* Steering: it passes. */
+	s.steered = true;
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_NONE);
+
+	/* The settings fail too: those come first. */
+	s = applied;
+	s.poll_s = 604800;
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_REPAIR);
+	s.policy_managed = true;
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_MANAGED);
+
+	/* Stopped, though set to start with Windows: Repair starts it. */
+	s = applied;
+	s.w32time_running = false;
+	CHECK(oci_timesync_advice(&s) == OCI_TIMESYNC_ADVICE_REPAIR);
+
+	CHECK(strcmp(oci_timesync_advice_name(OCI_TIMESYNC_ADVICE_NOT_SYNCED), "not-synced") == 0);
+}
+
 /* The sources of a running w32time with this Type and NtpServer. */
 static uint32_t sources_of(const wchar_t *type, const wchar_t *ntp_server)
 {
@@ -391,6 +428,7 @@ int main(void)
 	test_sei_hevc();
 	test_annexb();
 	test_timesync_problems();
+	test_timesync_advice();
 	test_timesync_sources();
 	test_timesync_redaction();
 

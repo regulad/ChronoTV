@@ -139,6 +139,21 @@ a breaking change (see [Versioning](#versioning)).
     Learn gives (2026-12-04). The probe's readings matched `sc`, `reg` and
     `w32tm` there. Its Smart App Control blocked the unsigned probe until
     it was turned off in the sandbox.
+  - Two of Windows Time's performance counters (Microsoft Learn, "Time
+    accuracy improvements for Windows Server 2016," Monitoring) go to the
+    logs and the diagnostics, but aren't part of the check: `NTP Client
+    Time Source Count`, and how far off Windows Time reckons the clock is
+    (`Computed Time Offset`, in microseconds, 0 until it first syncs).
+    Microsoft Learn says the first counts the servers that respond, but
+    in Windows Sandbox, with NTP blocked, it read 1, and after a restart
+    on a working network, 0 until the clock was steered (2026-12-06).
+    Neither tells a Windows Time that started a minute ago from one that
+    can't reach its server, so the plugin's warning doesn't go by them
+    (below). Windows Time publishes them only while it runs. PDH reads
+    them by their English names, without elevation; adding the first
+    counter in a process takes 200 to 500 ms, so the plugin checks on a
+    thread of its own, OBS's task queue (`util/task.h`), which it waits
+    for as it unloads.
 <!-- LTeX: rules-=EN_UNPAIRED_QUOTES -->
 - Fixing it takes administrator rights, which only the installer has, so
   it's the installer's job, behind a checkbox. It applies Microsoft's
@@ -172,6 +187,14 @@ a breaking change (see [Versioning](#versioning)).
   still failed the check 270 s later. Restarted, it passed within 90 s
   (Windows Sandbox, 2026-12-04). `w32tm /resync` is refused from Windows
   Installer's custom-action server: `Access is denied` (0x80070005).
+  - In Windows Sandbox, Windows Time also takes the host's time through
+    Hyper-V (`VM IC Time Synchronization Provider`), which steered the
+    clock 20 s after a restart, even with NTP blocked (2026-12-06). With
+    that provider off (`TimeProviders\VMICTimeProvider`'s `Enabled` 0),
+    NTP alone steered it about 90 s after a restart, at Windows Time's
+    second answer from `time.windows.com`, and never while NTP was
+    blocked. The release test leaves the provider on, so its clock passing
+    doesn't exercise NTP.
 - It leaves `NtpServer` alone. On 2026-12-04, `time.windows.com` and four
   NTP Pool servers were all within 5 ms of `time.nist.gov`, inside the error
   that uneven network paths allow and far inside the relay's 50 ms. The NTP
@@ -209,13 +232,29 @@ a breaking change (see [Versioning](#versioning)).
 - Uninstalling leaves the settings in place, unless the remove path's
   `Reset time settings (not recommended)` is checked. That runs Windows'
   own reset instead: `w32tm /unregister`, then `w32tm /register`.
+<!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
 - The plugin only reads. When OBS has loaded
   (`OBS_FRONTEND_EVENT_FINISHED_LOADING`), it logs the state, and if the
-  check fails it shows a dialog over OBS's window that points at the
-  installer's Repair, or at IT where Group Policy sets the time
-  (`src/timesync-warning.c`). It logs the source too, as a warning unless
-  it's only the public services, but shows no dialog for it: an
+  check fails it shows a dialog over OBS's window that says what the
+  computer needs (`oci_timesync_advice()`, `src/timesync-warning.c`), as
+  Parker asked (2026-12-06):
+  - Windows Time's settings: the installer's Repair, or IT where Group
+    Policy sets them;
+  - Windows Time runs with the right settings, but hasn't synced yet:
+    time, or the network. It steered the clock about 90 s after a restart
+    on a working network (Windows Sandbox, NTP only, 2026-12-06). If it
+    started before the network did, it couldn't look its time server up,
+    and tries again 15 minutes later, then doubles the wait
+    (`ResolvePeerBackoffMinutes`; Microsoft Learn's article on
+    `w32tm /resync`'s "no time data was available," event 134, which a
+    sandbox logged as it booted). A network that blocks NTP keeps it from
+    ever syncing.
+
+  Before, every failure pointed at Repair, which can't help a computer
+  whose settings are already right. It logs the source too, as a warning
+  unless it's only the public services, but shows no dialog for it: an
   organization's server isn't a problem in itself.
+<!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
 ## The hook
 
@@ -330,7 +369,10 @@ a breaking change (see [Versioning](#versioning)).
     in `src/plugin-main.c`); its faults as errors, other trouble as
     breadcrumbs; the stream's encoder and codec as tags, from its first
     packet until it's unhooked, so that its errors name them; and the
-    clock's state as a context (`src/timesync-warning.c`);
+    clock's state as a context (`src/timesync-warning.c`), with what says
+    why a clock fails (its problems, Windows Time's counters and the
+    advice) as tags too, since Sentry keeps a transaction's tags but not
+    its contexts (2026-12-06);
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
     (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full

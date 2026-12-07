@@ -51,10 +51,10 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-bitstream)
 
 # The clock check reads Windows Time's settings and state without libobs, so
 # the tests build it too, and the installer's custom actions compile it in
-# (below).
+# (below). PDH reads Windows Time's performance counters.
 add_library(openclockinject-timesync STATIC src/timesync.c)
 target_include_directories(openclockinject-timesync PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(openclockinject-timesync PUBLIC advapi32)
+target_link_libraries(openclockinject-timesync PUBLIC advapi32 pdh)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-timesync)
 
 # sentry-native (third_party/sentry-native, MIT), Sentry's SDK for C, for the
@@ -181,7 +181,7 @@ if(WIN32)
   list(REMOVE_ITEM _oci_options ${_oci_x86_64_v3})
   set_target_properties(openclockinject-msi-ca PROPERTIES COMPILE_OPTIONS "${_oci_options}")
   target_compile_definitions(openclockinject-msi-ca PRIVATE ${_oci_diagnostics_definitions})
-  target_link_libraries(openclockinject-msi-ca PRIVATE advapi32 msi openclockinject-msi-ca-sentry)
+  target_link_libraries(openclockinject-msi-ca PRIVATE advapi32 msi pdh openclockinject-msi-ca-sentry)
 endif()
 
 if(ENABLE_TESTS)

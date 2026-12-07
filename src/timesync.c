@@ -8,6 +8,8 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <pdh.h>
+#include <pdhmsg.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +42,32 @@ uint32_t oci_timesync_problems(const struct oci_timesync_state *state)
 	if (state->poll_s > OCI_TIMESYNC_MAX_POLL_S)
 		problems |= OCI_TIMESYNC_POLL_TOO_LONG;
 	return problems;
+}
+
+enum oci_timesync_advice oci_timesync_advice(const struct oci_timesync_state *state)
+{
+	const uint32_t problems = oci_timesync_problems(state);
+
+	if (problems == 0)
+		return OCI_TIMESYNC_ADVICE_NONE;
+	if (problems == OCI_TIMESYNC_NOT_STEERED && state->w32time_running)
+		return OCI_TIMESYNC_ADVICE_NOT_SYNCED;
+	return state->policy_managed ? OCI_TIMESYNC_ADVICE_MANAGED : OCI_TIMESYNC_ADVICE_REPAIR;
+}
+
+const char *oci_timesync_advice_name(enum oci_timesync_advice advice)
+{
+	switch (advice) {
+	case OCI_TIMESYNC_ADVICE_NONE:
+		return "none";
+	case OCI_TIMESYNC_ADVICE_REPAIR:
+		return "repair";
+	case OCI_TIMESYNC_ADVICE_MANAGED:
+		return "managed";
+	case OCI_TIMESYNC_ADVICE_NOT_SYNCED:
+		return "not-synced";
+	}
+	return "unknown";
 }
 
 struct peer {
@@ -408,6 +436,47 @@ static bool read_service(struct oci_timesync_state *state)
 	return ok;
 }
 
+/* A counter's value, if it has one. */
+static bool counter_value(PDH_HCOUNTER counter, LONGLONG *value)
+{
+	PDH_FMT_COUNTERVALUE formatted;
+
+	if (PdhGetFormattedCounterValue(counter, PDH_FMT_LARGE | PDH_FMT_NOCAP100, NULL, &formatted) != ERROR_SUCCESS)
+		return false;
+	if (formatted.CStatus != PDH_CSTATUS_VALID_DATA && formatted.CStatus != PDH_CSTATUS_NEW_DATA)
+		return false;
+	*value = formatted.largeValue;
+	return true;
+}
+
+/* Windows Time's performance counters (Microsoft Learn, "Time accuracy
+ * improvements for Windows Server 2016," Monitoring), by their English
+ * names, which every language's Windows takes. Both are raw counts, so one
+ * collection reads them. Adding the first counter in a process takes 200 to
+ * 500 ms, nearly all of the read, as PDH loads the counters' names
+ * (test/timesync-probe.c, 2026-12-06). */
+static void read_counters(struct oci_timesync_state *state)
+{
+	PDH_HQUERY query;
+	PDH_HCOUNTER sources;
+	PDH_HCOUNTER offset;
+	LONGLONG value;
+
+	if (PdhOpenQueryW(NULL, 0, &query) != ERROR_SUCCESS)
+		return;
+	if (PdhAddEnglishCounterW(query, L"\\Windows Time Service\\NTP Client Time Source Count", 0, &sources) ==
+		    ERROR_SUCCESS &&
+	    PdhAddEnglishCounterW(query, L"\\Windows Time Service\\Computed Time Offset", 0, &offset) ==
+		    ERROR_SUCCESS &&
+	    PdhCollectQueryData(query) == ERROR_SUCCESS) {
+		if (counter_value(sources, &value) && value >= 0 && value <= INT32_MAX)
+			state->ntp_sources = (int32_t)value;
+		if (counter_value(offset, &value) && value >= 0)
+			state->offset_us = value;
+	}
+	PdhCloseQuery(query);
+}
+
 bool oci_timesync_read(struct oci_timesync_state *state)
 {
 	bool ok = true;
@@ -415,11 +484,14 @@ bool oci_timesync_read(struct oci_timesync_state *state)
 	memset(state, 0, sizeof(*state));
 	state->w32time_triggered = true;
 	state->poll_s = UINT32_MAX;
+	state->ntp_sources = OCI_TIMESYNC_UNKNOWN;
+	state->offset_us = OCI_TIMESYNC_UNKNOWN;
 
 	ok &= read_steered(&state->steered);
 	ok &= read_service(state);
 	ok &= read_peers(state);
 	ok &= read_poll_s(state, &state->poll_s);
 	ok &= read_policy_managed(&state->policy_managed);
+	read_counters(state);
 	return ok;
 }

@@ -3,7 +3,8 @@
 /* Hooks OBS's stream output and stamps every video packet it sends (AGENTS.md,
  * "The hook"). The frontend's events run on the UI thread, which alone
  * hooks and unhooks; the packet callback runs on the output's interleave
- * thread, which alone touches a hook's tracker and counts.
+ * thread, which alone touches a hook's tracker and counts. The clock check
+ * runs on a thread of its own (timesync-warning.c).
  *
  * Every entry point from OBS runs under the diagnostics' crash filter
  * (diagnostics.h), and each stream is a transaction (AGENTS.md,
@@ -369,6 +370,7 @@ static void unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	unhook();
+	oci_timesync_warn_stop();
 	oci_diagnostics_stop();
 }
 

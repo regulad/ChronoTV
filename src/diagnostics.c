@@ -406,12 +406,21 @@ static const char *type_name(const wchar_t *type)
 	return "other";
 }
 
+/* A counter of Windows Time's, or null if it couldn't be read. */
+static sentry_value_t counter(int64_t value)
+{
+	return value == OCI_TIMESYNC_UNKNOWN ? sentry_value_new_null() : sentry_value_new_int64(value);
+}
+
 void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete)
 {
 	const uint32_t problems = oci_timesync_problems(state);
+	const char *advice = oci_timesync_advice_name(oci_timesync_advice(state));
 	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
 	char servers[512];
 	char why[64] = "";
+	char sources[16] = "unknown";
+	char offset_ms[32] = "unknown";
 	sentry_value_t clock;
 
 	if (!running)
@@ -439,9 +448,22 @@ void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete
 	set_string(clock, "type", type_name(state->type));
 	set_string(clock, "sources", names);
 	set_string(clock, "ntp_server", servers);
+	sentry_value_set_by_key(clock, "ntp_sources", counter(state->ntp_sources));
+	sentry_value_set_by_key(clock, "offset_us", counter(state->offset_us));
+	set_string(clock, "advice", advice);
 	sentry_value_set_by_key(clock, "complete", sentry_value_new_bool(complete));
 	sentry_set_context("clock", clock);
+	/* Sentry keeps tags on transactions, not contexts, so what says why a
+	 * clock fails is a tag too. */
+	if (state->ntp_sources != OCI_TIMESYNC_UNKNOWN)
+		snprintf(sources, sizeof(sources), "%" PRId32, state->ntp_sources);
+	if (state->offset_us != OCI_TIMESYNC_UNKNOWN)
+		snprintf(offset_ms, sizeof(offset_ms), "%" PRId64, (state->offset_us + 500) / 1000);
 	sentry_set_tag("clock.disciplined", problems ? "no" : "yes");
+	sentry_set_tag("clock.problems", *why ? why : "none");
+	sentry_set_tag("clock.advice", advice);
+	sentry_set_tag("clock.ntp_sources", sources);
+	sentry_set_tag("clock.offset_ms", offset_ms);
 	sentry_set_tag("clock.sources", names);
 }
 

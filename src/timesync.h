@@ -25,6 +25,9 @@ extern "C" {
 /* Room for Parameters' NtpServer, in characters. */
 #define OCI_TIMESYNC_NTP_SERVER_MAX 1024
 
+/* A counter of Windows Time's that couldn't be read. */
+#define OCI_TIMESYNC_UNKNOWN (-1)
+
 struct oci_timesync_state {
 	/* GetSystemTimeAdjustmentPrecise: a time client, w32time or another, is
 	 * slewing the clock right now. */
@@ -46,6 +49,20 @@ struct oci_timesync_state {
 	 * configured; empty if absent. */
 	wchar_t type[16];
 	wchar_t ntp_server[OCI_TIMESYNC_NTP_SERVER_MAX];
+	/* Windows Time's own view, from the performance counters it publishes
+	 * while it runs, for the logs and the diagnostics; OCI_TIMESYNC_UNKNOWN
+	 * where they can't be read. Neither is part of the check, nor tells a
+	 * Windows Time that started a minute ago from one that can't reach its
+	 * server (Windows Sandbox, 2026-12-06).
+	 *
+	 * NTP Client Time Source Count, which Microsoft Learn calls the time
+	 * servers "responding to this client's requests": with NTP blocked, it
+	 * read 1, and after a restart on a working network, 0 until the clock
+	 * was steered. */
+	int32_t ntp_sources;
+	/* Computed Time Offset: how far it reckons the clock is from its time
+	 * source, in microseconds, without a sign. 0 until it first syncs. */
+	int64_t offset_us;
 };
 
 /* Why a computer fails the check, as bits. */
@@ -54,6 +71,23 @@ enum oci_timesync_problem {
 	OCI_TIMESYNC_NOT_AUTOMATIC = 1u << 1,
 	OCI_TIMESYNC_TRIGGERED = 1u << 2,
 	OCI_TIMESYNC_POLL_TOO_LONG = 1u << 3,
+};
+
+/* What the computer needs, which the plugin's warning says where it fails
+ * the check. */
+enum oci_timesync_advice {
+	/* It passes. */
+	OCI_TIMESYNC_ADVICE_NONE,
+	/* Windows Time's settings: the installer's Repair fixes them. */
+	OCI_TIMESYNC_ADVICE_REPAIR,
+	/* Windows Time's settings, which Group Policy sets: IT fixes them. */
+	OCI_TIMESYNC_ADVICE_MANAGED,
+	/* The settings pass and Windows Time runs, but it hasn't synced yet,
+	 * so Repair would change nothing. It steers the clock about 90 s after
+	 * it starts on a working network; it couldn't look its server up if it
+	 * started before the network did, and tries again 15 minutes later
+	 * (ResolvePeerBackoffMinutes); or the network blocks NTP. */
+	OCI_TIMESYNC_ADVICE_NOT_SYNCED,
 };
 
 /* Where the time comes from, as bits: one for each kind of server among
@@ -85,13 +119,20 @@ enum oci_timesync_source {
 
 /* Reads the state. Returns false if a reading failed; what couldn't be read
  * is left at its worst (not steered, not running, polling never, no
- * peers). */
+ * peers). Windows Time's counters don't count: it publishes them only while
+ * it runs. */
 bool oci_timesync_read(struct oci_timesync_state *state);
 
 /* 0 if the clock is disciplined, else the problems. A clock something other
  * than w32time steers, with w32time stopped, passes: that client's settings
  * aren't ours to judge. */
 uint32_t oci_timesync_problems(const struct oci_timesync_state *state);
+
+/* What the computer needs, by its problems and whether Windows Time runs. */
+enum oci_timesync_advice oci_timesync_advice(const struct oci_timesync_state *state);
+
+/* The advice's name: "none", "repair", "managed" or "not-synced". */
+const char *oci_timesync_advice_name(enum oci_timesync_advice advice);
 
 /* Where w32time takes the time from (enum oci_timesync_source), from its
  * configuration: no documented API reports the peer it's using now. 0 if

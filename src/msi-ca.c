@@ -256,10 +256,12 @@ static void say_state(MSIHANDLE install, const wchar_t *action, const struct oci
 	oci_timesync_source_names(oci_timesync_sources(state), names);
 	say(install,
 	    L"%ls: problems 0x%x (steered %d, Windows Time running %d, automatic %d, triggered %d, polls every %lu s, "
-	    L"at most %u allowed), set by Group Policy %d, sources %hs, Type \"%ls\", NtpServer \"%ls\"%ls",
+	    L"at most %u allowed), set by Group Policy %d, sources %hs, Type \"%ls\", NtpServer \"%ls\"; Windows Time's "
+	    L"NTP sources %ld, offset %lld us (-1 unknown); advice %hs%ls",
 	    action, oci_timesync_problems(state), state->steered, state->w32time_running, state->w32time_automatic,
 	    state->w32time_triggered, (unsigned long)state->poll_s, OCI_TIMESYNC_MAX_POLL_S, state->policy_managed,
-	    names, state->type, state->ntp_server, complete ? L"" : L"; some settings couldn't be read");
+	    names, state->type, state->ntp_server, (long)state->ntp_sources, (long long)state->offset_us,
+	    oci_timesync_advice_name(oci_timesync_advice(state)), complete ? L"" : L"; some settings couldn't be read");
 }
 
 /* Finds whether this is an x86-64 PC, and whether its processor has AVX2.
