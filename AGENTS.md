@@ -154,13 +154,15 @@ a breaking change (see [Versioning](#versioning)).
 - The checkbox is `Keep this computer's clock accurate` (`FIXCLOCK`), on
   the installer's Clock page and under Repair (`installer/src/ui.rs`), as
   Parker laid them out. It's ticked by default, and a silent installation
-  takes the default too; `FIXCLOCK=""` opts out. Where Group Policy manages
-  Windows Time, it's grayed out and unticked, and the page says so. On a
-  computer that passes the check, it's grayed out and unticked too, so that
-  `ApplyClock` doesn't run, and an italic note says its settings are
-  sufficient, as Parker decided (2026-12-05). Unticked on a computer that
-  fails the check, the page shows a bold warning that Windows' defaults are
-  too loose.
+  takes the default too; `FIXCLOCK=""` opts out. Where setup changes
+  nothing, it's grayed out, as Parker decided (2026-12-05): where Group
+  Policy manages Windows Time, and the page says so, and on a computer that
+  passes the check, where an italic note says its settings are sufficient.
+  Grayed out, it shows whether the clock is kept accurate: ticked where the
+  clock passes, as Parker asked (2026-12-06), so `ApplyClock` runs and
+  changes nothing, and unticked where Group Policy keeps it from passing.
+  Unticked on a computer that fails the check, the page shows a bold
+  warning that Windows' defaults are too loose.
 - `src/msi-ca.c` does the work: `CheckClock` before the pages, then
   `ApplyClock` and `ResetClock` deferred, as SYSTEM, last before
   `InstallFinalize`. None fails the installation. `ApplyClock` restarts Windows

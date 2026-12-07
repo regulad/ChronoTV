@@ -12,11 +12,12 @@
 //!   (AGENTS.md, "Keeping the clock accurate"), as Parker laid it out
 //!   (2026-12-04). The checkbox starts ticked. Unticked where the clock
 //!   fails the check, a bold warning says Windows' defaults are too loose.
-//!   It's grayed out and unticked where Group Policy manages Windows Time,
-//!   where a note says so and the warning stays, and where the clock passes,
-//!   where a note in italics says its settings are sufficient, and nothing
-//!   is done (2026-12-05). `CheckClock` (`src/msi-ca.c`) finds which, before
-//!   the pages.
+//!   It's grayed out where setup changes nothing: where Group Policy manages
+//!   Windows Time, where a note says so, and where the clock passes, where a
+//!   note in italics says its settings are sufficient (2026-12-05). Grayed
+//!   out, it's ticked where the clock passes, and unticked where it fails,
+//!   with the warning (2026-12-06). `CheckClock` (`src/msi-ca.c`) finds
+//!   which, before the pages, and unticks it.
 //! - Repair or remove: the same checkbox under Repair, which the plugin's
 //!   warning points at, and "Reset time settings (not recommended)" under
 //!   Remove.
@@ -49,7 +50,7 @@ fn warning() -> String {
     format!("NOT {FIX_CLOCK} AND NOT {CLOCK_OK}")
 }
 
-/// Where the checkbox is grayed out, and `CheckClock` has unticked it.
+/// Where the checkbox is grayed out: setup changes nothing there.
 fn grayed() -> String {
     format!("{CLOCK_POLICY} OR {CLOCK_OK}")
 }
@@ -239,15 +240,16 @@ mod tests {
     #[test]
     fn the_clock_page_says_what_the_clock_needs() {
         let tables = tables();
-        // A state, and the notes it shows. Where the clock passes or Group
-        // Policy manages it, CheckClock has unticked the checkbox.
+        // A state, and the notes it shows. Where the clock passes, the
+        // checkbox stays ticked; where Group Policy keeps it from passing,
+        // CheckClock has unticked it.
         let cases: [(State, &[&str]); 5] = [
             ((false, false, true), &[]),
             ((false, false, false), &["Warning"]),
-            ((true, false, false), &["Sufficient"]),
+            ((true, false, true), &["Sufficient"]),
             // The warning stays.
             ((false, true, false), &["Policy", "Warning"]),
-            ((true, true, false), &["Policy", "Sufficient"]),
+            ((true, true, true), &["Policy", "Sufficient"]),
         ];
         for (state, expected) in cases {
             assert_eq!(shown(&tables, "ClockDlg", state), expected, "{state:?}");
