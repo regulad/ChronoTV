@@ -163,7 +163,7 @@ target_compile_definitions(openclockinject-diagnostics PRIVATE ${_oci_diagnostic
 target_link_libraries(openclockinject-diagnostics PUBLIC openclockinject-sentry openclockinject-timesync)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-diagnostics)
 
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/plugin-main.c src/timesync-warning.c)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/dialog.c src/plugin-main.c src/timesync-warning.c)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE OCI_DSNS=${_oci_dsns})
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

@@ -10,7 +10,12 @@ stamps to line up streams from separate OBS machines.
 - **Target: OBS's SRT output.** RTMP gets the same bitstream and may work,
   but isn't supported or tested.
 - **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
-  offer it.
+  offer it. Its `encoded_video_codecs` is `h264;hevc`, in the native
+  output that OBS builds by default (`ENABLE_NEW_MPEGTS_OUTPUT`,
+  `plugins/obs-ffmpeg/obs-ffmpeg-mpegts.c`), and OBS's Settings flag any
+  other encoder for it. A stream whose video encoder makes another codec,
+  as over RTMP with AV1, gets a warning as it starts (see
+  [The hook](#the-hook)).
 - **Platform: Windows 11 on x64 only, at the x86-64-v3 level** (see
   [Building](#building)), which the README states as a requirement: an
   x86-64 PC whose processor has AVX2. Arm64 is out of scope, as Parker
@@ -60,7 +65,12 @@ a breaking change (see [Versioning](#versioning)).
     the relay follows the current one.
   - The status byte is ST 0603's Precision Time Stamp Status:
     - Bit 7, lock: set, for "lock unknown." The plugin doesn't query
-      whether Windows' clock is synchronized.
+      whether Windows' clock is synchronized, and Parker kept it so
+      (2026-12-07): no reading it can take says whether the clock is
+      right at a given frame. Windows Time reported steering while it
+      slewed out a 214 ms error after a boot, and not steering 27 s after
+      it had stepped the clock right (an operator's PC, 2026-12-07). Parker
+      takes lock to mean a pulse-per-second (PPS) lock to a reference.
     - Bit 6, discontinuity: set on the first frame after re-pairing (see
       [What the time means](#what-the-time-means)) moves the clock offset
       by more than 1 ms, and clear otherwise.
@@ -240,20 +250,33 @@ a breaking change (see [Versioning](#versioning)).
   Parker asked (2026-12-06):
   - Windows Time's settings: the installer's Repair, or IT where Group
     Policy sets them;
-  - Windows Time runs with the right settings, but hasn't synced yet:
-    time, or the network. It steered the clock about 90 s after a restart
-    on a working network (Windows Sandbox, NTP only, 2026-12-06). If it
-    started before the network did, it couldn't look its time server up,
-    and tries again 15 minutes later, then doubles the wait
-    (`ResolvePeerBackoffMinutes`; Microsoft Learn's article on
-    `w32tm /resync`'s "no time data was available," event 134, which a
-    sandbox logged as it booted). A network that blocks NTP keeps it from
-    ever syncing.
+  - Windows Time runs with the right settings, but hasn't synced yet: the
+    network, since the check waits for it first, as Parker decided
+    (2026-12-07). It looks again every 10 s, for up to 3 minutes after OBS
+    has loaded, and warns only if it's still the case, so that an OBS
+    started with Windows, or just after the installer, doesn't warn: an
+    operator's OBS warned after checking 19 s and 39 s after Windows Time
+    started. Windows Time steered the clock about 90 s after a restart on a
+    working network (Windows Sandbox, NTP only, 2026-12-06), and 19 s
+    after it started with Windows on that operator's PC (2026-12-07). If it
+    can't look its time server up, it tries again 15 minutes later, then
+    doubles the wait (`ResolvePeerBackoffMinutes`; Microsoft Learn's
+    article on `w32tm /resync`'s "no time data was available," event
+    134), unless the network changes first. On that PC, event 134 at boot
+    was followed in the same second by a rediscovery for a network change
+    (event 266, reason code 2) and by time data. `ApplyClock` leaves that
+    wait at its default, as Parker decided (2026-12-07). A network that
+    blocks NTP keeps it from ever syncing.
 
   Before, every failure pointed at Repair, which can't help a computer
   whose settings are already right. It logs the source too, as a warning
   unless it's only the public services, but shows no dialog for it: an
-  organization's server isn't a problem in itself.
+  organization's server isn't a problem in itself. It reads the clock
+  again as each stream starts (`OBS_FRONTEND_EVENT_STREAMING_STARTING`),
+  for the log and the diagnostics, without a dialog, as Parker decided
+  (2026-12-07). The waiting check queues itself again after each look,
+  rather than holding its thread, so a stream's reading never waits more
+  than a moment behind it.
 <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
 ## The hook
@@ -279,6 +302,18 @@ a breaking change (see [Versioning](#versioning)).
   `OBS_FRONTEND_EVENT_STREAMING_STARTING`, which the frontend sends after
   setting the output up and before starting it, so the first frame is
   stamped too. It unhooks on `STREAMING_STOPPED` and `EXIT`.
+- The frontend has set the output's encoders by then
+  (`OBSBasic::StartStreaming` in `UI/window-basic-main.cpp`), so the plugin
+  also checks each video encoder's codec there
+  (`obs_output_get_video_encoder2()`), and if one isn't H.264 or HEVC,
+  warns over OBS's window, naming it, as Parker asked (2026-12-07). The
+  packet callback only logs such a stream, at its first frame, and leaves
+  it unstamped.
+- A dialog asked for on OBS's UI thread is queued from a thread of
+  `src/dialog.c`'s own: OBS runs a UI task queued from the UI thread at
+  once (`ui_task_handler` in `UI/obs-app.cpp`, with `Qt::AutoConnection`),
+  so the codec warning's modal loop held the stream back, as it was
+  starting, until the dialog was dismissed (Windows Sandbox, 2026-12-07).
 
 ### Changing a packet
 
@@ -340,8 +375,8 @@ a breaking change (see [Versioning](#versioning)).
   crash through `sentry_handle_exception()` and returns
   `EXCEPTION_CONTINUE_SEARCH`, so OBS's own crash handler still runs. It
   skips breakpoints, single steps, C++ exceptions and stack overflows. The
-  clock warning's `MessageBoxW` stays outside its guard: its modal loop runs
-  OBS's windows, whose crashes aren't ours. A crash is written to the SDK's
+  warnings' `MessageBoxW` (`src/dialog.c`) stays outside its guard: its
+  modal loop runs OBS's windows, whose crashes aren't ours. A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
   `OpenClockInject-installer` in the installer's temporary folder) and sent
   at the next start.
@@ -372,7 +407,11 @@ a breaking change (see [Versioning](#versioning)).
     clock's state as a context (`src/timesync-warning.c`), with what says
     why a clock fails (its problems, Windows Time's counters and the
     advice) as tags too, since Sentry keeps a transaction's tags but not
-    its contexts (2026-12-06);
+    its contexts (2026-12-06). Sentry merges the scope's tags into a
+    transaction as it finishes, so a stream's carries the latest reading:
+    the one made as it started, or one the start-up check made later. Up
+    to 0.1.2, the clock was read only when OBS had loaded, so a stream's
+    transaction carried that reading, however long before (2026-12-07);
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
     (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full
@@ -443,8 +482,9 @@ a breaking change (see [Versioning](#versioning)).
   `openclockinject-timesync` for the plugin and the tests, nor do the
   diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
   build as `openclockinject-diagnostics`. `clock.c` pairs the clocks,
-  `timesync-warning.c` reports the check in OBS, and `plugin-main.c` hooks
-  the stream output.
+  `timesync-warning.c` reports the check in OBS, `dialog.c` shows the
+  plugin's warnings over OBS's window, and `plugin-main.c` hooks the stream
+  output.
 - `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
   `openclockinject-msi-ca`. Windows Installer loads it as OpenClockInject
   is removed too, when the Visual C++ runtime may be gone, so it links the
@@ -458,8 +498,8 @@ a breaking change (see [Versioning](#versioning)).
   what it requires; `installer/src/ui.rs` holds its pages. Its
   `rustfmt.toml` and `deny.toml` stay beside its `Cargo.toml`, where
   `cargo fmt` and `cargo deny` find them.
-- `data/locale/en-US.ini` holds the text the plugin shows: the clock
-  warning.
+- `data/locale/en-US.ini` holds the text the plugin shows: the clock and
+  codec warnings.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the

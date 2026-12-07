@@ -3,8 +3,9 @@
 /* Hooks OBS's stream output and stamps every video packet it sends (AGENTS.md,
  * "The hook"). The frontend's events run on the UI thread, which alone
  * hooks and unhooks; the packet callback runs on the output's interleave
- * thread, which alone touches a hook's tracker and counts. The clock check
- * runs on a thread of its own (timesync-warning.c).
+ * thread, which alone touches a hook's tracker and counts. The clock is
+ * read on a thread of its own (timesync-warning.c), once OBS has loaded and
+ * as each stream starts.
  *
  * Every entry point from OBS runs under the diagnostics' crash filter
  * (diagnostics.h), and each stream is a transaction (AGENTS.md,
@@ -13,6 +14,7 @@
 #include "bitstream.h"
 #include "clock.h"
 #include "diagnostics.h"
+#include "dialog.h"
 #include "timestamp.h"
 #include "timesync-warning.h"
 
@@ -72,18 +74,25 @@ struct hook {
 
 static struct hook *current;
 
-static bool packet_codec(const struct encoder_packet *pkt, enum oci_codec *codec, const char **name)
+/* Whether frames of an encoder's codec (obs_encoder_get_codec()) are
+ * stamped: H.264 and HEVC. */
+static bool stamped_codec(const char *name, enum oci_codec *codec)
 {
-	*name = pkt->encoder ? obs_encoder_get_codec(pkt->encoder) : NULL;
-	if (!*name)
+	if (!name)
 		return false;
-	if (strcmp(*name, "h264") == 0)
+	if (strcmp(name, "h264") == 0)
 		*codec = OCI_CODEC_H264;
-	else if (strcmp(*name, "hevc") == 0)
+	else if (strcmp(name, "hevc") == 0)
 		*codec = OCI_CODEC_HEVC;
 	else
 		return false;
 	return true;
+}
+
+static bool packet_codec(const struct encoder_packet *pkt, enum oci_codec *codec, const char **name)
+{
+	*name = pkt->encoder ? obs_encoder_get_codec(pkt->encoder) : NULL;
+	return stamped_codec(*name, codec);
 }
 
 /* Counts a frame that went unstamped. The first of a stream for each reason
@@ -277,6 +286,34 @@ static void unhook(void)
 	current = NULL;
 }
 
+/* Warns over OBS's window, as the stream starts, if a video encoder of its
+ * output makes a codec that isn't stamped, naming the first such; the packet
+ * callback only logs it, at its first frame. The frontend has set the
+ * encoders by STREAMING_STARTING (OBSBasic::StartStreaming). */
+static void check_codecs(const obs_output_t *output)
+{
+	const char *first = NULL;
+
+	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
+		obs_encoder_t *encoder = obs_output_get_video_encoder2(output, i);
+		const char *name = encoder ? obs_encoder_get_codec(encoder) : NULL;
+		const char *id = encoder ? obs_encoder_get_id(encoder) : NULL;
+		enum oci_codec codec;
+
+		if (!encoder || stamped_codec(name, &codec))
+			continue;
+		obs_log(LOG_WARNING,
+			"the stream's video encoder %s makes %s, which isn't stamped: only H.264 and HEVC are",
+			id ? id : "unknown", name ? name : "an unknown codec");
+		if (!first && id)
+			first = obs_encoder_get_display_name(id);
+		if (!first)
+			first = id ? id : "unknown";
+	}
+	if (first)
+		oci_dialog_warn("CodecWarning", first);
+}
+
 static void hook_streaming_output(void)
 {
 	obs_output_t *output = obs_frontend_get_streaming_output();
@@ -286,6 +323,7 @@ static void hook_streaming_output(void)
 		oci_diagnostics_error("the stream is starting without a stream output, so it isn't stamped");
 		return;
 	}
+	check_codecs(output);
 	if (current && current->output == output) {
 		obs_output_release(output);
 		return;
@@ -309,6 +347,7 @@ static void frontend_event(enum obs_frontend_event event)
 	/* After the frontend has set up the output, before it starts it. */
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 		hook_streaming_output();
+		oci_timesync_stream_starting();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 	case OBS_FRONTEND_EVENT_EXIT:
@@ -371,6 +410,7 @@ static void unload(void)
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	unhook();
 	oci_timesync_warn_stop();
+	oci_dialog_stop();
 	oci_diagnostics_stop();
 }
 

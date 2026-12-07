@@ -83,10 +83,11 @@ enum oci_timesync_advice {
 	/* Windows Time's settings, which Group Policy sets: IT fixes them. */
 	OCI_TIMESYNC_ADVICE_MANAGED,
 	/* The settings pass and Windows Time runs, but it hasn't synced yet,
-	 * so Repair would change nothing. It steers the clock about 90 s after
-	 * it starts on a working network; it couldn't look its server up if it
-	 * started before the network did, and tries again 15 minutes later
-	 * (ResolvePeerBackoffMinutes); or the network blocks NTP. */
+	 * so Repair would change nothing. It steered the clock 19 s to about
+	 * 90 s after it started on a working network. If it can't look its
+	 * server up, it tries again 15 minutes later
+	 * (ResolvePeerBackoffMinutes), unless the network changes first; and a
+	 * network that blocks NTP keeps it from ever syncing. */
 	OCI_TIMESYNC_ADVICE_NOT_SYNCED,
 };
 
