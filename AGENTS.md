@@ -336,7 +336,10 @@ a breaking change (see [Versioning](#versioning)).
     (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full
     UI, `Failed` and `Cancelled` run from their pages' Finish; without it,
     as the execute sequence's ending actions (`installer/src/main.rs`, as
-    in Warlock).
+    in Warlock). A failure is an error too, as in Warlock, but not a
+    refusal by the launch conditions, which ends with the status
+    `failed_precondition` and no error, as Parker decided (2026-12-06): it
+    told the user what's missing, as it should.
 - **Third-party notices:** sentry-native's license, and those of the
   vendored code its Windows build compiles in, MPack and jsmn, written from
   the submodule's files as the package is built (`installer/src/notices.rs`)
@@ -531,6 +534,13 @@ a breaking change (see [Versioning](#versioning)).
   `installer/target/msi/OpenClockInject-<version>-x64.msi`.
   `cargo test --manifest-path installer/Cargo.toml` checks its tables and
   pages.
+- The plugin links the Visual C++ runtime's DLL, so the MSI requires the
+  runtime of the toolset that built it, 14.50 for Visual Studio 2026, and
+  refuses to install without it, saying what to install. An operator's PC
+  with OBS installed was refused this way (Sentry, 2026-12-06). Parker
+  decided to keep it a prerequisite (2026-12-06), rather than link Visual
+  C++'s part in, as Koala's camera DLL does: the refusal says what's
+  missing, and operators install it.
 - A build doesn't replace an installed build of the same version: Windows
   Installer keeps an existing file of equal version (`Existing file is of an
   equal version` in its log), and `RemoveExistingProducts` runs after the

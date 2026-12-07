@@ -43,7 +43,8 @@
  * - how the install ended: Finished after InstallFinalize; Failed and
  *   Cancelled from the Failed and Cancelled pages' Finish, or, without the
  *   full UI, as the execute sequence's ending actions; and why it refused
- *   to install, if it did, from the launch conditions' properties.
+ *   to install, if it did, from the launch conditions' properties, which
+ *   makes a failure a failed precondition rather than an error.
  * Windows Installer may unload this DLL between actions, so each starts
  * and stops the diagnostics itself. */
 
@@ -53,6 +54,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #define WIN32_LEAN_AND_MEAN
@@ -618,7 +620,9 @@ static void refusals(MSIHANDLE install, char *out, size_t size)
 
 /* How the install ended, as a transaction named by its kind, with why it
  * refused to go on, if it did, and the clock as it was left; a failure as an
- * error too. */
+ * error too. A refusal isn't one: the launch conditions said what's missing,
+ * as they should, so it ends as a failed precondition, as Parker decided
+ * (2026-12-06). */
 static void ended(MSIHANDLE install, const char *outcome, sentry_span_status_t status)
 {
 	const char *kind = install_kind(install);
@@ -630,6 +634,8 @@ static void ended(MSIHANDLE install, const char *outcome, sentry_span_status_t s
 
 	oci_diagnostics_clock(&state, complete);
 	refusals(install, refused, sizeof(refused));
+	if (status == SENTRY_SPAN_STATUS_INTERNAL_ERROR && strcmp(refused, "none") != 0)
+		status = SENTRY_SPAN_STATUS_FAILED_PRECONDITION;
 	say(install, L"the %hs %hs; refused for: %hs", kind, outcome, refused);
 	oci_diagnostics_data(t, "outcome", sentry_value_new_string(outcome));
 	oci_diagnostics_data(t, "refused", sentry_value_new_string(refused));
