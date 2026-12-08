@@ -210,6 +210,12 @@ bool oci_timesync_sources_public(uint32_t sources);
  * domain hierarchy. */
 bool oci_timesync_server_replaceable(const struct oci_timesync_state *state);
 
+/* Whether setup offers OCI_TIMESYNC_SERVER where ApplyClock changes nothing:
+ * the clock passes the check, Windows Time keeps it, Group Policy doesn't
+ * set it, and NtpServer is replaceable but isn't Cloudflare's alone, as
+ * after an upgrade from a version that left Windows' own server. */
+bool oci_timesync_server_offered(const struct oci_timesync_state *state);
+
 /* The sources' names, joined by "+" in the order of enum
  * oci_timesync_source ("microsoft", "cloudflare", "ntp-pool", "nist",
  * "domain", "other", "third-party"), or "none". Returns buffer. */

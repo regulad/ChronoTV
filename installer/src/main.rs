@@ -120,6 +120,11 @@ pub const RESET_CLOCK: &str = "RESETCLOCK";
 pub const CLOCK_OK: &str = "CLOCKOK";
 /// Set by `CheckClock` when Group Policy manages Windows Time.
 pub const CLOCK_POLICY: &str = "CLOCKPOLICY";
+/// Set by `CheckClock` where the clock passes but Windows Time could use
+/// Cloudflare's server and doesn't (`oci_timesync_server_offered`).
+pub const CLOUDFLARE_OFFER: &str = "CLOUDFLAREOFFER";
+/// "Use Cloudflare's time server", the offer's checkbox, ticked by default.
+pub const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
 
 /// The Visual C++ runtime DLL the plugin imports, with the property its
 /// search sets and its `short|long` name.
@@ -203,7 +208,7 @@ fn tables(
     let mut property = schema::property();
     // Set in the UI (FindRelatedProducts, AppSearch, the checkboxes), used
     // by the elevated part.
-    let secure = format!("OLDERFOUND;NEWERFOUND;{OBS_FOUND};{FIX_CLOCK};{RESET_CLOCK}");
+    let secure = format!("OLDERFOUND;NEWERFOUND;{OBS_FOUND};{FIX_CLOCK};{USE_CLOUDFLARE};{RESET_CLOCK}");
     for (k, v) in [
         (RUNTIME_MIN_PROPERTY, runtime_min),
         ("ProductCode", product_code),
@@ -218,6 +223,7 @@ fn tables(
         ("ARPCOMMENTS", DESCRIPTION),
         ("ARPURLINFOABOUT", REPOSITORY),
         (FIX_CLOCK, "1"),
+        (USE_CLOUDFLARE, "1"),
         ("SecureCustomProperties", &secure),
     ] {
         property.row(vec![s(k), s(v)]);
@@ -275,9 +281,13 @@ fn tables(
 
     let mut custom_action = schema::custom_action();
     let elevated = CA_DLL | CA_DEFERRED | CA_NO_IMPERSONATE;
-    for (action, kind) in
-        [("CheckProcessor", CA_DLL), ("CheckClock", CA_DLL), ("ApplyClock", elevated), ("ResetClock", elevated)]
-    {
+    for (action, kind) in [
+        ("CheckProcessor", CA_DLL),
+        ("CheckClock", CA_DLL),
+        ("ApplyClock", elevated),
+        ("ApplyServer", elevated),
+        ("ResetClock", elevated),
+    ] {
         custom_action.row(vec![s(action), n(kind), s(CUSTOM_ACTIONS), s(action), None]);
     }
     // Their return value isn't checked: a report never fails setup.
@@ -361,6 +371,9 @@ fn tables(
     .collect();
     all.push(sequence("InstallUISequence", &ui_sequence));
     let apply = format!("{FIX_CLOCK} AND NOT REMOVE~=\"ALL\"");
+    // At install or upgrade, where the Clock page offers it; not at repair,
+    // whose page doesn't.
+    let server = format!("{USE_CLOUDFLARE} AND NOT Installed");
     // Not when an upgrade removes the old version.
     let reset = format!("{RESET_CLOCK} AND REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE");
     all.push(sequence(
@@ -395,6 +408,9 @@ fn tables(
             // (src/msi-ca.c).
             ("ResetClock", Some(&reset), 6580),
             ("ApplyClock", Some(&apply), 6590),
+            // After ApplyClock, which gives a clock that fails Cloudflare's
+            // server itself.
+            ("ApplyServer", Some(&server), 6595),
             ("InstallFinalize", None, 6600),
             // How it ended, for the diagnostics, as Warlock's: finished,
             // whatever the UI; with no full UI, failed or cancelled as the
@@ -598,11 +614,24 @@ mod tests {
     #[test]
     fn the_custom_actions_share_the_properties() {
         let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
-        for p in [X64_FOUND, AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY, RESET_CLOCK, OBS_FOUND, RUNTIME_DLLS[0].0] {
+        for p in [
+            X64_FOUND,
+            AVX2_FOUND,
+            FIX_CLOCK,
+            CLOCK_OK,
+            CLOCK_POLICY,
+            CLOUDFLARE_OFFER,
+            USE_CLOUDFLARE,
+            RESET_CLOCK,
+            OBS_FOUND,
+            RUNTIME_DLLS[0].0,
+        ] {
             assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
-        for action in ["CheckProcessor", "CheckClock", "ApplyClock", "ResetClock", FINISHED, FAILED, CANCELLED] {
+        for action in
+            ["CheckProcessor", "CheckClock", "ApplyClock", "ApplyServer", "ResetClock", FINISHED, FAILED, CANCELLED]
+        {
             assert!(source.contains(&format!("__stdcall {action}(MSIHANDLE install)")), "no {action}");
             assert!(custom_action.iter().any(|r| r[0] == s(action) && r[3] == s(action)), "{action}");
         }
@@ -637,21 +666,25 @@ mod tests {
         }
     }
 
-    /// The clock is kept accurate by default, at install and repair, and
-    /// reset only when asked, on removal, never an upgrade's.
+    /// The clock is kept accurate by default, at install and repair;
+    /// Cloudflare's server is offered by default, at install and upgrade; and
+    /// the clock is reset only when asked, on removal, never an upgrade's.
     #[test]
     fn the_clock_actions_run_when_asked() {
         let all = all();
         let property = rows(&all, "Property");
-        assert!(property.iter().any(|r| r[0] == s(FIX_CLOCK) && r[1] == s("1")));
+        for p in [FIX_CLOCK, USE_CLOUDFLARE] {
+            assert!(property.iter().any(|r| r[0] == s(p) && r[1] == s("1")), "{p} isn't ticked");
+        }
         assert!(!property.iter().any(|r| r[0] == s(RESET_CLOCK)));
         let secure = property.iter().find(|r| r[0] == s("SecureCustomProperties")).unwrap();
-        for p in [FIX_CLOCK, RESET_CLOCK, OBS_FOUND] {
+        for p in [FIX_CLOCK, USE_CLOUDFLARE, RESET_CLOCK, OBS_FOUND] {
             assert!(secure[1].as_deref().unwrap().split(';').any(|x| x == p), "{p} isn't secure");
         }
         let execute = rows(&all, "InstallExecuteSequence");
         let at = |action: &str| execute.iter().find(|r| r[0] == s(action)).unwrap_or_else(|| panic!("no {action}"));
         assert_eq!(at("ApplyClock")[1], Some(format!("{FIX_CLOCK} AND NOT REMOVE~=\"ALL\"")));
+        assert_eq!(at("ApplyServer")[1], Some(format!("{USE_CLOUDFLARE} AND NOT Installed")));
         assert!(at("ResetClock")[1].as_deref().unwrap().contains("NOT UPGRADINGPRODUCTCODE"));
         // The last actions before InstallFinalize.
         let number = |action: &str| -> i32 { at(action)[2].as_deref().unwrap().parse().unwrap() };
@@ -663,7 +696,7 @@ mod tests {
             })
             .map(|r| r[0].as_deref().unwrap())
             .collect();
-        assert_eq!(later, ["ResetClock", "ApplyClock", "InstallFinalize"]);
+        assert_eq!(later, ["ResetClock", "ApplyClock", "ApplyServer", "InstallFinalize"]);
         // CheckClock runs before the pages, in the UI only.
         let ui = rows(&all, "InstallUISequence");
         let check = ui.iter().find(|r| r[0] == s("CheckClock")).unwrap();

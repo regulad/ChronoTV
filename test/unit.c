@@ -507,6 +507,65 @@ static void test_timesync_server_replaceable(void)
 	CHECK(sources_of(L"NTP", OCI_TIMESYNC_SERVER) == OCI_TIMESYNC_SOURCE_CLOUDFLARE);
 }
 
+/* A clock that passes the check, with Windows Time keeping it under Type NTP
+ * from ntp_server: Microsoft's high-accuracy profile, as ApplyClock leaves
+ * it. */
+static struct oci_timesync_state passing(const wchar_t *ntp_server)
+{
+	struct oci_timesync_state s = {
+		.steered = true,
+		.w32time_running = true,
+		.w32time_automatic = true,
+		.poll_s = 64,
+	};
+
+	wcscpy_s(s.type, sizeof(s.type) / sizeof(s.type[0]), L"NTP");
+	wcscpy_s(s.ntp_server, OCI_TIMESYNC_NTP_SERVER_MAX, ntp_server);
+	return s;
+}
+
+static void test_timesync_server_offered(void)
+{
+	struct oci_timesync_state s;
+
+	/* An upgrade from a version that left Windows' own server, or another
+	 * public service; and none at all. */
+	s = passing(L"time.windows.com,0x9");
+	CHECK(oci_timesync_server_offered(&s));
+	s = passing(L"0.pool.ntp.org,0x9 time.cloudflare.com,0x9");
+	CHECK(oci_timesync_server_offered(&s));
+	s = passing(L"");
+	CHECK(oci_timesync_server_offered(&s));
+
+	/* Cloudflare's alone already, whatever its flags or case. */
+	s = passing(OCI_TIMESYNC_SERVER);
+	CHECK(!oci_timesync_server_offered(&s));
+	s = passing(L"TIME.Cloudflare.com.,0x8");
+	CHECK(!oci_timesync_server_offered(&s));
+
+	/* An organization's server, or the domain hierarchy. */
+	s = passing(L"ntp.corp.example,0x9");
+	CHECK(!oci_timesync_server_offered(&s));
+	s = passing(L"time.windows.com,0x9");
+	wcscpy_s(s.type, sizeof(s.type) / sizeof(s.type[0]), L"NT5DS");
+	CHECK(!oci_timesync_server_offered(&s));
+
+	/* Group Policy sets it. */
+	s = passing(L"time.windows.com,0x9");
+	s.policy_managed = true;
+	CHECK(!oci_timesync_server_offered(&s));
+
+	/* The clock fails the check, where ApplyClock gives Cloudflare's server
+	 * itself; or another client keeps it, with Windows Time stopped. */
+	s = passing(L"time.windows.com,0x9");
+	s.poll_s = 604800;
+	CHECK(!oci_timesync_server_offered(&s));
+	s = passing(L"time.windows.com,0x9");
+	s.w32time_running = false;
+	CHECK(oci_timesync_problems(&s) == 0);
+	CHECK(!oci_timesync_server_offered(&s));
+}
+
 /* Whether NtpServer redacts to want. */
 static bool redacts_to(const wchar_t *ntp_server, const char *want)
 {
@@ -561,6 +620,7 @@ int main(void)
 	test_timesync_figures();
 	test_timesync_sources();
 	test_timesync_server_replaceable();
+	test_timesync_server_offered();
 	test_timesync_redaction();
 
 	if (failures) {

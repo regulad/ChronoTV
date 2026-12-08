@@ -17,7 +17,10 @@
 //!   note in italics says its settings are sufficient (2026-12-05). Grayed
 //!   out, it's ticked where the clock passes, and unticked where it fails,
 //!   with the warning (2026-12-06). `CheckClock` (`src/msi-ca.c`) finds
-//!   which, before the pages, and unticks it.
+//!   which, before the pages, and unticks it. Where the clock passes but
+//!   Windows Time doesn't use Cloudflare's server, and could, as after an
+//!   upgrade from a version that left Windows' own, a second checkbox,
+//!   ticked, offers it (2026-12-08).
 //! - Repair or remove: the same checkbox under Repair, which the plugin's
 //!   warning points at, and "Reset time settings (not recommended)" under
 //!   Remove.
@@ -25,10 +28,10 @@
 //!   ended to the diagnostics; a confirmation before cancelling; the error
 //!   dialog Windows Installer reports through.
 
-use fe_msi_kit::s;
-use fe_msi_kit::ui::{Ends, Step, Ui};
+use fe_msi_kit::ui::{Ends, Step, Ui, VISIBLE};
+use fe_msi_kit::{n, s};
 
-use crate::{CANCELLED, CLOCK_OK, CLOCK_POLICY, FAILED, FIX_CLOCK, RESET_CLOCK};
+use crate::{CANCELLED, CLOCK_OK, CLOCK_POLICY, CLOUDFLARE_OFFER, FAILED, FIX_CLOCK, RESET_CLOCK, USE_CLOUDFLARE};
 
 /// The first page of an install.
 pub const FIRST: &str = "LicenseDlg";
@@ -53,6 +56,21 @@ fn warning() -> String {
 /// Where the checkbox is grayed out: setup changes nothing there.
 fn grayed() -> String {
     format!("{CLOCK_POLICY} OR {CLOCK_OK}")
+}
+
+/// Shows `control` only while `condition` holds, starting hidden, as
+/// [`Ui::shown_if`] shows a text: for a checkbox.
+fn show_only_if(ui: &mut Ui, dialog: &str, control: &str, condition: &str) {
+    let row = ui
+        .control
+        .rows
+        .iter_mut()
+        .find(|r| r[0].as_deref() == Some(dialog) && r[1].as_deref() == Some(control))
+        .unwrap_or_else(|| panic!("{dialog} has no control {control}"));
+    let attributes: i32 = row[7].as_deref().and_then(|a| a.parse().ok()).unwrap();
+    row[7] = n(attributes & !VISIBLE);
+    ui.condition.row(vec![s(dialog), s(control), s("Show"), s(condition)]);
+    ui.condition.row(vec![s(dialog), s(control), s("Hide"), s(&format!("NOT ({condition})"))]);
 }
 
 /// The pages. `license` and `privacy` are the license and privacy pages'
@@ -101,11 +119,10 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     ui.error_dialog();
 
     // What the progress page says during the custom actions.
-    ui.action_text.row(vec![s("ApplyClock"), s("Setting Windows Time to keep the clock accurate"), None]).row(vec![
-        s("ResetClock"),
-        s("Resetting Windows Time's settings"),
-        None,
-    ]);
+    ui.action_text
+        .row(vec![s("ApplyClock"), s("Setting Windows Time to keep the clock accurate"), None])
+        .row(vec![s("ApplyServer"), s("Pointing Windows Time at Cloudflare's time server"), None])
+        .row(vec![s("ResetClock"), s("Resetting Windows Time's settings"), None]);
     ui
 }
 
@@ -128,7 +145,7 @@ fn clock(ui: &mut Ui) {
         "OpenClockInject stamps every frame OBS streams with this computer's time. Streams from different \
          computers line up only as well as their clocks agree, so Windows has to keep this one accurate.",
     );
-    ui.check_box(d, "Keep", (20, 94, 330, 14), FIX_CLOCK, KEEP, Some("Back"));
+    ui.check_box(d, "Keep", (20, 94, 330, 14), FIX_CLOCK, KEEP, Some("Cloudflare"));
     ui.disabled_if(d, "Keep", &grayed());
     ui.text(
         d,
@@ -145,6 +162,17 @@ fn clock(ui: &mut Ui) {
         "Your organization manages this computer's time settings through Group Policy, so setup can't change \
          them. If the clock isn't kept accurate, your IT department can fix it.",
         CLOCK_POLICY,
+    );
+    // Where Group Policy's note would be: the offer holds only where the
+    // clock passes and Group Policy doesn't set it.
+    ui.check_box(d, "Cloudflare", (20, 150, 330, 14), USE_CLOUDFLARE, "&Use Cloudflare's time server", Some("Back"));
+    show_only_if(ui, d, "Cloudflare", CLOUDFLARE_OFFER);
+    ui.shown_if(
+        d,
+        "CloudflareNote",
+        (34, 164, 316, 14),
+        "Windows Time uses another server; Cloudflare's is nearer, so more accurate.",
+        CLOUDFLARE_OFFER,
     );
     let warning_text = ui.bold(&format!(
         "{TOO_LOOSE} As Windows ships, Windows Time runs only now and then, and sets the clock as rarely as \
@@ -218,13 +246,14 @@ mod tests {
     }
 
     /// A state of the clock and the checkbox: (passes the check, Group Policy
-    /// manages it, ticked).
-    type State = (bool, bool, bool);
+    /// manages it, ticked, Cloudflare's server offered).
+    type State = (bool, bool, bool, bool);
 
-    /// Which of a dialog's notes show in a state, as Windows Installer would
-    /// evaluate their conditions.
-    fn shown(tables: &[Table], dialog: &str, (ok, policy, ticked): State) -> Vec<String> {
-        let values = BTreeMap::from([(CLOCK_OK, ok), (CLOCK_POLICY, policy), (FIX_CLOCK, ticked)]);
+    /// Which of a dialog's notes and offers show in a state, as Windows
+    /// Installer would evaluate their conditions.
+    fn shown(tables: &[Table], dialog: &str, (ok, policy, ticked, offer): State) -> Vec<String> {
+        let values =
+            BTreeMap::from([(CLOCK_OK, ok), (CLOCK_POLICY, policy), (FIX_CLOCK, ticked), (CLOUDFLARE_OFFER, offer)]);
         let mut shown: Vec<String> = rows(tables, "ControlCondition")
             .iter()
             .filter(|r| r[0].as_deref() == Some(dialog) && r[2].as_deref() == Some("Show"))
@@ -243,13 +272,16 @@ mod tests {
         // A state, and the notes it shows. Where the clock passes, the
         // checkbox stays ticked; where Group Policy keeps it from passing,
         // CheckClock has unticked it.
-        let cases: [(State, &[&str]); 5] = [
-            ((false, false, true), &[]),
-            ((false, false, false), &["Warning"]),
-            ((true, false, true), &["Sufficient"]),
+        // Cloudflare's server is offered only where the clock passes and
+        // Group Policy doesn't set it (`oci_timesync_server_offered`).
+        let cases: [(State, &[&str]); 6] = [
+            ((false, false, true, false), &[]),
+            ((false, false, false, false), &["Warning"]),
+            ((true, false, true, false), &["Sufficient"]),
+            ((true, false, true, true), &["Cloudflare", "CloudflareNote", "Sufficient"]),
             // The warning stays.
-            ((false, true, false), &["Policy", "Warning"]),
-            ((true, true, true), &["Policy", "Sufficient"]),
+            ((false, true, false, false), &["Policy", "Warning"]),
+            ((true, true, true, false), &["Policy", "Sufficient"]),
         ];
         for (state, expected) in cases {
             assert_eq!(shown(&tables, "ClockDlg", state), expected, "{state:?}");
@@ -267,11 +299,25 @@ mod tests {
     #[test]
     fn the_repair_page_has_one_line_at_a_time() {
         let tables = tables();
-        for state in (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0)) {
+        for state in (0..16).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0)) {
             let shown = shown(&tables, "MaintenanceDlg", state);
             assert!(shown.len() <= 1, "{state:?}: {shown:?}");
         }
-        assert_eq!(shown(&tables, "MaintenanceDlg", (false, false, false)), ["Warning"]);
+        assert_eq!(shown(&tables, "MaintenanceDlg", (false, false, false, false)), ["Warning"]);
+    }
+
+    /// The offer's checkbox starts hidden, as a note shown under a condition
+    /// does, and sets its property, ticked by default (`main.rs`).
+    #[test]
+    fn the_offer_starts_hidden() {
+        let tables = tables();
+        let control = rows(&tables, "Control")
+            .iter()
+            .find(|r| r[0].as_deref() == Some("ClockDlg") && r[1].as_deref() == Some("Cloudflare"))
+            .unwrap();
+        let attributes: i32 = control[7].as_deref().unwrap().parse().unwrap();
+        assert_eq!(attributes & VISIBLE, 0);
+        assert_eq!(control[8].as_deref(), Some(USE_CLOUDFLARE));
     }
 
     /// Both pages gray the checkbox out where the clock passes or Group

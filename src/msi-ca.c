@@ -14,22 +14,29 @@
  *   check (timesync.c), and whether Group Policy manages Windows Time, for
  *   the pages to say so. Where either holds, the pages gray out "Keep this
  *   computer's clock accurate," which it unticks where Group Policy
- *   manages a clock that fails.
+ *   manages a clock that fails. Where the clock passes but Windows Time
+ *   doesn't use Cloudflare's server, and could
+ *   (oci_timesync_server_offered), the Clock page offers it.
  * - ApplyClock, when "Keep this computer's clock accurate" is ticked, at
  *   install or repair: Microsoft's high-accuracy profile for Windows Time,
  *   and Windows Time kept running. It changes nothing on a computer that
  *   passes the check already, or whose time settings Group Policy manages.
+ * - ApplyServer, when "Use Cloudflare's time server" is ticked, at install
+ *   or upgrade: Cloudflare's server where the offer holds, which it checks
+ *   again, so that an upgrade from a version that left Windows' own server
+ *   gets it too, though its clock passes and ApplyClock changes nothing.
  * - ResetClock, when "Reset time settings (not recommended)" is ticked as
  *   OpenClockInject is removed: Windows' own reset of Windows Time.
  *
- * ApplyClock and ResetClock run deferred, as SYSTEM, and check for
- * themselves: they read no properties. None fails the install: what one
+ * ApplyClock, ApplyServer and ResetClock run deferred, as SYSTEM, and check
+ * for themselves: they read no properties. None fails the install: what one
  * can't do it says in the install's log (msiexec /l*v), and the plugin warns
  * at OBS's start while the clock still fails the check.
  *
- * ApplyClock has no rollback action: it's the last action before
- * InstallFinalize, so only cancelling during it would roll the install back
- * around it, and its settings are then left as it made them.
+ * ApplyClock and ApplyServer have no rollback action: they're the last
+ * actions before InstallFinalize, so only cancelling during one would roll
+ * the install back around it, and its settings are then left as it made
+ * them.
  *
  * Diagnostics (AGENTS.md, "Diagnostics"; PRIVACY.md): every action reports
  * to Sentry's openclockinject-installer project (diagnostics.h), as
@@ -80,8 +87,12 @@
  * builder names them too. */
 #define CLOCK_OK L"CLOCKOK"
 #define CLOCK_POLICY L"CLOCKPOLICY"
+#define CLOUDFLARE_OFFER L"CLOUDFLAREOFFER"
 /* The checkbox "Keep this computer's clock accurate", ticked by default. */
 #define FIX_CLOCK L"FIXCLOCK"
+/* For the diagnostics: the offer's checkbox, "Use Cloudflare's time
+ * server", ticked by default; the MSI builder names it too. */
+#define USE_CLOUDFLARE L"USECLOUDFLARE"
 /* For the diagnostics: the remove path's "Reset time settings (not
  * recommended)", and what the launch conditions' searches set; the MSI
  * builder names them too. */
@@ -211,6 +222,8 @@ static void set_install_context(MSIHANDLE install)
 	/* This version, removed by a newer one's install. */
 	set_bool(facts, "upgrading", has(install, L"UPGRADINGPRODUCTCODE"));
 	set_bool(facts, "fix_clock", has(install, FIX_CLOCK));
+	set_bool(facts, "cloudflare_offered", has(install, CLOUDFLARE_OFFER));
+	set_bool(facts, "use_cloudflare", has(install, USE_CLOUDFLARE));
 	set_bool(facts, "reset_clock", has(install, RESET_CLOCK));
 	set_bool(facts, "x64_found", has(install, X64_FOUND));
 	set_bool(facts, "avx2_found", has(install, AVX2_FOUND));
@@ -319,6 +332,10 @@ static void check_clock(MSIHANDLE install)
 	 * it from passing. ApplyClock changes nothing in either. */
 	if (state.policy_managed && problems)
 		MsiSetPropertyW(install, FIX_CLOCK, L"");
+	/* What ApplyClock would give a clock that fails, offered where it passes
+	 * already, as after an upgrade from a version that left Windows' own
+	 * server (Parker, 2026-12-08). */
+	MsiSetPropertyW(install, CLOUDFLARE_OFFER, oci_timesync_server_offered(&state) ? L"1" : L"");
 	oci_diagnostics_clock(&state, complete);
 	oci_diagnostics_data(t, "clock.problems", sentry_value_new_int64(problems));
 	end(t, SENTRY_SPAN_STATUS_OK);
@@ -554,6 +571,64 @@ UINT __declspec(dllexport) __stdcall ApplyClock(MSIHANDLE install)
 {
 	__try {
 		apply_clock(install);
+	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	}
+	return ERROR_SUCCESS;
+}
+
+/* Restarts Windows Time, for it to take a new server: running, it keeps the
+ * sync it scheduled (keep_running). */
+static void restart(MSIHANDLE install)
+{
+	SC_HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+	SC_HANDLE service =
+		manager ? OpenServiceW(manager, W32TIME, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS) : NULL;
+
+	if (service) {
+		stop(install, service);
+		start(install, service);
+		CloseServiceHandle(service);
+	} else {
+		fail(install, L"opening Windows Time's service: error %lu", GetLastError());
+	}
+	if (manager)
+		CloseServiceHandle(manager);
+}
+
+/* Cloudflare's time server where the clock passes the check already, but
+ * Windows Time doesn't use it, and could (oci_timesync_server_offered): what
+ * ApplyClock gives a clock that fails, for an upgrade from a version that
+ * left Windows' own server, as Parker asked (2026-12-08). It checks the
+ * offer again, since a silent install never ran CheckClock. */
+static void apply_server(MSIHANDLE install)
+{
+	sentry_transaction_t *t = begin(install, "ApplyServer", "msi.custom_action", true);
+	struct oci_timesync_state state;
+	bool complete = oci_timesync_read(&state);
+
+	say_state(install, L"ApplyServer, before", &state, complete);
+	if (!oci_timesync_server_offered(&state)) {
+		say(install, L"ApplyServer: Cloudflare's server isn't offered here, so nothing is changed");
+		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: not offered"));
+		end(t, SENTRY_SPAN_STATUS_OK);
+		return;
+	}
+	if (set_string(install, PARAMETERS_KEY, L"NtpServer", OCI_TIMESYNC_SERVER))
+		restart(install);
+
+	complete = oci_timesync_read(&state);
+	say_state(install, L"ApplyServer, after", &state, complete);
+	oci_diagnostics_clock(&state, complete);
+	oci_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
+	/* Windows Time may not have synced from it yet: not a failure. */
+	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	end(t, SENTRY_SPAN_STATUS_OK);
+}
+
+UINT __declspec(dllexport) __stdcall ApplyServer(MSIHANDLE install)
+{
+	__try {
+		apply_server(install);
 	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;

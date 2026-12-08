@@ -196,7 +196,7 @@ a breaking change (see [Versioning](#versioning)).
   Unticked on a computer that fails the check, the page shows a bold
   warning that Windows' defaults are too loose.
 - `src/msi-ca.c` does the work: `CheckClock` before the pages, then
-  `ApplyClock` and `ResetClock` deferred, as SYSTEM, last before
+  `ApplyClock`, `ApplyServer` and `ResetClock` deferred, as SYSTEM, last before
   `InstallFinalize`. None fails the installation. `ApplyClock` restarts Windows
   Time after changing its settings, since Windows Time schedules its next
   sync by the settings it had: a running service sent
@@ -236,6 +236,18 @@ a breaking change (see [Versioning](#versioning)).
   - `0x9` are the flags of Windows' own default, `time.windows.com,0x9`: a
     client (`0x8`) polled every `SpecialPollInterval` (`0x1`), which
     `ApplyClock` sets to 64 s.
+  - An upgrade from a version that left `NtpServer` alone passes the check
+    already, so `ApplyClock` changes nothing there. So the Clock page offers
+    Cloudflare's server, as Parker asked (2026-12-08), with a second
+    checkbox, `Use Cloudflare's time server` (`USECLOUDFLARE`), ticked by
+    default. It shows wherever the clock passes, Windows Time keeps it,
+    Group Policy doesn't set it, and `NtpServer` is replaceable but isn't
+    Cloudflare's alone (`oci_timesync_server_offered()`, by which
+    `CheckClock` sets `CLOUDFLAREOFFER`). `ApplyServer`, after `ApplyClock`, sets it
+    and restarts Windows Time, at install or upgrade (`NOT Installed`), not
+    at repair, whose page doesn't offer it. It checks the offer again for
+    itself, so a silent installation, which never runs `CheckClock`, takes
+    the default too, as it does `FIXCLOCK`'s; `USECLOUDFLARE=""` opts out.
 - The plugin names where the time comes from, so that a computer
   on an organization's time server shows up as one when troubleshooting
   (`oci_timesync_sources()`).

@@ -261,6 +261,15 @@ bool oci_timesync_server_replaceable(const struct oci_timesync_state *state)
 	return peers == 0 || oci_timesync_sources_public(peers);
 }
 
+bool oci_timesync_server_offered(const struct oci_timesync_state *state)
+{
+	/* A clock that passes with Windows Time stopped is another client's. */
+	if (oci_timesync_problems(state) != 0 || !state->w32time_running || state->policy_managed)
+		return false;
+	return oci_timesync_server_replaceable(state) &&
+	       classify_peers(state->ntp_server) != OCI_TIMESYNC_SOURCE_CLOUDFLARE;
+}
+
 const char *oci_timesync_source_names(uint32_t sources, char buffer[OCI_TIMESYNC_SOURCE_NAMES_SIZE])
 {
 	/* In the order of enum oci_timesync_source's bits. */
