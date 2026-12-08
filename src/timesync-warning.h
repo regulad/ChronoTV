@@ -2,9 +2,15 @@
 
 #pragma once
 
+#include "timesync.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* The key of the warning's text in data/locale for what the computer needs,
+ * by the check's advice: a literal. */
+const char *oci_timesync_warning_key(enum oci_timesync_advice advice);
 
 /* Checks the clock once OBS has loaded, on a thread of its own: reading
  * Windows Time's counters takes up to half a second. A line in OBS's log

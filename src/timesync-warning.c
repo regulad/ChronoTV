@@ -56,8 +56,7 @@ static void take_reading(struct reading *r)
 	r->advice = oci_timesync_advice(&r->state);
 }
 
-/* The warning's text for what the computer needs (data/locale). */
-static const char *message(enum oci_timesync_advice advice)
+const char *oci_timesync_warning_key(enum oci_timesync_advice advice)
 {
 	switch (advice) {
 	case OCI_TIMESYNC_ADVICE_MANAGED:
@@ -116,18 +115,23 @@ static void log_reading(int level, const char *verdict, const char *when, const 
 	const struct oci_timesync_state *state = &r->state;
 	char sources[16] = "unknown";
 	char offset[32] = "unknown";
+	char roundtrip[32] = "unknown";
 
 	if (state->ntp_sources != OCI_TIMESYNC_UNKNOWN)
 		snprintf(sources, sizeof(sources), "%" PRId32, state->ntp_sources);
 	if (state->offset_us != OCI_TIMESYNC_UNKNOWN)
 		snprintf(offset, sizeof(offset), "%.1f ms", (double)state->offset_us / 1000.0);
+	if (state->roundtrip_us != OCI_TIMESYNC_UNKNOWN)
+		snprintf(roundtrip, sizeof(roundtrip), "%.1f ms", (double)state->roundtrip_us / 1000.0);
 
 	obs_log(level,
 		"clock %s (%s; steered %d, Windows Time running %d, automatic %d, triggered %d, polls every %" PRIu32
-		" s, at most %u allowed, set by Group Policy %d; Windows Time's NTP sources %s, offset %s; advice %s%s)",
+		" s, at most %u allowed, set by Group Policy %d; Windows Time's NTP sources %s, offset %s, round trip "
+		"%s; advice %s%s)",
 		verdict, when, state->steered, state->w32time_running, state->w32time_automatic,
 		state->w32time_triggered, state->poll_s, OCI_TIMESYNC_MAX_POLL_S, state->policy_managed, sources,
-		offset, oci_timesync_advice_name(r->advice), r->complete ? "" : "; some settings couldn't be read");
+		offset, roundtrip, oci_timesync_advice_name(r->advice),
+		r->complete ? "" : "; some settings couldn't be read");
 }
 
 /* A reading to OBS's log and the diagnostics: the clock's context and tags,
@@ -197,7 +201,7 @@ static void check(void)
 	log_sources(&r.state);
 
 	if (r.problems)
-		oci_dialog_warn(message(r.advice), NULL);
+		oci_dialog_warn(oci_timesync_warning_key(r.advice), NULL);
 }
 
 /* A task on the check's thread, so an entry point. */

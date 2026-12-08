@@ -32,12 +32,15 @@ stamps to line up streams from separate OBS machines.
     plugin built against a newer major or minor version than its own, never
     an older one (`obs_open_module` in `libobs/obs-module.c`, since 32.0.0's
     `505b76e8a7`).
-  - Every function the plugin imports from `obs.dll` and
-    `obs-frontend-api.dll` is exported by OBS 32.0.1 and 33.0.3 (`dumpbin`,
-    2026-12-05). What it shares with them by layout is unchanged through
-    33.0.3: `struct encoder_packet` and `encoder_packet_time`
-    (`libobs/obs-encoder.h`), and the frontend events' numbers, since new
-    events are appended (`420f9e5490`).
+  - Every function the plugin imported from `obs.dll` and
+    `obs-frontend-api.dll` was exported by OBS 32.0.1 and 33.0.3 (`dumpbin`,
+    2026-12-05). Those the status bar added, and the Qt functions it imports
+    (see [The status bar](#the-status-bar)), are exported by 32.0.1
+    (`dumpbin`, 2026-12-08); 33.0.3 wasn't at hand, and the release test
+    loads the plugin in the newest OBS. What it shares with them by layout
+    is unchanged through 33.0.3: `struct encoder_packet` and
+    `encoder_packet_time` (`libobs/obs-encoder.h`), and the frontend events'
+    numbers, since new events are appended (`420f9e5490`).
   - Before a release, it's loaded and stamps a stream in OBS 31.0 and in
     the newest OBS: `test/sandbox/run.ps1` installs the MSI in a fresh
     Windows Sandbox for each, streams over SRT, and reads every stamp back.
@@ -149,21 +152,24 @@ a breaking change (see [Versioning](#versioning)).
     Learn gives (2026-12-04). The probe's readings matched `sc`, `reg` and
     `w32tm` there. Its Smart App Control blocked the unsigned probe until
     it was turned off in the sandbox.
-  - Two of Windows Time's performance counters (Microsoft Learn, "Time
-    accuracy improvements for Windows Server 2016," Monitoring) go to the
-    logs and the diagnostics, but aren't part of the check: `NTP Client
-    Time Source Count`, and how far off Windows Time reckons the clock is
-    (`Computed Time Offset`, in microseconds, 0 until it first syncs).
+  - Three of Windows Time's performance counters (Microsoft Learn, "Time
+    accuracy improvements for Windows Server 2016," Monitoring) aren't part
+    of the check. `NTP Client Time Source Count`, and how far off Windows
+    Time reckons the clock is (`Computed Time Offset`, in microseconds, 0
+    until it first syncs), go to the logs and the diagnostics. How long its
+    last request to its server took to be answered (`NTP Roundtrip Delay`,
+    in microseconds) goes to the logs and the status bar (see
+    [The status bar](#the-status-bar)), but not the diagnostics.
     Microsoft Learn says the first counts the servers that respond, but
     in Windows Sandbox, with NTP blocked, it read 1, and after a restart
     on a working network, 0 until the clock was steered (2026-12-06).
-    Neither tells a Windows Time that started a minute ago from one that
-    can't reach its server, so the plugin's warning doesn't go by them
-    (below). Windows Time publishes them only while it runs. PDH reads
-    them by their English names, without elevation; adding the first
+    Neither of the first two tells a Windows Time that started a minute ago
+    from one that can't reach its server, so the plugin's warning doesn't
+    go by them (below). Windows Time publishes them only while it runs. PDH
+    reads them by their English names, without elevation; adding the first
     counter in a process takes 200 to 500 ms, so the plugin checks on a
     thread of its own, OBS's task queue (`util/task.h`), which it waits
-    for as it unloads.
+    for as it unloads, and the status bar keeps its counters open.
 <!-- LTeX: rules-=EN_UNPAIRED_QUOTES -->
 - Fixing it takes administrator rights, which only the installer has, so
   it's the installer's job, behind a checkbox. It applies Microsoft's
@@ -277,6 +283,71 @@ a breaking change (see [Versioning](#versioning)).
   (2026-12-07). The waiting check queues itself again after each look,
   rather than holding its thread, so a stream's reading never waits more
   than a moment behind it.
+<!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
+
+### The status bar
+
+<!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
+- The plugin shows the clock in OBS's status bar, right after the FPS, as
+  Parker asked (2026-12-08): how far Windows Time reckons the clock is off
+  (`Computed Time Offset`), plus or minus half of its last round trip to its
+  time server (`NTP Roundtrip Delay`), as `1234.0us +/- 2500.5us`, with a
+  `μ` for each `u` and a plus-minus sign for the `+/-`
+  (`oci_timesync_figures()`). Half the round trip is as far as an uneven
+  network path can throw the offset off: variation in the delay "can cause
+  noise as large as one half of the round trip time" (Microsoft Learn,
+  "Time accuracy improvements for Windows Server 2016," Network
+  considerations). No name goes before the figures, by Parker's format;
+  their tooltip (`ClockStatus.Tooltip`) says what they are.
+- Its color is the reading's level (`oci_timesync_level()`), against a frame
+  of the video OBS renders, whose frame rate is read with each reading, as
+  Parker agreed (2026-12-08):
+  - green, when the offset plus half the round trip is under half a frame,
+    so that two computers in the green agree within a frame;
+  - yellow, under a frame;
+  - red, a frame or more, or when the clock fails the check;
+  - gray, where a figure or the frame rate is unknown.
+
+  The colors are the theme's classes that OBS's own stats window colors its
+  figures with (`text-success`, `text-warning`, `text-danger` and
+  `text-muted`, in `UI/window-basic-stats.cpp`), so they follow the theme.
+- The figures show only for a clock that passes the check, since Windows
+  Time's offset reads 0 until it first syncs. One that fails shows
+  `Clock not synced` or `Clock not disciplined`, red, with the check's own
+  warning as its tooltip. One whose figures can't be read, as where another
+  time client keeps the clock, shows `Clock offset unknown`, gray. The words
+  are in `data/locale/en-US.ini`.
+- The level is the worst case, so internet NTP easily reads red at 60 fps.
+  Parker's machine read `0.0us +/- 20851.0us`, its round trip to
+  `pool.ntp.org` 41.7 ms (2026-12-08), though public servers agreed within
+  5 ms of each other (above). Microsoft Learn calls a round trip over 10 ms
+  a network latency problem, which a closer time source fixes (the same
+  table).
+- `src/clock-status.c` reads the clock every second (`PERIOD_MS`), on a
+  thread of its own rather than the check's task queue, which waits on
+  Windows Time for up to 10 s at a time while OBS starts. It keeps Windows
+  Time's counters open between readings (`oci_timesync_counters_open()`),
+  and opens them again whenever Windows Time has stopped or has none to
+  give: a reading took 1.09 ms with them open, against 343 ms for one that
+  opens them (`timesync-probe`, Parker's machine, 2026-12-08). Each reading
+  goes to OBS's UI thread through `obs_queue_task(OBS_TASK_UI)`.
+- `src/status-bar.cpp`, the plugin's only C++, puts a `QLabel` in the
+  status bar. OBS's frontend API has nothing for the status bar, so it goes
+  through Qt's own API on OBS's main window, which
+  `obs_frontend_get_main_window()` returns: `addPermanentWidget()` puts it
+  after OBS's own status widget, which stretches and ends with the FPS
+  (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0). It grows to fit its text but
+  never shrinks, so the status bar doesn't shift as the digits change, as
+  OBS keeps its FPS.
+- It starts when OBS has loaded, and stops at `OBS_FRONTEND_EVENT_EXIT`,
+  which OBS sends from its main window's `closeEvent`, while the window is
+  still there: the thread is joined and the label deleted. Unloading stops
+  it again, which does nothing by then. The label is held by a `QPointer`,
+  so a reading queued before the stop finds no label, and does nothing.
+- The plugin is built against Qt 6.6.3, the `qt6` download that
+  `buildspec.json` pins, and runs on the Qt that OBS loads, 6.8.3 in OBS
+  32.0.1. Qt's minor releases keep binary compatibility with earlier ones in
+  their major version.
 <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
 ## The hook
@@ -474,7 +545,8 @@ a breaking change (see [Versioning](#versioning)).
 
 ## Where things are
 
-- `src/` is the plugin's code, in C, like libobs and the code it reuses.
+- `src/` is the plugin's code, in C, like libobs and the code it reuses,
+  but for `status-bar.cpp`, in C++ since Qt is.
   `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
   the status byte and the `time_code`) don't use libobs. They build as a
   static library, `openclockinject-bitstream`, which the plugin and the
@@ -482,9 +554,10 @@ a breaking change (see [Versioning](#versioning)).
   `openclockinject-timesync` for the plugin and the tests, nor do the
   diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
   build as `openclockinject-diagnostics`. `clock.c` pairs the clocks,
-  `timesync-warning.c` reports the check in OBS, `dialog.c` shows the
-  plugin's warnings over OBS's window, and `plugin-main.c` hooks the stream
-  output.
+  `timesync-warning.c` reports the check in OBS, `clock-status.c` reads
+  the clock for the status bar and `status-bar.cpp` shows it there (see
+  [The status bar](#the-status-bar)), `dialog.c` shows the plugin's
+  warnings over OBS's window, and `plugin-main.c` hooks the stream output.
 - `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
   `openclockinject-msi-ca`. Windows Installer loads it as OpenClockInject
   is removed too, when the Visual C++ runtime may be gone, so it links the
@@ -499,21 +572,21 @@ a breaking change (see [Versioning](#versioning)).
   `rustfmt.toml` and `deny.toml` stay beside its `Cargo.toml`, where
   `cargo fmt` and `cargo deny` find them.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock and
-  codec warnings.
+  codec warnings, and the status bar's words and tooltips.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the
   plugin, and links it from winget's manifests as of the tag. A change to
   what's collected changes it in the same commit, with its effective date.
 - `test/` holds the tests. The ones CTest runs work without OBS. `unit.c`
-  checks what is written against fixed bytes, and the clock check's
-  verdicts.
+  checks what is written against fixed bytes, the clock check's verdicts,
+  and the status bar's levels and figures.
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
   `stamp-file.c`, and reads every stamp back through FFmpeg's
   `trace_headers`, with `read-stamps.ps1`, which the release test's
   `sandbox/analyze.ps1` reads H.264 and HEVC stamps with too.
   `timesync-probe.c` prints what the clock check reads on
-  the computer it runs on. `diagnostics.c` runs the diagnostics through
+  the computer it runs on, and what the status bar would show there. `diagnostics.c` runs the diagnostics through
   sentry-native with its own transport, which keeps what would be sent, and checks
   that the host's handlers stay, that a crash is reported, and that nothing
   identifying leaves; `OCI_SHOW_DIAGNOSTICS=1` prints what it kept.
@@ -525,6 +598,8 @@ a breaking change (see [Versioning](#versioning)).
   at `3e7d7ac`. Changes from it:
   - `ENABLE_FRONTEND_API` is on, in `CMakeLists.txt` and
     `CMakePresets.json`, for `obs_frontend_get_streaming_output()`;
+  - `ENABLE_QT` is on, in both, for the status bar, and Qt is `REQUIRED`
+    where `CMakeLists.txt` looks for it, so that a missing Qt fails there;
   - the `windows-x64` preset uses Visual Studio 2026 (`Visual Studio 18
     2026`) and Windows SDK 10.0.26100.0, the toolchain on Parker's machine,
     where the template pins Visual Studio 2022 and SDK 10.0.22621. OBS's
@@ -564,7 +639,7 @@ a breaking change (see [Versioning](#versioning)).
 
 - `buildspec.json` pins what the Windows and macOS builds download: OBS's
   sources (from which libobs and `obs-frontend-api` are built), obs-deps and
-  Qt 6. JSON can't hold comments, so the provenance of its hashes is here:
+  Qt 6, which the plugin links for the status bar. JSON can't hold comments, so the provenance of its hashes is here:
   - `obs-studio` 31.0.0: SHA-256 of GitHub's tag archives `31.0.0.zip`
     (Windows) and `31.0.0.tar.gz` (macOS), downloaded 2026-12-03 and hashed
     with PowerShell 7's `Get-FileHash -Algorithm SHA256`. The tag points at

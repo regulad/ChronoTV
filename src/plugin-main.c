@@ -12,6 +12,7 @@
  * "Diagnostics"). */
 
 #include "bitstream.h"
+#include "clock-status.h"
 #include "clock.h"
 #include "diagnostics.h"
 #include "dialog.h"
@@ -343,6 +344,7 @@ static void frontend_event(enum obs_frontend_event event)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		oci_timesync_warn();
+		oci_clock_status_start();
 		break;
 	/* After the frontend has set up the output, before it starts it. */
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
@@ -350,8 +352,13 @@ static void frontend_event(enum obs_frontend_event event)
 		oci_timesync_stream_starting();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+		unhook();
+		break;
+	/* While OBS's window, and the status bar the clock is in, still exist
+	 * (OBSBasic::closeEvent). */
 	case OBS_FRONTEND_EVENT_EXIT:
 		unhook();
+		oci_clock_status_stop();
 		break;
 	default:
 		break;
@@ -409,6 +416,7 @@ static void unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	unhook();
+	oci_clock_status_stop();
 	oci_timesync_warn_stop();
 	oci_dialog_stop();
 	oci_diagnostics_stop();

@@ -298,6 +298,97 @@ static void test_timesync_advice(void)
 	CHECK(strcmp(oci_timesync_advice_name(OCI_TIMESYNC_ADVICE_NOT_SYNCED), "not-synced") == 0);
 }
 
+static void test_timesync_level(void)
+{
+	/* A clock that passes the check, 1 ms off, give or take 2.5 ms. */
+	const struct oci_timesync_state passing = {
+		.steered = true,
+		.w32time_running = true,
+		.w32time_automatic = true,
+		.poll_s = 64,
+		.offset_us = 1000,
+		.roundtrip_us = 5000,
+	};
+	struct oci_timesync_state s = passing;
+
+	/* 3.5 ms against half a 60 fps frame, 8.33 ms. */
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_GOOD);
+
+	/* The edges at 60 fps, in twice the error, 2 * offset + round trip,
+	 * against a frame, 16666.67 us: under it is good, and under twice it
+	 * fair. */
+	s.offset_us = 0;
+	s.roundtrip_us = 16666;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_GOOD);
+	s.roundtrip_us = 16667;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_FAIR);
+	s.roundtrip_us = 33333;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_FAIR);
+	s.roundtrip_us = 33334;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_BAD);
+
+	/* A frame at 59.94 fps is longer, 16683.35 us. */
+	s.roundtrip_us = 16680;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_FAIR);
+	CHECK(oci_timesync_level(&s, 60000, 1001) == OCI_TIMESYNC_LEVEL_GOOD);
+
+	/* The offset counts in full: 214 ms off, as Windows Time slewed out
+	 * after a boot (AGENTS.md, The bitstream contract). */
+	s = passing;
+	s.offset_us = 214000;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_BAD);
+	/* Too large to multiply. */
+	s.offset_us = INT64_MAX / 2;
+	CHECK(oci_timesync_level(&s, 240, 1) == OCI_TIMESYNC_LEVEL_BAD);
+
+	/* Failing the check is red, whatever the figures. */
+	s = passing;
+	s.steered = false;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_BAD);
+
+	/* Nothing to judge by: a figure, or the frame rate. */
+	s = passing;
+	s.roundtrip_us = OCI_TIMESYNC_UNKNOWN;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_UNKNOWN);
+	s = passing;
+	s.offset_us = OCI_TIMESYNC_UNKNOWN;
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_UNKNOWN);
+	s = passing;
+	CHECK(oci_timesync_level(&s, 0, 1) == OCI_TIMESYNC_LEVEL_UNKNOWN);
+	CHECK(oci_timesync_level(&s, 60, 0) == OCI_TIMESYNC_LEVEL_UNKNOWN);
+	/* Another client steers, with w32time stopped: it passes, and
+	 * Windows Time publishes nothing. */
+	s = (struct oci_timesync_state){
+		.steered = true,
+		.offset_us = OCI_TIMESYNC_UNKNOWN,
+		.roundtrip_us = OCI_TIMESYNC_UNKNOWN,
+	};
+	CHECK(oci_timesync_level(&s, 60, 1) == OCI_TIMESYNC_LEVEL_UNKNOWN);
+}
+
+static void test_timesync_figures(void)
+{
+	/* "1234.0" MU "s " PLUS-MINUS " 2500.5" MU "s", in UTF-8. */
+	static const char want[] = "1234.0\xCE\xBC"
+				   "s \xC2\xB1 2500.5\xCE\xBC"
+				   "s";
+	struct oci_timesync_state s = {.offset_us = 1234, .roundtrip_us = 5001};
+	char got[OCI_TIMESYNC_FIGURES_SIZE];
+
+	CHECK(oci_timesync_figures(&s, got));
+	check_bytes("figures", (const uint8_t *)got, strlen(got), (const uint8_t *)want, sizeof(want) - 1);
+
+	/* The longest figures fit. */
+	s.offset_us = INT64_MAX;
+	s.roundtrip_us = INT64_MAX;
+	CHECK(oci_timesync_figures(&s, got));
+	CHECK(strlen(got) < OCI_TIMESYNC_FIGURES_SIZE - 1);
+
+	s.roundtrip_us = OCI_TIMESYNC_UNKNOWN;
+	CHECK(!oci_timesync_figures(&s, got));
+	CHECK(got[0] == '\0');
+}
+
 /* The sources of a running w32time with this Type and NtpServer. */
 static uint32_t sources_of(const wchar_t *type, const wchar_t *ntp_server)
 {
@@ -429,6 +520,8 @@ int main(void)
 	test_annexb();
 	test_timesync_problems();
 	test_timesync_advice();
+	test_timesync_level();
+	test_timesync_figures();
 	test_timesync_sources();
 	test_timesync_redaction();
 

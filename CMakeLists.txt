@@ -5,7 +5,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 project(${_name} VERSION ${_version})
 
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
-option(ENABLE_QT "Use Qt functionality" OFF)
+# For the clock in OBS's status bar (src/status-bar.cpp).
+option(ENABLE_QT "Use Qt functionality" ON)
 option(ENABLE_TESTS "Build the tests in test/, which run without OBS" OFF)
 option(OCI_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
 
@@ -31,7 +32,7 @@ if(ENABLE_FRONTEND_API)
 endif()
 
 if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Widgets Core)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets Core)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
   target_compile_options(
     ${CMAKE_PROJECT_NAME}
@@ -163,7 +164,10 @@ target_compile_definitions(openclockinject-diagnostics PRIVATE ${_oci_diagnostic
 target_link_libraries(openclockinject-diagnostics PUBLIC openclockinject-sentry openclockinject-timesync)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openclockinject-diagnostics)
 
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/clock.c src/dialog.c src/plugin-main.c src/timesync-warning.c)
+target_sources(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE src/clock.c src/clock-status.c src/dialog.c src/plugin-main.c src/status-bar.cpp src/timesync-warning.c
+)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE OCI_DSNS=${_oci_dsns})
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

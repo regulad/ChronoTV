@@ -451,33 +451,69 @@ static bool counter_value(PDH_HCOUNTER counter, LONGLONG *value)
 
 /* Windows Time's performance counters (Microsoft Learn, "Time accuracy
  * improvements for Windows Server 2016," Monitoring), by their English
- * names, which every language's Windows takes. Both are raw counts, so one
+ * names, which every language's Windows takes. All are raw counts, so one
  * collection reads them. Adding the first counter in a process takes 200 to
  * 500 ms, nearly all of the read, as PDH loads the counters' names
- * (test/timesync-probe.c, 2026-12-06). */
-static void read_counters(struct oci_timesync_state *state)
-{
+ * (test/timesync-probe.c, 2026-12-06). Each is added on its own, so that one
+ * missing doesn't take the others with it. */
+struct oci_timesync_counters {
 	PDH_HQUERY query;
 	PDH_HCOUNTER sources;
 	PDH_HCOUNTER offset;
-	LONGLONG value;
+	PDH_HCOUNTER roundtrip;
+};
 
-	if (PdhOpenQueryW(NULL, 0, &query) != ERROR_SUCCESS)
-		return;
-	if (PdhAddEnglishCounterW(query, L"\\Windows Time Service\\NTP Client Time Source Count", 0, &sources) ==
-		    ERROR_SUCCESS &&
-	    PdhAddEnglishCounterW(query, L"\\Windows Time Service\\Computed Time Offset", 0, &offset) ==
-		    ERROR_SUCCESS &&
-	    PdhCollectQueryData(query) == ERROR_SUCCESS) {
-		if (counter_value(sources, &value) && value >= 0 && value <= INT32_MAX)
-			state->ntp_sources = (int32_t)value;
-		if (counter_value(offset, &value) && value >= 0)
-			state->offset_us = value;
-	}
-	PdhCloseQuery(query);
+static PDH_HCOUNTER add_counter(PDH_HQUERY query, const wchar_t *path)
+{
+	PDH_HCOUNTER counter;
+
+	return PdhAddEnglishCounterW(query, path, 0, &counter) == ERROR_SUCCESS ? counter : NULL;
 }
 
-bool oci_timesync_read(struct oci_timesync_state *state)
+struct oci_timesync_counters *oci_timesync_counters_open(void)
+{
+	struct oci_timesync_counters *counters = calloc(1, sizeof(*counters));
+
+	if (!counters)
+		return NULL;
+	if (PdhOpenQueryW(NULL, 0, &counters->query) != ERROR_SUCCESS) {
+		free(counters);
+		return NULL;
+	}
+	counters->sources = add_counter(counters->query, L"\\Windows Time Service\\NTP Client Time Source Count");
+	counters->offset = add_counter(counters->query, L"\\Windows Time Service\\Computed Time Offset");
+	counters->roundtrip = add_counter(counters->query, L"\\Windows Time Service\\NTP Roundtrip Delay");
+	if (!counters->sources && !counters->offset && !counters->roundtrip) {
+		oci_timesync_counters_close(counters);
+		return NULL;
+	}
+	return counters;
+}
+
+bool oci_timesync_counters_read(struct oci_timesync_counters *counters, struct oci_timesync_state *state)
+{
+	LONGLONG value;
+
+	if (PdhCollectQueryData(counters->query) != ERROR_SUCCESS)
+		return false;
+	if (counters->sources && counter_value(counters->sources, &value) && value >= 0 && value <= INT32_MAX)
+		state->ntp_sources = (int32_t)value;
+	if (counters->offset && counter_value(counters->offset, &value) && value >= 0)
+		state->offset_us = value;
+	if (counters->roundtrip && counter_value(counters->roundtrip, &value) && value >= 0)
+		state->roundtrip_us = value;
+	return true;
+}
+
+void oci_timesync_counters_close(struct oci_timesync_counters *counters)
+{
+	if (!counters)
+		return;
+	PdhCloseQuery(counters->query);
+	free(counters);
+}
+
+bool oci_timesync_read_settings(struct oci_timesync_state *state)
 {
 	bool ok = true;
 
@@ -486,12 +522,60 @@ bool oci_timesync_read(struct oci_timesync_state *state)
 	state->poll_s = UINT32_MAX;
 	state->ntp_sources = OCI_TIMESYNC_UNKNOWN;
 	state->offset_us = OCI_TIMESYNC_UNKNOWN;
+	state->roundtrip_us = OCI_TIMESYNC_UNKNOWN;
 
 	ok &= read_steered(&state->steered);
 	ok &= read_service(state);
 	ok &= read_peers(state);
 	ok &= read_poll_s(state, &state->poll_s);
 	ok &= read_policy_managed(&state->policy_managed);
-	read_counters(state);
 	return ok;
+}
+
+bool oci_timesync_read(struct oci_timesync_state *state)
+{
+	const bool ok = oci_timesync_read_settings(state);
+	struct oci_timesync_counters *counters = oci_timesync_counters_open();
+
+	if (counters)
+		oci_timesync_counters_read(counters, state);
+	oci_timesync_counters_close(counters);
+	return ok;
+}
+
+enum oci_timesync_level oci_timesync_level(const struct oci_timesync_state *state, uint32_t fps_num, uint32_t fps_den)
+{
+	if (oci_timesync_problems(state))
+		return OCI_TIMESYNC_LEVEL_BAD;
+	if (state->offset_us < 0 || state->roundtrip_us < 0 || fps_num == 0 || fps_den == 0)
+		return OCI_TIMESYNC_LEVEL_UNKNOWN;
+
+	/* Twice the error, offset + roundtrip / 2, in whole microseconds, against
+	 * a frame, 1e6 * fps_den / fps_num of them, without dividing: within
+	 * half a frame is twice the error times fps_num under 1e6 * fps_den. */
+	const uint64_t twice = 2 * (uint64_t)state->offset_us + (uint64_t)state->roundtrip_us;
+	const uint64_t half_frame = 1000000ULL * fps_den;
+
+	/* An error too large to multiply is many frames off. */
+	if (twice > UINT64_MAX / fps_num)
+		return OCI_TIMESYNC_LEVEL_BAD;
+	if (twice * fps_num < half_frame)
+		return OCI_TIMESYNC_LEVEL_GOOD;
+	if (twice * fps_num < 2 * half_frame)
+		return OCI_TIMESYNC_LEVEL_FAIR;
+	return OCI_TIMESYNC_LEVEL_BAD;
+}
+
+bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OCI_TIMESYNC_FIGURES_SIZE])
+{
+	/* U+03BC GREEK SMALL LETTER MU and U+00B1 PLUS-MINUS SIGN, in UTF-8. */
+	static const char format[] = "%.1f\xCE\xBC"
+				     "s \xC2\xB1 %.1f\xCE\xBC"
+				     "s";
+
+	buffer[0] = '\0';
+	if (state->offset_us < 0 || state->roundtrip_us < 0)
+		return false;
+	return snprintf(buffer, OCI_TIMESYNC_FIGURES_SIZE, format, (double)state->offset_us,
+			(double)state->roundtrip_us / 2.0) > 0;
 }

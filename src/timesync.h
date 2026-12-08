@@ -50,10 +50,10 @@ struct oci_timesync_state {
 	wchar_t type[16];
 	wchar_t ntp_server[OCI_TIMESYNC_NTP_SERVER_MAX];
 	/* Windows Time's own view, from the performance counters it publishes
-	 * while it runs, for the logs and the diagnostics; OCI_TIMESYNC_UNKNOWN
-	 * where they can't be read. Neither is part of the check, nor tells a
-	 * Windows Time that started a minute ago from one that can't reach its
-	 * server (Windows Sandbox, 2026-12-06).
+	 * while it runs, for the logs, the diagnostics and the status bar;
+	 * OCI_TIMESYNC_UNKNOWN where they can't be read. None is part of the
+	 * check, nor tells a Windows Time that started a minute ago from one that
+	 * can't reach its server (Windows Sandbox, 2026-12-06).
 	 *
 	 * NTP Client Time Source Count, which Microsoft Learn calls the time
 	 * servers "responding to this client's requests": with NTP blocked, it
@@ -63,6 +63,11 @@ struct oci_timesync_state {
 	/* Computed Time Offset: how far it reckons the clock is from its time
 	 * source, in microseconds, without a sign. 0 until it first syncs. */
 	int64_t offset_us;
+	/* NTP Roundtrip Delay: how long its last request to its time server took
+	 * to be answered, in microseconds. An uneven path can put the offset off
+	 * by up to half of it (Microsoft Learn, "Time accuracy improvements for
+	 * Windows Server 2016," Network considerations). Not in the diagnostics. */
+	int64_t roundtrip_us;
 };
 
 /* Why a computer fails the check, as bits. */
@@ -123,6 +128,56 @@ enum oci_timesync_source {
  * peers). Windows Time's counters don't count: it publishes them only while
  * it runs. */
 bool oci_timesync_read(struct oci_timesync_state *state);
+
+/* oci_timesync_read() but for Windows Time's counters, which it leaves
+ * OCI_TIMESYNC_UNKNOWN: the settings and whether the clock is steered, which
+ * take a few milliseconds to read, for a caller that keeps the counters open
+ * (below). */
+bool oci_timesync_read_settings(struct oci_timesync_state *state);
+
+/* Windows Time's counters, kept open to be read again and again: adding them
+ * to a query takes 200 to 500 ms the first time in a process. */
+struct oci_timesync_counters;
+
+/* NULL if none of them could be added, as while Windows Time isn't running. */
+struct oci_timesync_counters *oci_timesync_counters_open(void);
+
+/* Reads them into state's ntp_sources, offset_us and roundtrip_us, leaving
+ * each that has no value as it was. False if nothing could be collected. */
+bool oci_timesync_counters_read(struct oci_timesync_counters *counters, struct oci_timesync_state *state);
+
+/* Takes NULL. */
+void oci_timesync_counters_close(struct oci_timesync_counters *counters);
+
+/* How the status bar colors the clock (AGENTS.md, "The status bar"). */
+enum oci_timesync_level {
+	/* Gray: nothing to judge it by, such as Windows Time's figures where
+	 * another time client keeps the clock. */
+	OCI_TIMESYNC_LEVEL_UNKNOWN,
+	/* Green: within half a frame, so that two computers that both are agree
+	 * within one. */
+	OCI_TIMESYNC_LEVEL_GOOD,
+	/* Yellow: within a frame. */
+	OCI_TIMESYNC_LEVEL_FAIR,
+	/* Red: a frame or more off, or the clock fails the check. */
+	OCI_TIMESYNC_LEVEL_BAD,
+};
+
+/* The level of a clock offset_us off, give or take half of roundtrip_us,
+ * against a frame of the video at fps_num / fps_den frames a second:
+ * OCI_TIMESYNC_LEVEL_BAD whenever the clock fails the check, and
+ * OCI_TIMESYNC_LEVEL_UNKNOWN where the check passes but a figure or the
+ * frame rate is unknown. */
+enum oci_timesync_level oci_timesync_level(const struct oci_timesync_state *state, uint32_t fps_num, uint32_t fps_den);
+
+/* Room for oci_timesync_figures()'s longest result. */
+#define OCI_TIMESYNC_FIGURES_SIZE 64
+
+/* The offset and half the round trip as the status bar shows them, in UTF-8:
+ * "1234.0us +/- 2500.5us", with a mu for the u and a plus-minus sign for the
+ * +/-, as Parker asked (2026-12-08). False, and buffer empty, where either is
+ * unknown. */
+bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OCI_TIMESYNC_FIGURES_SIZE]);
 
 /* 0 if the clock is disciplined, else the problems. A clock something other
  * than w32time steers, with w32time stopped, passes: that client's settings

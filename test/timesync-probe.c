@@ -35,9 +35,33 @@ int main(void)
 	       state.ntp_sources == OCI_TIMESYNC_UNKNOWN ? " (unknown)" : "");
 	printf("offset:            %" PRId64 " us%s\n", state.offset_us,
 	       state.offset_us == OCI_TIMESYNC_UNKNOWN ? " (unknown)" : "");
+	printf("round trip:        %" PRId64 " us%s\n", state.roundtrip_us,
+	       state.roundtrip_us == OCI_TIMESYNC_UNKNOWN ? " (unknown)" : "");
 	printf("Type:              %ls\n", state.type);
 	printf("NtpServer:         %ls\n", state.ntp_server);
 	printf("sources:           %s%s\n", oci_timesync_source_names(sources, names),
 	       oci_timesync_sources_public(sources) ? " (public)" : "");
+
+	/* What the status bar would show at 60 fps (its figures in UTF-8), and
+	 * how long its once-a-second reading takes with the counters open. */
+	static const char *const levels[] = {"unknown", "good", "fair", "bad"};
+	char figures[OCI_TIMESYNC_FIGURES_SIZE];
+	struct oci_timesync_counters *counters = oci_timesync_counters_open();
+	struct oci_timesync_state again;
+	LARGE_INTEGER frequency, before, after;
+
+	oci_timesync_figures(&state, figures);
+	printf("status bar:        %s (%s at 60 fps)\n", figures[0] ? figures : "(no figures)",
+	       levels[oci_timesync_level(&state, 60, 1)]);
+	QueryPerformanceFrequency(&frequency);
+	QueryPerformanceCounter(&before);
+	oci_timesync_read_settings(&again);
+	if (counters)
+		oci_timesync_counters_read(counters, &again);
+	QueryPerformanceCounter(&after);
+	printf("status reading:    %.2f ms, counters %s\n",
+	       (double)(after.QuadPart - before.QuadPart) * 1000.0 / (double)frequency.QuadPart,
+	       counters ? "open" : "unavailable");
+	oci_timesync_counters_close(counters);
 	return ok ? 0 : 1;
 }
