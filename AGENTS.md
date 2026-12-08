@@ -170,18 +170,19 @@ a breaking change (see [Versioning](#versioning)).
     counter in a process takes 200 to 500 ms, so the plugin checks on a
     thread of its own, OBS's task queue (`util/task.h`), which it waits
     for as it unloads, and the status bar keeps its counters open.
-<!-- LTeX: rules-=EN_UNPAIRED_QUOTES -->
+<!-- LTeX: rules-=EN_UNPAIRED_QUOTES rules-=EN_COMPOUNDS_TIME_SERVER -->
 - Fixing it takes administrator rights, which only the installer has, so
   it's the installer's job, behind a checkbox. It applies Microsoft's
   profile from "Configuring systems for high accuracy" (`MinPollInterval`
   and `MaxPollInterval` 6, `SpecialPollInterval` 64, `UpdateInterval` 100,
   `FrequencyCorrectRate` 2, `UtilizeSslTimeData` 0, the service
   Automatic), `MaxAllowedPhaseOffset` 1 from Microsoft's guidance for
-  1-second accuracy, and, as regulad/dotfiles does, removes the service's
-  start triggers and restarts it on failure, so that it stays running. On
-  a computer that already passes the check, it changes nothing, so that
-  settings someone chose, such as regulad/dotfiles', stay as they are.
-  <!-- LTeX: rules#=EN_UNPAIRED_QUOTES -->
+  1-second accuracy, and Cloudflare's time server where it may (below),
+  and, as regulad/dotfiles does, removes the service's start triggers and
+  restarts it on failure, so that it stays running. On a computer that
+  already passes the check, it changes nothing, so that settings someone
+  chose, such as regulad/dotfiles', stay as they are.
+  <!-- LTeX: rules#=EN_UNPAIRED_QUOTES rules#=EN_COMPOUNDS_TIME_SERVER -->
 - The checkbox is `Keep this computer's clock accurate` (`FIXCLOCK`), on
   the installer's Clock page and under Repair (`installer/src/ui.rs`), as
   Parker laid them out. It's ticked by default, and a silent installation
@@ -211,13 +212,31 @@ a breaking change (see [Versioning](#versioning)).
     second answer from `time.windows.com`, and never while NTP was
     blocked. The release test leaves the provider on, so its clock passing
     doesn't exercise NTP.
-- It leaves `NtpServer` alone. On 2026-12-04, `time.windows.com` and four
-  NTP Pool servers were all within 5 ms of `time.nist.gov`, inside the error
-  that uneven network paths allow and far inside the relay's 50 ms. The NTP
-  Pool also forbids its default zone in distributed software (its vendor
-  page: "You must absolutely not use the default pool.ntp.org zone names").
 <!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
-- Instead, the plugin names where the time comes from, so that a computer
+- `ApplyClock` points Windows Time at Cloudflare's server,
+  `time.cloudflare.com,0x9` (`OCI_TIMESYNC_SERVER`), as Parker decided
+  (2026-12-08), where Windows Time takes the time from `NtpServer` alone
+  (`Type` `NTP`) and `NtpServer` names only public services, or nothing
+  (`oci_timesync_server_replaceable()`). An organization's server stays,
+  alone or among public ones, as Group Policy's settings do, and so do the
+  domain hierarchy (`NT5DS`, `AllSync`) and `Type`. The Clock page says so.
+  - Up to 0.1.3 it left `NtpServer` alone: on 2026-12-04, `time.windows.com`
+    and four NTP Pool servers were all within 5 ms of `time.nist.gov`, far
+    inside the relay's 50 ms. But an offset can be off by half its round trip,
+    which the status bar shows (see [The status bar](#the-status-bar)), and
+    on eduroam (`w32tm /stripchart`, 2026-12-08), Cloudflare's anycast
+    answered in a steady 17 ms, `time.windows.com` in 38 to 55 ms, and the
+    pool's servers in 36 to 145 ms.
+  - Cloudflare's Time Services docs set no terms for software that ships it
+    (read 2026-12-08), and "Cloudflare does not implement leap smearing,"
+    which would put MISP time off around a leap second. The NTP Pool is
+    ruled out for that: it forbids its default zone in distributed software
+    (its vendor page: "You must absolutely not use the default pool.ntp.org
+    zone names").
+  - `0x9` are the flags of Windows' own default, `time.windows.com,0x9`: a
+    client (`0x8`) polled every `SpecialPollInterval` (`0x1`), which
+    `ApplyClock` sets to 64 s.
+- The plugin names where the time comes from, so that a computer
   on an organization's time server shows up as one when troubleshooting
   (`oci_timesync_sources()`).
   <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
@@ -322,7 +341,9 @@ a breaking change (see [Versioning](#versioning)).
   `pool.ntp.org` 41.7 ms (2026-12-08), though public servers agreed within
   5 ms of each other (above). Microsoft Learn calls a round trip over 10 ms
   a network latency problem, which a closer time source fixes (the same
-  table).
+  table). Moved to `time.cloudflare.com` by regulad/dotfiles the same day,
+  it read `2458.0us +/- 8251.5us`, yellow, a 16.5 ms round trip with the
+  offset still settling from the pool's.
 - `src/clock-status.c` reads the clock every second (`PERIOD_MS`), on a
   thread of its own rather than the check's task queue, which waits on
   Windows Time for up to 10 s at a time while OBS starts. It keeps Windows

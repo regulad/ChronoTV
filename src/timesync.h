@@ -199,6 +199,17 @@ uint32_t oci_timesync_sources(const struct oci_timesync_state *state);
  * least one. */
 bool oci_timesync_sources_public(uint32_t sources);
 
+/* The time server ApplyClock gives Windows Time (AGENTS.md, "Keeping the
+ * clock accurate"): Cloudflare's, as a client (0x8) polled every
+ * SpecialPollInterval (0x1), with the flags of Windows' own default. */
+#define OCI_TIMESYNC_SERVER L"time.cloudflare.com,0x9"
+
+/* Whether ApplyClock gives Windows Time OCI_TIMESYNC_SERVER: where it takes
+ * the time from NtpServer alone (Type NTP), and NtpServer names only public
+ * services, or nothing. An organization's server stays, and so does the
+ * domain hierarchy. */
+bool oci_timesync_server_replaceable(const struct oci_timesync_state *state);
+
 /* The sources' names, joined by "+" in the order of enum
  * oci_timesync_source ("microsoft", "cloudflare", "ntp-pool", "nist",
  * "domain", "other", "third-party"), or "none". Returns buffer. */

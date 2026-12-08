@@ -1,6 +1,8 @@
+anycast
 bitstream
 Celeron
 CTest
+eduroam
 gersemi
 GStreamer
 jsmn

@@ -470,6 +470,43 @@ static void test_timesync_sources(void)
 	CHECK(sources_of(L"NTP", lookalike) == OCI_TIMESYNC_SOURCE_OTHER);
 }
 
+/* Whether ApplyClock gives Windows Time Cloudflare's server, under this Type
+ * and NtpServer. */
+static bool replaceable(const wchar_t *type, const wchar_t *ntp_server)
+{
+	struct oci_timesync_state s = {0};
+
+	wcscpy_s(s.type, sizeof(s.type) / sizeof(s.type[0]), type);
+	wcscpy_s(s.ntp_server, OCI_TIMESYNC_NTP_SERVER_MAX, ntp_server);
+	return oci_timesync_server_replaceable(&s);
+}
+
+static void test_timesync_server_replaceable(void)
+{
+	/* Windows' default, the other public services, Cloudflare's own, and
+	 * none at all. */
+	CHECK(replaceable(L"NTP", L"time.windows.com,0x9"));
+	CHECK(replaceable(L"ntp", L"0.pool.ntp.org,0x9 1.pool.ntp.org,0x9"));
+	CHECK(replaceable(L"NTP", L"time.nist.gov time.windows.com,0x8"));
+	CHECK(replaceable(L"NTP", OCI_TIMESYNC_SERVER));
+	CHECK(replaceable(L"NTP", L""));
+
+	/* An organization's server, alone or among public ones, and an address. */
+	CHECK(!replaceable(L"NTP", L"ntp.corp.example,0x9"));
+	CHECK(!replaceable(L"NTP", L"ntp.corp.example,0x9 time.windows.com,0x9"));
+	CHECK(!replaceable(L"NTP", L"162.159.200.1"));
+
+	/* The domain hierarchy, alone or with NtpServer; no sync at all; and a
+	 * Type that couldn't be read. */
+	CHECK(!replaceable(L"NT5DS", L"time.windows.com,0x9"));
+	CHECK(!replaceable(L"AllSync", L"time.windows.com,0x9"));
+	CHECK(!replaceable(L"NoSync", L"time.windows.com,0x9"));
+	CHECK(!replaceable(L"", L"time.windows.com,0x9"));
+
+	/* What it gives is Cloudflare's, by name. */
+	CHECK(sources_of(L"NTP", OCI_TIMESYNC_SERVER) == OCI_TIMESYNC_SOURCE_CLOUDFLARE);
+}
+
 /* Whether NtpServer redacts to want. */
 static bool redacts_to(const wchar_t *ntp_server, const char *want)
 {
@@ -523,6 +560,7 @@ int main(void)
 	test_timesync_level();
 	test_timesync_figures();
 	test_timesync_sources();
+	test_timesync_server_replaceable();
 	test_timesync_redaction();
 
 	if (failures) {

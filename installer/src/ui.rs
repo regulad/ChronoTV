@@ -134,9 +134,9 @@ fn clock(ui: &mut Ui) {
         d,
         "KeepNote",
         (34, 108, 316, 38),
-        "Sets Windows Time to Microsoft's high-accuracy settings: it runs all the time, and checks its time \
-         server every 64 seconds. The time server stays as it is, and nothing changes if the clock is kept \
-         accurate already.",
+        "Sets Windows Time to Microsoft's high-accuracy settings: it runs all the time, and checks Cloudflare's \
+         time server, unless your organization set its own, every 64 seconds. Nothing changes if the clock is \
+         kept accurate already.",
     );
     ui.shown_if(
         d,

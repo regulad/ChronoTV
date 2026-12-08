@@ -90,6 +90,7 @@
 #define RUNTIME_FOUND L"VCRUNTIME140"
 
 #define W32TIME L"W32Time"
+#define PARAMETERS_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters"
 #define CONFIG_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Config"
 #define NTP_CLIENT_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\TimeProviders\\NtpClient"
 
@@ -341,6 +342,16 @@ static bool set_dword(MSIHANDLE install, const wchar_t *key, const wchar_t *name
 	return rc == ERROR_SUCCESS;
 }
 
+static bool set_string(MSIHANDLE install, const wchar_t *key, const wchar_t *name, const wchar_t *value)
+{
+	const DWORD size = (DWORD)((wcslen(value) + 1) * sizeof(*value));
+	const LSTATUS rc = RegSetKeyValueW(HKEY_LOCAL_MACHINE, key, name, REG_SZ, value, size);
+
+	if (rc != ERROR_SUCCESS)
+		fail(install, L"setting %ls\\%ls to \"%ls\": error %ld", key, name, value, rc);
+	return rc == ERROR_SUCCESS;
+}
+
 /* Waits for the service to reach state, or for WAIT_MS. */
 static bool wait_for(SC_HANDLE service, DWORD state)
 {
@@ -482,8 +493,9 @@ done:
 		CloseServiceHandle(manager);
 }
 
-/* Microsoft's high-accuracy profile for Windows Time, unless the clock
- * passes the check already, or Group Policy manages it. */
+/* Microsoft's high-accuracy profile for Windows Time, and Cloudflare's time
+ * server, unless the clock passes the check already, or Group Policy manages
+ * it. */
 static void apply_clock(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "ApplyClock", "msi.custom_action", true);
@@ -507,9 +519,18 @@ static void apply_clock(MSIHANDLE install)
 		return;
 	}
 
+	/* Cloudflare's server in place of Windows' own, or of another public
+	 * service, as Parker decided (2026-12-08): nearer, so its round trip, by
+	 * half of which an offset can be off, is shorter. An organization's
+	 * server stays, and so does Type. */
+	if (oci_timesync_server_replaceable(&state))
+		set_string(install, PARAMETERS_KEY, L"NtpServer", OCI_TIMESYNC_SERVER);
+	else
+		say(install, L"ApplyClock: NtpServer names an organization's server, or isn't used, so it stays");
+
 	/* Microsoft's "Configuring systems for high accuracy", with
-	 * MaxAllowedPhaseOffset 1 for 1-second accuracy. NtpServer and Type stay
-	 * as they are. UtilizeSslTimeData takes effect at Windows' next start. */
+	 * MaxAllowedPhaseOffset 1 for 1-second accuracy. UtilizeSslTimeData takes
+	 * effect at Windows' next start. */
 	set_dword(install, CONFIG_KEY, L"MinPollInterval", 6);
 	set_dword(install, CONFIG_KEY, L"MaxPollInterval", 6);
 	set_dword(install, CONFIG_KEY, L"UpdateInterval", 100);

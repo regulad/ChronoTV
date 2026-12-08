@@ -249,6 +249,18 @@ bool oci_timesync_sources_public(uint32_t sources)
 	return sources != 0 && (sources & ~(uint32_t)OCI_TIMESYNC_SOURCES_PUBLIC) == 0;
 }
 
+bool oci_timesync_server_replaceable(const struct oci_timesync_state *state)
+{
+	uint32_t peers;
+
+	if (_wcsicmp(state->type, L"NTP") != 0)
+		return false;
+	/* NtpServer as configured, whether or not anything steers the clock now:
+	 * not oci_timesync_sources(), which reports a third-party client then. */
+	peers = classify_peers(state->ntp_server);
+	return peers == 0 || oci_timesync_sources_public(peers);
+}
+
 const char *oci_timesync_source_names(uint32_t sources, char buffer[OCI_TIMESYNC_SOURCE_NAMES_SIZE])
 {
 	/* In the order of enum oci_timesync_source's bits. */
