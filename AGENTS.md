@@ -409,11 +409,18 @@ a breaking change (see [Versioning](#versioning)).
 - `src/status-bar.cpp`, the plugin's only C++, puts a `QLabel` in the
   status bar. OBS's frontend API has nothing for the status bar, so it goes
   through Qt's own API on OBS's main window, which
-  `obs_frontend_get_main_window()` returns: `addPermanentWidget()` puts it
-  after OBS's own status widget, which stretches and ends with the FPS
-  (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0). It grows to fit its text but
-  never shrinks, so the status bar doesn't shift as the digits change, as
-  OBS keeps its FPS.
+  `obs_frontend_get_main_window()` returns. OBS's own status widget, a
+  `StatusBarWidget`, holds each of its labels in a `QFrame`, the FPS's last
+  (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0, unchanged in 33.0.3), which
+  the theme draws with a separator and padding (`StatusBarWidget > QFrame`
+  in `Yami.obt`). So the label goes in a frame of its own at the end of that
+  widget's layout, and the theme draws it as OBS's own (2026-12-08). Put
+  after the widget with `addPermanentWidget()` at first, it had neither: it
+  touched a maximized window's right edge, and sat 3 px above the FPS
+  (`screenshots.ps1`'s `obs-clock.png` before the fix, OBS 33.0.3); in
+  the frame, its digits line up with the FPS's. An OBS laid out otherwise
+  still gets it that way. It grows to fit its text but never shrinks, so
+  the status bar doesn't shift as the digits change, as OBS keeps its FPS.
 - It starts when OBS has loaded, and stops at `OBS_FRONTEND_EVENT_EXIT`,
   which OBS sends from its main window's `closeEvent`, while the window is
   still there: the thread is joined and the label deleted. Unloading stops

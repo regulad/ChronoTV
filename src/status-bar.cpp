@@ -3,10 +3,13 @@
 /* The clock's label in OBS's status bar (AGENTS.md, "The status bar"), the
  * plugin's only C++, since it's Qt's. OBS's frontend API has nothing for the
  * status bar, so the label goes in through Qt's own API on OBS's main window,
- * QMainWindow::statusBar(). OBS's status widget is a permanent widget that
- * stretches, with the FPS last (UI/window-basic-status-bar.cpp and
- * UI/forms/StatusBarWidget.ui, OBS 31.0.0), so a permanent widget added after
- * it lands right after the FPS.
+ * QMainWindow::statusBar(). OBS's status widget, a StatusBarWidget, is a
+ * permanent widget that stretches, and holds each of its labels in a QFrame
+ * of its own, the FPS's last (UI/window-basic-status-bar.cpp and
+ * UI/forms/StatusBarWidget.ui, OBS 31.0.0, unchanged in 33.0.3's frontend/).
+ * The theme draws those frames with a separator and padding
+ * (StatusBarWidget > QFrame, UI/data/themes/Yami.obt), so the label goes in
+ * a frame of its own after the FPS's, and the theme draws it as OBS's own.
  *
  * The label is a plain QLabel, not a subclass, and nothing is connected to
  * it, so none of the plugin's code runs for it but these functions. */
@@ -15,6 +18,8 @@
 
 #include <obs-frontend-api.h>
 
+#include <QBoxLayout>
+#include <QFrame>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPointer>
@@ -22,6 +27,17 @@
 
 /* Null once deleted, by the plugin or with OBS's window. */
 static QPointer<QLabel> label;
+/* What's in the status bar: the label's frame, or the label itself. */
+static QPointer<QWidget> item;
+
+/* OBS's status widget, if it's laid out as OBS 31.0.0 lays it out. */
+static QBoxLayout *status_layout(QStatusBar *bar)
+{
+	for (QWidget *child : bar->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+		if (child->inherits("StatusBarWidget"))
+			return qobject_cast<QBoxLayout *>(child->layout());
+	return nullptr;
+}
 
 /* The theme's classes OBS's own stats window colors its figures with
  * (OBSBasicStats, UI/window-basic-stats.cpp), so the colors follow the
@@ -72,27 +88,42 @@ bool chronotv_status_bar_create(void)
 {
 	auto *window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 
-	if (label)
+	if (item)
 		return true;
 	if (!window)
 		return false;
 	label = new QLabel();
-	/* As OBS's own labels there are (StatusBarWidget.ui). */
+	/* As OBS's own labels and their frames there are (StatusBarWidget.ui). */
 	label->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Maximum);
 	label->setAlignment(Qt::AlignCenter);
-	label->hide();
-	window->statusBar()->addPermanentWidget(label);
+	if (QBoxLayout *status = status_layout(window->statusBar())) {
+		auto *frame = new QFrame();
+		auto *layout = new QHBoxLayout(frame);
+
+		frame->setFrameShape(QFrame::NoFrame);
+		frame->setLineWidth(0);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->addWidget(label);
+		item = frame;
+		item->hide();
+		status->addWidget(frame);
+	} else {
+		/* A later OBS laid out otherwise: after its status widget. */
+		item = label.data();
+		item->hide();
+		window->statusBar()->addPermanentWidget(label);
+	}
 	return true;
 }
 
 void chronotv_status_bar_set(enum chronotv_timesync_level level, const char *text, const char *tooltip)
 {
-	if (!label)
+	if (!label || !item)
 		return;
 	label->setText(QString::fromUtf8(text));
 	label->setToolTip(QString::fromUtf8(tooltip));
 	set_look(label, level_class(level), level_style(level));
-	label->show();
+	item->show();
 	/* Grows but never shrinks, so the status bar doesn't shift as the digits
 	 * change, as OBS keeps its FPS (OBSBasicStatusBar::UpdateCPUUsage). */
 	label->setMinimumWidth(qMax(label->minimumWidth(), label->sizeHint().width()));
@@ -100,6 +131,8 @@ void chronotv_status_bar_set(enum chronotv_timesync_level level, const char *tex
 
 void chronotv_status_bar_destroy(void)
 {
-	delete label.data();
+	/* The frame takes the label with it. */
+	delete item.data();
+	item.clear();
 	label.clear();
 }
