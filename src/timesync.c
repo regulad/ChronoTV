@@ -3,7 +3,7 @@
 #include "timesync.h"
 
 #ifndef _WIN32
-#error "The check reads Windows Time's settings; OpenClockInject supports only Windows (AGENTS.md, Scope)."
+#error "The check reads Windows Time's settings; ChronoTV supports only Windows (AGENTS.md, Scope)."
 #endif
 
 #define WIN32_LEAN_AND_MEAN
@@ -27,44 +27,44 @@ static const wchar_t *const roots[] = {
 #define CONFIG L"Config"
 #define NTP_CLIENT L"TimeProviders\\NtpClient"
 
-uint32_t oci_timesync_problems(const struct oci_timesync_state *state)
+uint32_t chronotv_timesync_problems(const struct chronotv_timesync_state *state)
 {
 	uint32_t problems = 0;
 
 	if (!state->steered)
-		problems |= OCI_TIMESYNC_NOT_STEERED;
+		problems |= CHRONOTV_TIMESYNC_NOT_STEERED;
 	else if (!state->w32time_running)
 		return 0;
 	if (!state->w32time_automatic)
-		problems |= OCI_TIMESYNC_NOT_AUTOMATIC;
+		problems |= CHRONOTV_TIMESYNC_NOT_AUTOMATIC;
 	if (state->w32time_triggered)
-		problems |= OCI_TIMESYNC_TRIGGERED;
-	if (state->poll_s > OCI_TIMESYNC_MAX_POLL_S)
-		problems |= OCI_TIMESYNC_POLL_TOO_LONG;
+		problems |= CHRONOTV_TIMESYNC_TRIGGERED;
+	if (state->poll_s > CHRONOTV_TIMESYNC_MAX_POLL_S)
+		problems |= CHRONOTV_TIMESYNC_POLL_TOO_LONG;
 	return problems;
 }
 
-enum oci_timesync_advice oci_timesync_advice(const struct oci_timesync_state *state)
+enum chronotv_timesync_advice chronotv_timesync_advice(const struct chronotv_timesync_state *state)
 {
-	const uint32_t problems = oci_timesync_problems(state);
+	const uint32_t problems = chronotv_timesync_problems(state);
 
 	if (problems == 0)
-		return OCI_TIMESYNC_ADVICE_NONE;
-	if (problems == OCI_TIMESYNC_NOT_STEERED && state->w32time_running)
-		return OCI_TIMESYNC_ADVICE_NOT_SYNCED;
-	return state->policy_managed ? OCI_TIMESYNC_ADVICE_MANAGED : OCI_TIMESYNC_ADVICE_REPAIR;
+		return CHRONOTV_TIMESYNC_ADVICE_NONE;
+	if (problems == CHRONOTV_TIMESYNC_NOT_STEERED && state->w32time_running)
+		return CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED;
+	return state->policy_managed ? CHRONOTV_TIMESYNC_ADVICE_MANAGED : CHRONOTV_TIMESYNC_ADVICE_REPAIR;
 }
 
-const char *oci_timesync_advice_name(enum oci_timesync_advice advice)
+const char *chronotv_timesync_advice_name(enum chronotv_timesync_advice advice)
 {
 	switch (advice) {
-	case OCI_TIMESYNC_ADVICE_NONE:
+	case CHRONOTV_TIMESYNC_ADVICE_NONE:
 		return "none";
-	case OCI_TIMESYNC_ADVICE_REPAIR:
+	case CHRONOTV_TIMESYNC_ADVICE_REPAIR:
 		return "repair";
-	case OCI_TIMESYNC_ADVICE_MANAGED:
+	case CHRONOTV_TIMESYNC_ADVICE_MANAGED:
 		return "managed";
-	case OCI_TIMESYNC_ADVICE_NOT_SYNCED:
+	case CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED:
 		return "not-synced";
 	}
 	return "unknown";
@@ -169,16 +169,16 @@ static uint32_t classify_peer(const wchar_t *host, size_t length)
 {
 	length = without_root(host, length);
 	if (name_is(host, length, L"time.windows.com"))
-		return OCI_TIMESYNC_SOURCE_MICROSOFT;
+		return CHRONOTV_TIMESYNC_SOURCE_MICROSOFT;
 	if (name_is(host, length, L"time.cloudflare.com"))
-		return OCI_TIMESYNC_SOURCE_CLOUDFLARE;
+		return CHRONOTV_TIMESYNC_SOURCE_CLOUDFLARE;
 	/* 0-3.pool.ntp.org and the continent, country and vendor zones under it
 	 * (https://www.ntppool.org/en/use.html and /en/vendors.html). */
 	if (name_in(host, length, L"pool.ntp.org"))
-		return OCI_TIMESYNC_SOURCE_NTP_POOL;
+		return CHRONOTV_TIMESYNC_SOURCE_NTP_POOL;
 	if (name_is_nist_time(host, length))
-		return OCI_TIMESYNC_SOURCE_NIST;
-	return OCI_TIMESYNC_SOURCE_OTHER;
+		return CHRONOTV_TIMESYNC_SOURCE_NIST;
+	return CHRONOTV_TIMESYNC_SOURCE_OTHER;
 }
 
 static uint32_t classify_peers(const wchar_t *servers)
@@ -192,7 +192,7 @@ static uint32_t classify_peers(const wchar_t *servers)
 	return sources;
 }
 
-bool oci_timesync_ntp_server_redacted(const wchar_t *ntp_server, char *buffer, size_t size)
+bool chronotv_timesync_ntp_server_redacted(const wchar_t *ntp_server, char *buffer, size_t size)
 {
 	struct peer peer;
 	size_t used = 0;
@@ -202,13 +202,13 @@ bool oci_timesync_ntp_server_redacted(const wchar_t *ntp_server, char *buffer, s
 	buffer[0] = '\0';
 	for (const wchar_t *p = ntp_server; next_peer(&p, &peer);) {
 		/* The longest name that can match, with ",0x" and eight digits. */
-		char token[OCI_TIMESYNC_NTP_SERVER_MAX + 16];
+		char token[CHRONOTV_TIMESYNC_NTP_SERVER_MAX + 16];
 		const size_t length = without_root(peer.host, peer.length);
 		size_t n = 0;
 
 		if (length == 0)
 			continue;
-		if ((classify_peer(peer.host, peer.length) & OCI_TIMESYNC_SOURCES_PUBLIC) != 0) {
+		if ((classify_peer(peer.host, peer.length) & CHRONOTV_TIMESYNC_SOURCES_PUBLIC) != 0) {
 			/* Rebuilt from what matched, not copied: only ASCII
 			 * can match, and the flags are reformatted. */
 			for (; n < length; n++)
@@ -229,50 +229,50 @@ bool oci_timesync_ntp_server_redacted(const wchar_t *ntp_server, char *buffer, s
 	return true;
 }
 
-uint32_t oci_timesync_sources(const struct oci_timesync_state *state)
+uint32_t chronotv_timesync_sources(const struct chronotv_timesync_state *state)
 {
 	if (state->steered && !state->w32time_running)
-		return OCI_TIMESYNC_SOURCE_THIRD_PARTY;
+		return CHRONOTV_TIMESYNC_SOURCE_THIRD_PARTY;
 	if (_wcsicmp(state->type, L"NT5DS") == 0)
-		return OCI_TIMESYNC_SOURCE_DOMAIN;
+		return CHRONOTV_TIMESYNC_SOURCE_DOMAIN;
 	if (_wcsicmp(state->type, L"NTP") == 0)
 		return classify_peers(state->ntp_server);
 	/* "All the available synchronization mechanisms" (Microsoft Learn): the
 	 * domain hierarchy and NtpServer both. */
 	if (_wcsicmp(state->type, L"AllSync") == 0)
-		return OCI_TIMESYNC_SOURCE_DOMAIN | classify_peers(state->ntp_server);
+		return CHRONOTV_TIMESYNC_SOURCE_DOMAIN | classify_peers(state->ntp_server);
 	return 0;
 }
 
-bool oci_timesync_sources_public(uint32_t sources)
+bool chronotv_timesync_sources_public(uint32_t sources)
 {
-	return sources != 0 && (sources & ~(uint32_t)OCI_TIMESYNC_SOURCES_PUBLIC) == 0;
+	return sources != 0 && (sources & ~(uint32_t)CHRONOTV_TIMESYNC_SOURCES_PUBLIC) == 0;
 }
 
-bool oci_timesync_server_replaceable(const struct oci_timesync_state *state)
+bool chronotv_timesync_server_replaceable(const struct chronotv_timesync_state *state)
 {
 	uint32_t peers;
 
 	if (_wcsicmp(state->type, L"NTP") != 0)
 		return false;
 	/* NtpServer as configured, whether or not anything steers the clock now:
-	 * not oci_timesync_sources(), which reports a third-party client then. */
+	 * not chronotv_timesync_sources(), which reports a third-party client then. */
 	peers = classify_peers(state->ntp_server);
-	return peers == 0 || oci_timesync_sources_public(peers);
+	return peers == 0 || chronotv_timesync_sources_public(peers);
 }
 
-bool oci_timesync_server_offered(const struct oci_timesync_state *state)
+bool chronotv_timesync_server_offered(const struct chronotv_timesync_state *state)
 {
 	/* A clock that passes with Windows Time stopped is another client's. */
-	if (oci_timesync_problems(state) != 0 || !state->w32time_running || state->policy_managed)
+	if (chronotv_timesync_problems(state) != 0 || !state->w32time_running || state->policy_managed)
 		return false;
-	return oci_timesync_server_replaceable(state) &&
-	       classify_peers(state->ntp_server) != OCI_TIMESYNC_SOURCE_CLOUDFLARE;
+	return chronotv_timesync_server_replaceable(state) &&
+	       classify_peers(state->ntp_server) != CHRONOTV_TIMESYNC_SOURCE_CLOUDFLARE;
 }
 
-const char *oci_timesync_source_names(uint32_t sources, char buffer[OCI_TIMESYNC_SOURCE_NAMES_SIZE])
+const char *chronotv_timesync_source_names(uint32_t sources, char buffer[CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE])
 {
-	/* In the order of enum oci_timesync_source's bits. */
+	/* In the order of enum chronotv_timesync_source's bits. */
 	static const char *const names[] = {
 		"microsoft", "cloudflare", "ntp-pool", "nist", "domain", "other", "third-party",
 	};
@@ -282,11 +282,11 @@ const char *oci_timesync_source_names(uint32_t sources, char buffer[OCI_TIMESYNC
 		if (!(sources & (1u << i)))
 			continue;
 		if (buffer[0] != '\0')
-			strcat_s(buffer, OCI_TIMESYNC_SOURCE_NAMES_SIZE, "+");
-		strcat_s(buffer, OCI_TIMESYNC_SOURCE_NAMES_SIZE, names[i]);
+			strcat_s(buffer, CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE, "+");
+		strcat_s(buffer, CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE, names[i]);
 	}
 	if (buffer[0] == '\0')
-		strcpy_s(buffer, OCI_TIMESYNC_SOURCE_NAMES_SIZE, "none");
+		strcpy_s(buffer, CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE, "none");
 	return buffer;
 }
 
@@ -345,7 +345,7 @@ static bool any_special_interval(const wchar_t *servers)
 	return false;
 }
 
-static bool read_peers(struct oci_timesync_state *state)
+static bool read_peers(struct chronotv_timesync_state *state)
 {
 	LSTATUS status;
 
@@ -360,7 +360,7 @@ static bool read_peers(struct oci_timesync_state *state)
 	return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
 }
 
-static bool read_poll_s(const struct oci_timesync_state *state, uint32_t *poll_s)
+static bool read_poll_s(const struct chronotv_timesync_state *state, uint32_t *poll_s)
 {
 	DWORD value;
 
@@ -424,7 +424,7 @@ static void *query_config2(SC_HANDLE service, DWORD level)
 	return buffer;
 }
 
-static bool read_service(struct oci_timesync_state *state)
+static bool read_service(struct chronotv_timesync_state *state)
 {
 	SC_HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
 	SC_HANDLE service;
@@ -477,7 +477,7 @@ static bool counter_value(PDH_HCOUNTER counter, LONGLONG *value)
  * 500 ms, nearly all of the read, as PDH loads the counters' names
  * (test/timesync-probe.c, 2026-12-06). Each is added on its own, so that one
  * missing doesn't take the others with it. */
-struct oci_timesync_counters {
+struct chronotv_timesync_counters {
 	PDH_HQUERY query;
 	PDH_HCOUNTER sources;
 	PDH_HCOUNTER offset;
@@ -491,9 +491,9 @@ static PDH_HCOUNTER add_counter(PDH_HQUERY query, const wchar_t *path)
 	return PdhAddEnglishCounterW(query, path, 0, &counter) == ERROR_SUCCESS ? counter : NULL;
 }
 
-struct oci_timesync_counters *oci_timesync_counters_open(void)
+struct chronotv_timesync_counters *chronotv_timesync_counters_open(void)
 {
-	struct oci_timesync_counters *counters = calloc(1, sizeof(*counters));
+	struct chronotv_timesync_counters *counters = calloc(1, sizeof(*counters));
 
 	if (!counters)
 		return NULL;
@@ -505,13 +505,13 @@ struct oci_timesync_counters *oci_timesync_counters_open(void)
 	counters->offset = add_counter(counters->query, L"\\Windows Time Service\\Computed Time Offset");
 	counters->roundtrip = add_counter(counters->query, L"\\Windows Time Service\\NTP Roundtrip Delay");
 	if (!counters->sources && !counters->offset && !counters->roundtrip) {
-		oci_timesync_counters_close(counters);
+		chronotv_timesync_counters_close(counters);
 		return NULL;
 	}
 	return counters;
 }
 
-bool oci_timesync_counters_read(struct oci_timesync_counters *counters, struct oci_timesync_state *state)
+bool chronotv_timesync_counters_read(struct chronotv_timesync_counters *counters, struct chronotv_timesync_state *state)
 {
 	LONGLONG value;
 
@@ -526,7 +526,7 @@ bool oci_timesync_counters_read(struct oci_timesync_counters *counters, struct o
 	return true;
 }
 
-void oci_timesync_counters_close(struct oci_timesync_counters *counters)
+void chronotv_timesync_counters_close(struct chronotv_timesync_counters *counters)
 {
 	if (!counters)
 		return;
@@ -534,16 +534,16 @@ void oci_timesync_counters_close(struct oci_timesync_counters *counters)
 	free(counters);
 }
 
-bool oci_timesync_read_settings(struct oci_timesync_state *state)
+bool chronotv_timesync_read_settings(struct chronotv_timesync_state *state)
 {
 	bool ok = true;
 
 	memset(state, 0, sizeof(*state));
 	state->w32time_triggered = true;
 	state->poll_s = UINT32_MAX;
-	state->ntp_sources = OCI_TIMESYNC_UNKNOWN;
-	state->offset_us = OCI_TIMESYNC_UNKNOWN;
-	state->roundtrip_us = OCI_TIMESYNC_UNKNOWN;
+	state->ntp_sources = CHRONOTV_TIMESYNC_UNKNOWN;
+	state->offset_us = CHRONOTV_TIMESYNC_UNKNOWN;
+	state->roundtrip_us = CHRONOTV_TIMESYNC_UNKNOWN;
 
 	ok &= read_steered(&state->steered);
 	ok &= read_service(state);
@@ -553,23 +553,24 @@ bool oci_timesync_read_settings(struct oci_timesync_state *state)
 	return ok;
 }
 
-bool oci_timesync_read(struct oci_timesync_state *state)
+bool chronotv_timesync_read(struct chronotv_timesync_state *state)
 {
-	const bool ok = oci_timesync_read_settings(state);
-	struct oci_timesync_counters *counters = oci_timesync_counters_open();
+	const bool ok = chronotv_timesync_read_settings(state);
+	struct chronotv_timesync_counters *counters = chronotv_timesync_counters_open();
 
 	if (counters)
-		oci_timesync_counters_read(counters, state);
-	oci_timesync_counters_close(counters);
+		chronotv_timesync_counters_read(counters, state);
+	chronotv_timesync_counters_close(counters);
 	return ok;
 }
 
-enum oci_timesync_level oci_timesync_level(const struct oci_timesync_state *state, uint32_t fps_num, uint32_t fps_den)
+enum chronotv_timesync_level chronotv_timesync_level(const struct chronotv_timesync_state *state, uint32_t fps_num,
+						     uint32_t fps_den)
 {
-	if (oci_timesync_problems(state))
-		return OCI_TIMESYNC_LEVEL_BAD;
+	if (chronotv_timesync_problems(state))
+		return CHRONOTV_TIMESYNC_LEVEL_BAD;
 	if (state->offset_us < 0 || state->roundtrip_us < 0 || fps_num == 0 || fps_den == 0)
-		return OCI_TIMESYNC_LEVEL_UNKNOWN;
+		return CHRONOTV_TIMESYNC_LEVEL_UNKNOWN;
 
 	/* Twice the error, offset + roundtrip / 2, in whole microseconds, against
 	 * a frame, 1e6 * fps_den / fps_num of them, without dividing: within
@@ -579,15 +580,15 @@ enum oci_timesync_level oci_timesync_level(const struct oci_timesync_state *stat
 
 	/* An error too large to multiply is many frames off. */
 	if (twice > UINT64_MAX / fps_num)
-		return OCI_TIMESYNC_LEVEL_BAD;
+		return CHRONOTV_TIMESYNC_LEVEL_BAD;
 	if (twice * fps_num < half_frame)
-		return OCI_TIMESYNC_LEVEL_GOOD;
+		return CHRONOTV_TIMESYNC_LEVEL_GOOD;
 	if (twice * fps_num < 2 * half_frame)
-		return OCI_TIMESYNC_LEVEL_FAIR;
-	return OCI_TIMESYNC_LEVEL_BAD;
+		return CHRONOTV_TIMESYNC_LEVEL_FAIR;
+	return CHRONOTV_TIMESYNC_LEVEL_BAD;
 }
 
-bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OCI_TIMESYNC_FIGURES_SIZE])
+bool chronotv_timesync_figures(const struct chronotv_timesync_state *state, char buffer[CHRONOTV_TIMESYNC_FIGURES_SIZE])
 {
 	/* U+03BC GREEK SMALL LETTER MU and U+00B1 PLUS-MINUS SIGN, in UTF-8. */
 	static const char format[] = "%.1f\xCE\xBC"
@@ -596,6 +597,6 @@ bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OC
 	buffer[0] = '\0';
 	if (state->offset_us < 0 || state->roundtrip_us < 0)
 		return false;
-	return snprintf(buffer, OCI_TIMESYNC_FIGURES_SIZE, format, (double)state->offset_us,
+	return snprintf(buffer, CHRONOTV_TIMESYNC_FIGURES_SIZE, format, (double)state->offset_us,
 			(double)state->roundtrip_us / 2000.0) > 0;
 }

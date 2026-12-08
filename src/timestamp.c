@@ -12,12 +12,13 @@ static int64_t floor_div(int64_t a, int64_t b)
 	return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
 
-uint64_t oci_misp_us(int64_t utc_ns)
+uint64_t chronotv_misp_us(int64_t utc_ns)
 {
-	return (uint64_t)(floor_div(utc_ns, 1000) + OCI_MISP_MINUS_POSIX_US);
+	return (uint64_t)(floor_div(utc_ns, 1000) + CHRONOTV_MISP_MINUS_POSIX_US);
 }
 
-bool oci_time_code(int64_t utc_ns, uint32_t fps_num, uint32_t fps_den, bool discontinuity, struct oci_time_code *tc)
+bool chronotv_time_code(int64_t utc_ns, uint32_t fps_num, uint32_t fps_den, bool discontinuity,
+			struct chronotv_time_code *tc)
 {
 	if (fps_num == 0 || fps_den == 0)
 		return false;
@@ -59,23 +60,23 @@ bool oci_time_code(int64_t utc_ns, uint32_t fps_num, uint32_t fps_den, bool disc
 	return true;
 }
 
-void oci_offset_tracker_update(struct oci_offset_tracker *tracker, int64_t offset_ns)
+void chronotv_offset_tracker_update(struct chronotv_offset_tracker *tracker, int64_t offset_ns)
 {
 	if (tracker->have_offset) {
 		const int64_t step = offset_ns - tracker->offset_ns;
 
-		if (step > OCI_DISCONTINUITY_NS)
-			tracker->pending |= OCI_STATUS_DISCONTINUITY;
-		else if (step < -OCI_DISCONTINUITY_NS)
-			tracker->pending |= OCI_STATUS_DISCONTINUITY | OCI_STATUS_REVERSE;
+		if (step > CHRONOTV_DISCONTINUITY_NS)
+			tracker->pending |= CHRONOTV_STATUS_DISCONTINUITY;
+		else if (step < -CHRONOTV_DISCONTINUITY_NS)
+			tracker->pending |= CHRONOTV_STATUS_DISCONTINUITY | CHRONOTV_STATUS_REVERSE;
 	}
 	tracker->have_offset = true;
 	tracker->offset_ns = offset_ns;
 }
 
-uint8_t oci_offset_tracker_take_status(struct oci_offset_tracker *tracker)
+uint8_t chronotv_offset_tracker_take_status(struct chronotv_offset_tracker *tracker)
 {
-	const uint8_t status = OCI_STATUS_NORMAL | tracker->pending;
+	const uint8_t status = CHRONOTV_STATUS_NORMAL | tracker->pending;
 
 	tracker->pending = 0;
 	return status;

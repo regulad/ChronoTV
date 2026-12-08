@@ -42,13 +42,13 @@ static uint8_t *read_file(const char *path, size_t *size)
 	return data;
 }
 
-static bool is_aud(enum oci_codec codec, uint8_t header)
+static bool is_aud(enum chronotv_codec codec, uint8_t header)
 {
-	return codec == OCI_CODEC_H264 ? (header & 0x1f) == 9 : ((header >> 1) & 0x3f) == 35;
+	return codec == CHRONOTV_CODEC_H264 ? (header & 0x1f) == 9 : ((header >> 1) & 0x3f) == 35;
 }
 
 /* The offset of the next AUD's start code at or after from, or size. */
-static size_t next_aud(enum oci_codec codec, const uint8_t *data, size_t size, size_t from)
+static size_t next_aud(enum chronotv_codec codec, const uint8_t *data, size_t size, size_t from)
 {
 	for (size_t i = from; i + 3 < size; i++) {
 		if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 && is_aud(codec, data[i + 3]))
@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	const enum oci_codec codec = strcmp(argv[1], "hevc") == 0 ? OCI_CODEC_HEVC : OCI_CODEC_H264;
+	const enum chronotv_codec codec = strcmp(argv[1], "hevc") == 0 ? CHRONOTV_CODEC_HEVC : CHRONOTV_CODEC_H264;
 	const uint32_t fps_num = (uint32_t)strtoul(argv[4], NULL, 10);
 	const uint32_t fps_den = (uint32_t)strtoul(argv[5], NULL, 10);
 	const int64_t start_ns = strtoll(argv[6], NULL, 10);
@@ -79,7 +79,7 @@ int main(int argc, char **argv)
 	}
 
 	FILE *out = fopen(argv[3], "wb");
-	uint8_t *stamped = malloc(size + OCI_SEI_NAL_MAX);
+	uint8_t *stamped = malloc(size + CHRONOTV_SEI_NAL_MAX);
 	if (!out || !stamped) {
 		fprintf(stderr, "can't write %s\n", argv[3]);
 		return 1;
@@ -94,16 +94,17 @@ int main(int argc, char **argv)
 		const size_t end = next_aud(codec, data, size, begin + 4);
 		const bool discontinuity = k == discontinuity_index;
 		const int64_t utc_ns = start_ns + (int64_t)(k * fps_den * 1000000000LL / fps_num);
-		struct oci_stamp stamp = {
-			.status = OCI_STATUS_NORMAL |
-				  (discontinuity ? OCI_STATUS_DISCONTINUITY | OCI_STATUS_REVERSE : 0),
-			.misp_us = oci_misp_us(utc_ns),
+		struct chronotv_stamp stamp = {
+			.status = CHRONOTV_STATUS_NORMAL |
+				  (discontinuity ? CHRONOTV_STATUS_DISCONTINUITY | CHRONOTV_STATUS_REVERSE : 0),
+			.misp_us = chronotv_misp_us(utc_ns),
 		};
 
-		if (codec == OCI_CODEC_HEVC)
-			stamp.has_time_code = oci_time_code(utc_ns, fps_num, fps_den, discontinuity, &stamp.time_code);
+		if (codec == CHRONOTV_CODEC_HEVC)
+			stamp.has_time_code =
+				chronotv_time_code(utc_ns, fps_num, fps_den, discontinuity, &stamp.time_code);
 
-		const size_t n = oci_annexb_stamp(codec, &stamp, data + begin, end - begin, stamped);
+		const size_t n = chronotv_annexb_stamp(codec, &stamp, data + begin, end - begin, stamped);
 		if (n == 0) {
 			fprintf(stderr, "access unit %lld has no VCL NAL unit\n", k);
 			return 1;
@@ -112,7 +113,7 @@ int main(int argc, char **argv)
 
 		printf("%u %" PRIu64, stamp.status, stamp.misp_us);
 		if (stamp.has_time_code) {
-			const struct oci_time_code *tc = &stamp.time_code;
+			const struct chronotv_time_code *tc = &stamp.time_code;
 
 			printf(" %u %u %u %u %u %d %d", tc->hours, tc->minutes, tc->seconds, tc->n_frames,
 			       tc->counting_type, tc->discontinuity, tc->cnt_dropped);

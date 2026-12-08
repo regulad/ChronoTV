@@ -6,7 +6,7 @@
  * choices these follow:
  *
  * - Only in releases: the plugin's and the installer's DSNs are built in
- *   only for a tag's build, or a trial's (OCI_DSNS, CMakeLists.txt). Any
+ *   only for a tag's build, or a trial's (CHRONOTV_DSNS, CMakeLists.txt). Any
  *   other build passes "" and sends nothing.
  * - Off when the process's environment has DO_NOT_TRACK set to anything but
  *   empty, 0 or false: OBS's for the plugin, Windows Installer's for the
@@ -16,7 +16,7 @@
  *   database on every event and session.
  * - The modules an event lists keep only their file names (before_send):
  *   their paths can name the user's folder.
- * - Crashes only in OpenClockInject's code. Starting, the in-process backend
+ * - Crashes only in ChronoTV's code. Starting, the in-process backend
  *   makes itself the process's unhandled-exception filter and the C
  *   runtime's SIGABRT handler, and sets the error mode to
  *   SEM_FAILCRITICALERRORS (startup_inproc_backend in
@@ -24,8 +24,8 @@
  *   OBS it would report every crash of the process as ours, OBS's and its
  *   other plugins' too, and its filter never calls the one it replaced, so
  *   OBS's crash log and dialog would be gone. So all three are put back
- *   right after sentry_init(), and each entry point into OpenClockInject's
- *   code reports its own crashes (oci_diagnostics_crashed()) through
+ *   right after sentry_init(), and each entry point into ChronoTV's
+ *   code reports its own crashes (chronotv_diagnostics_crashed()) through
  *   sentry_handle_exception(), the SDK's call for exceptions handled by hand.
  *   The backend's handler thread writes the crash to the database, and the
  *   next start sends it. Updating sentry-native means reading
@@ -40,8 +40,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifndef OCI_RELEASE
-#error "CMakeLists.txt defines OCI_RELEASE and OCI_ENVIRONMENT"
+#ifndef CHRONOTV_RELEASE
+#error "CMakeLists.txt defines CHRONOTV_RELEASE and CHRONOTV_ENVIRONMENT"
 #endif
 
 /* How long stopping waits for what's left to be sent. */
@@ -52,7 +52,7 @@
 #define CPP_EXCEPTION 0xE06D7363u
 
 static volatile LONG running;
-static oci_diagnostics_log_t sdk_log;
+static chronotv_diagnostics_log_t sdk_log;
 
 /* The unhandled-exception filter the backend replaces. */
 static LPTOP_LEVEL_EXCEPTION_FILTER replaced_filter;
@@ -84,7 +84,7 @@ static bool ascii_iequal(const wchar_t *a, size_t n, const char *b)
 	return b[n] == '\0';
 }
 
-bool oci_do_not_track(const wchar_t *value)
+bool chronotv_do_not_track(const wchar_t *value)
 {
 	size_t n;
 
@@ -109,12 +109,12 @@ static bool turned_off(void)
 		return false;
 	if (n >= _countof(value))
 		return true;
-	return oci_do_not_track(value);
+	return chronotv_do_not_track(value);
 }
 
 static void logger(sentry_level_t level, const char *message, va_list args, void *userdata)
 {
-	const oci_diagnostics_log_t log = sdk_log;
+	const chronotv_diagnostics_log_t log = sdk_log;
 	char text[1024];
 
 	UNREFERENCED_PARAMETER(level);
@@ -241,8 +241,8 @@ static void set_system_context(void)
 	sentry_set_context("system", system);
 }
 
-bool oci_diagnostics_start(const char *dsn, const wchar_t *database, oci_diagnostics_log_t log,
-			   sentry_transport_t *transport)
+bool chronotv_diagnostics_start(const char *dsn, const wchar_t *database, chronotv_diagnostics_log_t log,
+				sentry_transport_t *transport)
 {
 	sentry_options_t *options;
 	sentry_value_t user;
@@ -258,11 +258,11 @@ bool oci_diagnostics_start(const char *dsn, const wchar_t *database, oci_diagnos
 
 	options = sentry_options_new();
 	sentry_options_set_dsn(options, dsn);
-	sentry_options_set_release(options, OCI_RELEASE);
-	sentry_options_set_environment(options, OCI_ENVIRONMENT);
+	sentry_options_set_release(options, CHRONOTV_RELEASE);
+	sentry_options_set_environment(options, CHRONOTV_ENVIRONMENT);
 	sentry_options_set_database_pathw(options, database);
 	sentry_options_set_traces_sample_rate(options, 1.0);
-	/* A session starts by hand (oci_diagnostics_session()), once the user is
+	/* A session starts by hand (chronotv_diagnostics_session()), once the user is
 	 * set: the SDK's own would carry its installation ID. */
 	sentry_options_set_auto_session_tracking(options, 0);
 	sentry_options_set_shutdown_timeout(options, SHUTDOWN_TIMEOUT_MS);
@@ -303,7 +303,7 @@ bool oci_diagnostics_start(const char *dsn, const wchar_t *database, oci_diagnos
 	return true;
 }
 
-void oci_diagnostics_stop(void)
+void chronotv_diagnostics_stop(void)
 {
 	_crt_signal_t abort_handler;
 
@@ -319,29 +319,29 @@ void oci_diagnostics_stop(void)
 	sdk_log = NULL;
 }
 
-bool oci_diagnostics_on(void)
+bool chronotv_diagnostics_on(void)
 {
 	return running != 0;
 }
 
-const char *oci_diagnostics_state(const char *dsn)
+const char *chronotv_diagnostics_state(const char *dsn)
 {
 	if (running)
-		return "OpenClockInject sends diagnostics (PRIVACY.md)";
+		return "ChronoTV sends diagnostics (PRIVACY.md)";
 	if (!dsn || !*dsn)
-		return "this build of OpenClockInject isn't a release, so it sends no diagnostics";
+		return "this build of ChronoTV isn't a release, so it sends no diagnostics";
 	if (turned_off())
-		return "DO_NOT_TRACK is set, so OpenClockInject sends no diagnostics";
-	return "Sentry's SDK wouldn't start, so OpenClockInject sends no diagnostics";
+		return "DO_NOT_TRACK is set, so ChronoTV sends no diagnostics";
+	return "Sentry's SDK wouldn't start, so ChronoTV sends no diagnostics";
 }
 
-void oci_diagnostics_session(void)
+void chronotv_diagnostics_session(void)
 {
 	if (running)
 		sentry_start_session();
 }
 
-int oci_diagnostics_crashed(const EXCEPTION_POINTERS *exception)
+int chronotv_diagnostics_crashed(const EXCEPTION_POINTERS *exception)
 {
 	const DWORD code = exception->ExceptionRecord->ExceptionCode;
 	sentry_ucontext_t context;
@@ -358,7 +358,7 @@ int oci_diagnostics_crashed(const EXCEPTION_POINTERS *exception)
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
-void oci_diagnostics_warning(const char *text)
+void chronotv_diagnostics_warning(const char *text)
 {
 	sentry_value_t breadcrumb;
 
@@ -369,25 +369,25 @@ void oci_diagnostics_warning(const char *text)
 	sentry_add_breadcrumb(breadcrumb);
 }
 
-void oci_diagnostics_error(const char *text)
+void chronotv_diagnostics_error(const char *text)
 {
 	if (running)
-		sentry_capture_event(sentry_value_new_message_event(SENTRY_LEVEL_ERROR, "openclockinject", text));
+		sentry_capture_event(sentry_value_new_message_event(SENTRY_LEVEL_ERROR, "chronotv", text));
 }
 
-void oci_diagnostics_tag(const char *key, const char *value)
+void chronotv_diagnostics_tag(const char *key, const char *value)
 {
 	if (running)
 		sentry_set_tag(key, value);
 }
 
-void oci_diagnostics_untag(const char *key)
+void chronotv_diagnostics_untag(const char *key)
 {
 	if (running)
 		sentry_remove_tag(key);
 }
 
-/* The names of enum oci_timesync_problem's bits, in order. */
+/* The names of enum chronotv_timesync_problem's bits, in order. */
 static const char *const PROBLEMS[] = {"not-steered", "not-automatic", "triggered", "poll-too-long"};
 
 /* Windows Time's Type, as it documents it; anything else is "other". */
@@ -409,14 +409,14 @@ static const char *type_name(const wchar_t *type)
 /* A counter of Windows Time's, or null if it couldn't be read. */
 static sentry_value_t counter(int64_t value)
 {
-	return value == OCI_TIMESYNC_UNKNOWN ? sentry_value_new_null() : sentry_value_new_int64(value);
+	return value == CHRONOTV_TIMESYNC_UNKNOWN ? sentry_value_new_null() : sentry_value_new_int64(value);
 }
 
-void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete)
+void chronotv_diagnostics_clock(const struct chronotv_timesync_state *state, bool complete)
 {
-	const uint32_t problems = oci_timesync_problems(state);
-	const char *advice = oci_timesync_advice_name(oci_timesync_advice(state));
-	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
+	const uint32_t problems = chronotv_timesync_problems(state);
+	const char *advice = chronotv_timesync_advice_name(chronotv_timesync_advice(state));
+	char names[CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE];
 	char servers[512];
 	char why[64] = "";
 	char sources[16] = "unknown";
@@ -432,9 +432,9 @@ void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete
 			strcat_s(why, sizeof(why), "+");
 		strcat_s(why, sizeof(why), PROBLEMS[i]);
 	}
-	oci_timesync_source_names(oci_timesync_sources(state), names);
+	chronotv_timesync_source_names(chronotv_timesync_sources(state), names);
 	/* What fit, if not all of it. */
-	oci_timesync_ntp_server_redacted(state->ntp_server, servers, sizeof(servers));
+	chronotv_timesync_ntp_server_redacted(state->ntp_server, servers, sizeof(servers));
 
 	clock = sentry_value_new_object();
 	sentry_value_set_by_key(clock, "disciplined", sentry_value_new_bool(problems == 0));
@@ -455,9 +455,9 @@ void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete
 	sentry_set_context("clock", clock);
 	/* Sentry keeps tags on transactions, not contexts, so what says why a
 	 * clock fails is a tag too. */
-	if (state->ntp_sources != OCI_TIMESYNC_UNKNOWN)
+	if (state->ntp_sources != CHRONOTV_TIMESYNC_UNKNOWN)
 		snprintf(sources, sizeof(sources), "%" PRId32, state->ntp_sources);
-	if (state->offset_us != OCI_TIMESYNC_UNKNOWN)
+	if (state->offset_us != CHRONOTV_TIMESYNC_UNKNOWN)
 		snprintf(offset_ms, sizeof(offset_ms), "%" PRId64, (state->offset_us + 500) / 1000);
 	sentry_set_tag("clock.disciplined", problems ? "no" : "yes");
 	sentry_set_tag("clock.problems", *why ? why : "none");
@@ -467,7 +467,7 @@ void oci_diagnostics_clock(const struct oci_timesync_state *state, bool complete
 	sentry_set_tag("clock.sources", names);
 }
 
-sentry_transaction_t *oci_diagnostics_begin(const char *name, const char *operation)
+sentry_transaction_t *chronotv_diagnostics_begin(const char *name, const char *operation)
 {
 	sentry_transaction_context_t *context;
 
@@ -477,7 +477,7 @@ sentry_transaction_t *oci_diagnostics_begin(const char *name, const char *operat
 	return context ? sentry_transaction_start(context, sentry_value_new_null()) : NULL;
 }
 
-void oci_diagnostics_data(sentry_transaction_t *transaction, const char *key, sentry_value_t value)
+void chronotv_diagnostics_data(sentry_transaction_t *transaction, const char *key, sentry_value_t value)
 {
 	if (transaction)
 		sentry_transaction_set_data(transaction, key, value);
@@ -485,7 +485,7 @@ void oci_diagnostics_data(sentry_transaction_t *transaction, const char *key, se
 		sentry_value_decref(value);
 }
 
-void oci_diagnostics_end(sentry_transaction_t *transaction, sentry_span_status_t status)
+void chronotv_diagnostics_end(sentry_transaction_t *transaction, sentry_span_status_t status)
 {
 	if (!transaction)
 		return;

@@ -48,7 +48,7 @@ foreach ($case in $cases) {
     $expected = @(& $StampFile $case.Codec $plain $stamped $case.Num $case.Den $start $discontinuity)
     if ($LASTEXITCODE -ne 0) { throw "stamp-file failed on $($case.Name)" }
 
-    $ours = @(Read-OciStamps $stamped $case.Codec)
+    $ours = @(Read-ChronoTVStamps $stamped $case.Codec)
     if ($ours.Count -ne $expected.Count -or $ours.Count -ne $frames) {
         Fail "$($case.Name): $($ours.Count) stamps read back, $($expected.Count) written, $frames frames"
         continue
@@ -56,7 +56,7 @@ foreach ($case in $cases) {
 
     for ($k = 0; $k -lt $ours.Count; $k++) {
         $want = $expected[$k] -split ' '
-        $stamp = ConvertFrom-OciPayload $ours[$k].Payload
+        $stamp = ConvertFrom-ChronoTVPayload $ours[$k].Payload
         if (-not $stamp) {
             Fail "$($case.Name) frame ${k}: payload $($ours[$k].Payload -join ',') isn't ST 0604's layout"
             continue

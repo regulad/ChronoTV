@@ -1,5 +1,5 @@
 # cargo-deny (`cargo deny check`, run by pre-commit): what the installer's
-# builder may depend on. It's AGPL-3.0-or-later, as OpenClockInject is, so
+# builder may depend on. It's AGPL-3.0-or-later, as ChronoTV is, so
 # every dependency must be compatible with the AGPLv3 (AGENTS.md, "License").
 
 [graph]

@@ -1,6 +1,7 @@
 anycast
 bitstream
 Celeron
+ChronoTV
 CTest
 eduroam
 gersemi
@@ -19,7 +20,8 @@ SEI
 timecode
 toolset
 unticked
+vMix
 VUI
 Wahle
-WinHTTP
 winget
+WinHTTP

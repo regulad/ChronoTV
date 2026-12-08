@@ -27,11 +27,11 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
-/* The plugin's Sentry project, regulad/openclockinject (platform native,
+/* The plugin's Sentry project, regulad/chronotv (platform native,
  * from regulad/homelab's tofu/sentry), built in only for a release
- * (OCI_DSNS, CMakeLists.txt). A DSN only lets a client send events, so it
+ * (CHRONOTV_DSNS, CMakeLists.txt). A DSN only lets a client send events, so it
  * isn't a secret. */
-#if OCI_DSNS
+#if CHRONOTV_DSNS
 #define DSN "https://1ed718fac9156bdaa35da5e33a58bdd3@o4506961510596608.ingest.us.sentry.io/4512545198047233"
 #else
 #define DSN ""
@@ -58,7 +58,7 @@ static const char *const UNSTAMPED_DATA[UNSTAMPED_COUNT] = {
 
 struct hook {
 	obs_output_t *output; /* a strong reference */
-	struct oci_offset_tracker tracker;
+	struct chronotv_offset_tracker tracker;
 
 	/* For the diagnostics: the stream's transaction, and what it carries. */
 	sentry_transaction_t *transaction;
@@ -77,20 +77,20 @@ static struct hook *current;
 
 /* Whether frames of an encoder's codec (obs_encoder_get_codec()) are
  * stamped: H.264 and HEVC. */
-static bool stamped_codec(const char *name, enum oci_codec *codec)
+static bool stamped_codec(const char *name, enum chronotv_codec *codec)
 {
 	if (!name)
 		return false;
 	if (strcmp(name, "h264") == 0)
-		*codec = OCI_CODEC_H264;
+		*codec = CHRONOTV_CODEC_H264;
 	else if (strcmp(name, "hevc") == 0)
-		*codec = OCI_CODEC_HEVC;
+		*codec = CHRONOTV_CODEC_HEVC;
 	else
 		return false;
 	return true;
 }
 
-static bool packet_codec(const struct encoder_packet *pkt, enum oci_codec *codec, const char **name)
+static bool packet_codec(const struct encoder_packet *pkt, enum chronotv_codec *codec, const char **name)
 {
 	*name = pkt->encoder ? obs_encoder_get_codec(pkt->encoder) : NULL;
 	return stamped_codec(*name, codec);
@@ -105,14 +105,14 @@ static void unstamped(struct hook *hook, enum unstamped why, const char *text, b
 		return;
 	obs_log(LOG_WARNING, "%s", text);
 	if (fault)
-		oci_diagnostics_error(text);
+		chronotv_diagnostics_error(text);
 	else
-		oci_diagnostics_warning(text);
+		chronotv_diagnostics_warning(text);
 }
 
 static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_packet_time *pkt_time)
 {
-	enum oci_codec codec;
+	enum chronotv_codec codec;
 	const char *name;
 	int64_t offset_ns;
 	size_t sei_offset;
@@ -128,8 +128,8 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 		strncpy_s(hook->codec, sizeof(hook->codec), codec_name ? codec_name : "unknown", _TRUNCATE);
 		/* Before any error of the stream's, so that each names them, until
 		 * unhook() takes them off. Once a stream: setting a tag allocates. */
-		oci_diagnostics_tag("encoder", hook->encoder);
-		oci_diagnostics_tag("codec", hook->codec);
+		chronotv_diagnostics_tag("encoder", hook->encoder);
+		chronotv_diagnostics_tag("codec", hook->codec);
 	}
 
 	if (!packet_codec(pkt, &codec, &name)) {
@@ -148,7 +148,7 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 		return;
 	}
 
-	if (!oci_annexb_sei_offset(codec, pkt->data, pkt->size, &sei_offset)) {
+	if (!chronotv_annexb_sei_offset(codec, pkt->data, pkt->size, &sei_offset)) {
 		unstamped(hook, UNSTAMPED_SLICE, "a video packet has no Annex B slice to stamp", true);
 		return;
 	}
@@ -156,13 +156,13 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 	/* Paired on every frame: a few microseconds of work, which follows the
 	 * system clock as NTP or an operator moves it. A failed pairing keeps
 	 * the last offset. */
-	if (oci_clock_offset(&offset_ns)) {
+	if (chronotv_clock_offset(&offset_ns)) {
 		const int64_t step_ns = offset_ns - hook->tracker.offset_ns;
 
-		oci_offset_tracker_update(&hook->tracker, offset_ns);
+		chronotv_offset_tracker_update(&hook->tracker, offset_ns);
 		/* The tracker's pending bits are taken with every stamped frame,
 		 * so a discontinuity pending now is this step's. */
-		if (hook->tracker.pending & OCI_STATUS_DISCONTINUITY) {
+		if (hook->tracker.pending & CHRONOTV_STATUS_DISCONTINUITY) {
 			if (hook->jumps < MAX_JUMPS) {
 				hook->jump_ms[hook->jumps] = (double)step_ns / 1e6;
 				hook->jump_at_s[hook->jumps] = (double)(os_gettime_ns() - hook->started_ns) / 1e9;
@@ -173,9 +173,9 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 		char text[96];
 
 		snprintf(text, sizeof(text), "couldn't pair the clocks within %d ns; keeping the last offset",
-			 OCI_CLOCK_MAX_BRACKET_NS);
+			 CHRONOTV_CLOCK_MAX_BRACKET_NS);
 		obs_log(LOG_WARNING, "%s", text);
-		oci_diagnostics_warning(text);
+		chronotv_diagnostics_warning(text);
 	}
 	if (!hook->tracker.have_offset) {
 		unstamped(hook, UNSTAMPED_CLOCK,
@@ -184,18 +184,18 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 	}
 
 	const int64_t utc_ns = (int64_t)pkt_time->cts + hook->tracker.offset_ns;
-	struct oci_stamp stamp = {
-		.status = oci_offset_tracker_take_status(&hook->tracker),
-		.misp_us = oci_misp_us(utc_ns),
+	struct chronotv_stamp stamp = {
+		.status = chronotv_offset_tracker_take_status(&hook->tracker),
+		.misp_us = chronotv_misp_us(utc_ns),
 	};
 
-	if (codec == OCI_CODEC_HEVC) {
+	if (codec == CHRONOTV_CODEC_HEVC) {
 		const struct video_output_info *info = video_output_get_info(obs_encoder_video(pkt->encoder));
 
 		if (info)
-			stamp.has_time_code = oci_time_code(utc_ns, info->fps_num, info->fps_den,
-							    (stamp.status & OCI_STATUS_DISCONTINUITY) != 0,
-							    &stamp.time_code);
+			stamp.has_time_code = chronotv_time_code(utc_ns, info->fps_num, info->fps_den,
+								 (stamp.status & CHRONOTV_STATUS_DISCONTINUITY) != 0,
+								 &stamp.time_code);
 	}
 
 	/* The packet's data is shared with every other output of its encoder,
@@ -203,9 +203,9 @@ static void stamp(struct hook *hook, struct encoder_packet *pkt, struct encoder_
 	 * count libobs expects, then the stamped access unit. libobs frees it
 	 * with obs_encoder_packet_release(). add_caption() in
 	 * libobs/obs-output.c replaces a packet the same way. */
-	long *block = bmalloc(sizeof(long) + pkt->size + OCI_SEI_NAL_MAX);
+	long *block = bmalloc(sizeof(long) + pkt->size + CHRONOTV_SEI_NAL_MAX);
 	uint8_t *data = (uint8_t *)(block + 1);
-	const size_t size = oci_annexb_stamp(codec, &stamp, pkt->data, pkt->size, data);
+	const size_t size = chronotv_annexb_stamp(codec, &stamp, pkt->data, pkt->size, data);
 	struct encoder_packet backup = *pkt;
 
 	if (!size) {
@@ -228,7 +228,7 @@ static void stamp_packet(obs_output_t *output, struct encoder_packet *pkt, struc
 
 	__try {
 		stamp(param, pkt, pkt_time);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
@@ -244,28 +244,28 @@ static void finish_transaction(struct hook *hook)
 
 	if (!t)
 		return;
-	oci_diagnostics_data(t, "output", sentry_value_new_string(obs_output_get_id(hook->output)));
-	oci_diagnostics_data(t, "codec", sentry_value_new_string(hook->codec[0] ? hook->codec : "none"));
-	oci_diagnostics_data(t, "encoder", sentry_value_new_string(hook->encoder[0] ? hook->encoder : "none"));
-	oci_diagnostics_data(t, "frames.stamped", sentry_value_new_uint64(hook->stamped));
+	chronotv_diagnostics_data(t, "output", sentry_value_new_string(obs_output_get_id(hook->output)));
+	chronotv_diagnostics_data(t, "codec", sentry_value_new_string(hook->codec[0] ? hook->codec : "none"));
+	chronotv_diagnostics_data(t, "encoder", sentry_value_new_string(hook->encoder[0] ? hook->encoder : "none"));
+	chronotv_diagnostics_data(t, "frames.stamped", sentry_value_new_uint64(hook->stamped));
 	for (int i = 0; i < UNSTAMPED_COUNT; i++) {
-		oci_diagnostics_data(t, UNSTAMPED_DATA[i], sentry_value_new_uint64(hook->unstamped[i]));
+		chronotv_diagnostics_data(t, UNSTAMPED_DATA[i], sentry_value_new_uint64(hook->unstamped[i]));
 		if (i != UNSTAMPED_CODEC && i != UNSTAMPED_CLOCK && hook->unstamped[i])
 			fault = true;
 	}
-	oci_diagnostics_data(t, "clock.pairings_failed", sentry_value_new_uint64(hook->pairings_failed));
-	oci_diagnostics_data(t, "clock.jumps", sentry_value_new_uint64(hook->jumps));
+	chronotv_diagnostics_data(t, "clock.pairings_failed", sentry_value_new_uint64(hook->pairings_failed));
+	chronotv_diagnostics_data(t, "clock.jumps", sentry_value_new_uint64(hook->jumps));
 	jump_ms = sentry_value_new_list();
 	jump_at_s = sentry_value_new_list();
 	for (uint32_t i = 0; i < listed; i++) {
 		sentry_value_append(jump_ms, sentry_value_new_double(hook->jump_ms[i]));
 		sentry_value_append(jump_at_s, sentry_value_new_double(hook->jump_at_s[i]));
 	}
-	oci_diagnostics_data(t, "clock.jump_ms", jump_ms);
-	oci_diagnostics_data(t, "clock.jump_at_s", jump_at_s);
-	oci_diagnostics_end(t, fault                              ? SENTRY_SPAN_STATUS_INTERNAL_ERROR
-			       : hook->unstamped[UNSTAMPED_CODEC] ? SENTRY_SPAN_STATUS_UNIMPLEMENTED
-								  : SENTRY_SPAN_STATUS_OK);
+	chronotv_diagnostics_data(t, "clock.jump_ms", jump_ms);
+	chronotv_diagnostics_data(t, "clock.jump_at_s", jump_at_s);
+	chronotv_diagnostics_end(t, fault                              ? SENTRY_SPAN_STATUS_INTERNAL_ERROR
+				    : hook->unstamped[UNSTAMPED_CODEC] ? SENTRY_SPAN_STATUS_UNIMPLEMENTED
+								       : SENTRY_SPAN_STATUS_OK);
 	hook->transaction = NULL;
 }
 
@@ -280,8 +280,8 @@ static void unhook(void)
 	obs_log(LOG_INFO, "stopped stamping output '%s': %llu frames stamped", obs_output_get_name(current->output),
 		(unsigned long long)current->stamped);
 	finish_transaction(current);
-	oci_diagnostics_untag("encoder");
-	oci_diagnostics_untag("codec");
+	chronotv_diagnostics_untag("encoder");
+	chronotv_diagnostics_untag("codec");
 	obs_output_release(current->output);
 	bfree(current);
 	current = NULL;
@@ -299,7 +299,7 @@ static void check_codecs(const obs_output_t *output)
 		obs_encoder_t *encoder = obs_output_get_video_encoder2(output, i);
 		const char *name = encoder ? obs_encoder_get_codec(encoder) : NULL;
 		const char *id = encoder ? obs_encoder_get_id(encoder) : NULL;
-		enum oci_codec codec;
+		enum chronotv_codec codec;
 
 		if (!encoder || stamped_codec(name, &codec))
 			continue;
@@ -312,7 +312,7 @@ static void check_codecs(const obs_output_t *output)
 			first = id ? id : "unknown";
 	}
 	if (first)
-		oci_dialog_warn("CodecWarning", first);
+		chronotv_dialog_warn("CodecWarning", first);
 }
 
 static void hook_streaming_output(void)
@@ -321,7 +321,7 @@ static void hook_streaming_output(void)
 
 	if (!output) {
 		obs_log(LOG_WARNING, "the stream is starting without a stream output, so it isn't stamped");
-		oci_diagnostics_error("the stream is starting without a stream output, so it isn't stamped");
+		chronotv_diagnostics_error("the stream is starting without a stream output, so it isn't stamped");
 		return;
 	}
 	check_codecs(output);
@@ -334,7 +334,7 @@ static void hook_streaming_output(void)
 	current = bzalloc(sizeof(*current));
 	current->output = output;
 	current->started_ns = os_gettime_ns();
-	current->transaction = oci_diagnostics_begin("stream", "obs.stream");
+	current->transaction = chronotv_diagnostics_begin("stream", "obs.stream");
 	obs_output_add_packet_callback(output, stamp_packet, current);
 	obs_log(LOG_INFO, "stamping output '%s'", obs_output_get_name(output));
 }
@@ -343,13 +343,13 @@ static void frontend_event(enum obs_frontend_event event)
 {
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
-		oci_timesync_warn();
-		oci_clock_status_start();
+		chronotv_timesync_warn();
+		chronotv_clock_status_start();
 		break;
 	/* After the frontend has set up the output, before it starts it. */
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 		hook_streaming_output();
-		oci_timesync_stream_starting();
+		chronotv_timesync_stream_starting();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		unhook();
@@ -358,7 +358,7 @@ static void frontend_event(enum obs_frontend_event event)
 	 * (OBSBasic::closeEvent). */
 	case OBS_FRONTEND_EVENT_EXIT:
 		unhook();
-		oci_clock_status_stop();
+		chronotv_clock_status_stop();
 		break;
 	default:
 		break;
@@ -371,7 +371,7 @@ static void on_frontend_event(enum obs_frontend_event event, void *param)
 
 	__try {
 		frontend_event(event);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
@@ -388,9 +388,10 @@ static void start_diagnostics(void)
 	char *path = obs_module_config_path("sentry");
 	wchar_t *database = NULL;
 
-	if (path && os_utf8_to_wcs_ptr(path, 0, &database) && oci_diagnostics_start(DSN, database, sdk_log, NULL)) {
-		oci_diagnostics_tag("obs_version", obs_get_version_string());
-		oci_diagnostics_session();
+	if (path && os_utf8_to_wcs_ptr(path, 0, &database) &&
+	    chronotv_diagnostics_start(DSN, database, sdk_log, NULL)) {
+		chronotv_diagnostics_tag("obs_version", obs_get_version_string());
+		chronotv_diagnostics_session();
 	}
 	bfree(database);
 	bfree(path);
@@ -400,14 +401,14 @@ static void load(void)
 {
 	start_diagnostics();
 	obs_frontend_add_event_callback(on_frontend_event, NULL);
-	obs_log(LOG_INFO, "loaded (version %s); %s", PLUGIN_VERSION, oci_diagnostics_state(DSN));
+	obs_log(LOG_INFO, "loaded (version %s); %s", PLUGIN_VERSION, chronotv_diagnostics_state(DSN));
 }
 
 bool obs_module_load(void)
 {
 	__try {
 		load();
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return true;
 }
@@ -416,16 +417,16 @@ static void unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	unhook();
-	oci_clock_status_stop();
-	oci_timesync_warn_stop();
-	oci_dialog_stop();
-	oci_diagnostics_stop();
+	chronotv_clock_status_stop();
+	chronotv_timesync_warn_stop();
+	chronotv_dialog_stop();
+	chronotv_diagnostics_stop();
 }
 
 void obs_module_unload(void)
 {
 	__try {
 		unload();
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }

@@ -15,14 +15,14 @@
 extern "C" {
 #endif
 
-enum oci_codec {
-	OCI_CODEC_H264,
-	OCI_CODEC_HEVC,
+enum chronotv_codec {
+	CHRONOTV_CODEC_H264,
+	CHRONOTV_CODEC_HEVC,
 };
 
 /* One clock timestamp of the H.265 time_code SEI message (D.2.27), always
  * written as a full timestamp without a time offset. */
-struct oci_time_code {
+struct chronotv_time_code {
 	uint8_t counting_type; /* 0-6 */
 	bool discontinuity;
 	bool cnt_dropped;
@@ -32,43 +32,43 @@ struct oci_time_code {
 	uint8_t hours;     /* 0-23 */
 };
 
-struct oci_stamp {
+struct chronotv_stamp {
 	uint8_t status;     /* ST 0603's Precision Time Stamp Status */
 	uint64_t misp_us;   /* MISP time, in microseconds */
 	bool has_time_code; /* HEVC only; ignored for H.264 */
-	struct oci_time_code time_code;
+	struct chronotv_time_code time_code;
 };
 
 /* The size of ST 0604's user_data_payload_byte array: the status byte and the
  * eight bytes of the time with a 0xFF after every two. */
-#define OCI_ST0604_PAYLOAD_SIZE 12
+#define CHRONOTV_ST0604_PAYLOAD_SIZE 12
 
 /* An upper bound on the size of the SEI NAL unit, start code included. */
-#define OCI_SEI_NAL_MAX 128
+#define CHRONOTV_SEI_NAL_MAX 128
 
 /* Writes ST 0604's 12-byte payload for the given status and MISP time. */
-void oci_st0604_payload(uint8_t status, uint64_t misp_us, uint8_t out[OCI_ST0604_PAYLOAD_SIZE]);
+void chronotv_st0604_payload(uint8_t status, uint64_t misp_us, uint8_t out[CHRONOTV_ST0604_PAYLOAD_SIZE]);
 
 /* Copies an RBSP to dst with emulation-prevention bytes inserted (H.264
  * 7.4.1, H.265 7.4.2). dst must hold size * 3 / 2 + 1 bytes. Returns the
  * number of bytes written. */
-size_t oci_rbsp_to_ebsp(const uint8_t *rbsp, size_t size, uint8_t *dst);
+size_t chronotv_rbsp_to_ebsp(const uint8_t *rbsp, size_t size, uint8_t *dst);
 
 /* Writes the SEI NAL unit for the stamp, with a four-byte start code, to dst,
- * which must hold OCI_SEI_NAL_MAX bytes. Returns the number of bytes
+ * which must hold CHRONOTV_SEI_NAL_MAX bytes. Returns the number of bytes
  * written. */
-size_t oci_sei_write(enum oci_codec codec, const struct oci_stamp *stamp, uint8_t *dst);
+size_t chronotv_sei_write(enum chronotv_codec codec, const struct chronotv_stamp *stamp, uint8_t *dst);
 
 /* Finds where the SEI NAL unit goes in an Annex B access unit: at the start
  * code of its first VCL NAL unit, after any AUD, parameter sets and other SEI.
  * Returns false if the access unit has no VCL NAL unit. */
-bool oci_annexb_sei_offset(enum oci_codec codec, const uint8_t *au, size_t size, size_t *offset);
+bool chronotv_annexb_sei_offset(enum chronotv_codec codec, const uint8_t *au, size_t size, size_t *offset);
 
 /* Writes the access unit to dst with the stamp's SEI NAL unit inserted. dst
- * must hold size + OCI_SEI_NAL_MAX bytes. Returns the new size, or 0 if the
+ * must hold size + CHRONOTV_SEI_NAL_MAX bytes. Returns the new size, or 0 if the
  * access unit has no VCL NAL unit. */
-size_t oci_annexb_stamp(enum oci_codec codec, const struct oci_stamp *stamp, const uint8_t *au, size_t size,
-			uint8_t *dst);
+size_t chronotv_annexb_stamp(enum chronotv_codec codec, const struct chronotv_stamp *stamp, const uint8_t *au,
+			     size_t size, uint8_t *dst);
 
 #ifdef __cplusplus
 }

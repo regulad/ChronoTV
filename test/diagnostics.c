@@ -14,7 +14,7 @@
  *   organization's time server.
  *
  * Its argument is a folder for the SDK's database, emptied first. With
- * OCI_SHOW_DIAGNOSTICS=1 it prints what would have been sent. */
+ * CHRONOTV_SHOW_DIAGNOSTICS=1 it prints what would have been sent. */
 
 #include "diagnostics.h"
 
@@ -85,7 +85,7 @@ static __declspec(noinline) void guarded_crash(void)
 
 	__try {
 		*nowhere = 1;
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
@@ -180,7 +180,7 @@ int wmain(int argc, wchar_t **argv)
 {
 	const UINT mode = SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX;
 	const wchar_t *database;
-	struct oci_timesync_state clock = {0};
+	struct chronotv_timesync_state clock = {0};
 	sentry_transaction_t *stream;
 	char computer[MAX_COMPUTERNAME_LENGTH + 1] = "";
 	char user[256] = "";
@@ -196,28 +196,28 @@ int wmain(int argc, wchar_t **argv)
 	empty_folder(database);
 	SetEnvironmentVariableW(L"DO_NOT_TRACK", NULL);
 
-	CHECK(!oci_do_not_track(NULL), "unset");
-	CHECK(!oci_do_not_track(L""), "empty");
-	CHECK(!oci_do_not_track(L" 0 "), "0");
-	CHECK(!oci_do_not_track(L"FALSE"), "false");
-	CHECK(oci_do_not_track(L"1"), "1");
-	CHECK(oci_do_not_track(L"no"), "anything else");
+	CHECK(!chronotv_do_not_track(NULL), "unset");
+	CHECK(!chronotv_do_not_track(L""), "empty");
+	CHECK(!chronotv_do_not_track(L" 0 "), "0");
+	CHECK(!chronotv_do_not_track(L"FALSE"), "false");
+	CHECK(chronotv_do_not_track(L"1"), "1");
+	CHECK(chronotv_do_not_track(L"no"), "anything else");
 
 	/* Off while DO_NOT_TRACK says so, and with no DSN. */
 	SetEnvironmentVariableW(L"DO_NOT_TRACK", L"1");
-	CHECK(!oci_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "DO_NOT_TRACK=1");
+	CHECK(!chronotv_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "DO_NOT_TRACK=1");
 	SetEnvironmentVariableW(L"DO_NOT_TRACK", NULL);
-	CHECK(!oci_diagnostics_start("", database, sdk_log, sentry_transport_new(capture)), "no DSN");
+	CHECK(!chronotv_diagnostics_start("", database, sdk_log, sentry_transport_new(capture)), "no DSN");
 
 	SetUnhandledExceptionFilter(test_filter);
 	signal(SIGABRT, test_abort);
 	SetErrorMode(mode);
 
-	CHECK(oci_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "didn't start");
+	CHECK(chronotv_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "didn't start");
 	check_handlers("started", mode);
-	oci_diagnostics_session();
-	oci_diagnostics_tag("obs_version", "31.0.0");
-	oci_diagnostics_warning("a video packet came without its render time, and isn't stamped");
+	chronotv_diagnostics_session();
+	chronotv_diagnostics_tag("obs_version", "31.0.0");
+	chronotv_diagnostics_warning("a video packet came without its render time, and isn't stamped");
 	clock.steered = true;
 	clock.w32time_running = true;
 	clock.w32time_automatic = true;
@@ -227,29 +227,29 @@ int wmain(int argc, wchar_t **argv)
 		 L"time.windows.com,0x9 ntp.corp.example.org,0x1 192.0.2.7,0x9");
 	clock.ntp_sources = 2;
 	clock.offset_us = 1405;
-	oci_diagnostics_clock(&clock, true);
+	chronotv_diagnostics_clock(&clock, true);
 	/* As plugin-main.c does for a stream, from its first packet to its end. */
-	oci_diagnostics_tag("encoder", "jim_nvenc");
-	oci_diagnostics_tag("codec", "h264");
-	oci_diagnostics_error("writing a video packet's stamp failed");
-	stream = oci_diagnostics_begin("stream", "obs.stream");
+	chronotv_diagnostics_tag("encoder", "jim_nvenc");
+	chronotv_diagnostics_tag("codec", "h264");
+	chronotv_diagnostics_error("writing a video packet's stamp failed");
+	stream = chronotv_diagnostics_begin("stream", "obs.stream");
 	CHECK(stream != NULL, "no transaction");
-	oci_diagnostics_data(stream, "frames.stamped", sentry_value_new_uint64(1800));
-	oci_diagnostics_end(stream, SENTRY_SPAN_STATUS_OK);
-	oci_diagnostics_untag("encoder");
-	oci_diagnostics_untag("codec");
-	oci_diagnostics_error("after the stream");
+	chronotv_diagnostics_data(stream, "frames.stamped", sentry_value_new_uint64(1800));
+	chronotv_diagnostics_end(stream, SENTRY_SPAN_STATUS_OK);
+	chronotv_diagnostics_untag("encoder");
+	chronotv_diagnostics_untag("codec");
+	chronotv_diagnostics_error("after the stream");
 
 	CHECK(crash_reaches_the_handler_above(), "the crash stopped at the entry point");
-	oci_diagnostics_stop();
+	chronotv_diagnostics_stop();
 	check_handlers("stopped", mode);
 
 	/* The next start sends the crash. */
-	CHECK(oci_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "didn't start again");
+	CHECK(chronotv_diagnostics_start(DSN, database, sdk_log, sentry_transport_new(capture)), "didn't start again");
 	check_handlers("started again", mode);
-	oci_diagnostics_stop();
+	chronotv_diagnostics_stop();
 
-	if (getenv("OCI_SHOW_DIAGNOSTICS"))
+	if (getenv("CHRONOTV_SHOW_DIAGNOSTICS"))
 		fprintf(stderr, "%s\n", sent ? sent : "(nothing)");
 
 	CHECK(sent && strstr(sent, "\"id\":\"anonymous\""), "the fixed user");
@@ -273,7 +273,7 @@ int wmain(int argc, wchar_t **argv)
 	CHECK(sent && strstr(sent, "\"windows_build\""), "the system context");
 	CHECK(sent && strstr(sent, "AccessViolation"), "the crash");
 	CHECK(sent && strstr(sent, "\"status\":\"crashed\""), "the crashed session");
-	CHECK(sent && strstr(sent, "\"code_file\":\"openclockinject-diagnostics-test.exe\""),
+	CHECK(sent && strstr(sent, "\"code_file\":\"chronotv-diagnostics-test.exe\""),
 	      "the module that crashed, by its file name");
 
 	installation_id(database, installation, sizeof(installation));

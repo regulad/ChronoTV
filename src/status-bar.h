@@ -13,15 +13,15 @@ extern "C" {
 /* The clock's label in OBS's status bar, after its FPS, hidden until it's
  * first set. False if OBS has no main window. Every function here is called
  * on the UI thread. */
-bool oci_status_bar_create(void);
+bool chronotv_status_bar_create(void);
 
 /* Shows text, UTF-8, in the level's color, with tooltip as its tooltip.
  * Does nothing once the label is gone. */
-void oci_status_bar_set(enum oci_timesync_level level, const char *text, const char *tooltip);
+void chronotv_status_bar_set(enum chronotv_timesync_level level, const char *text, const char *tooltip);
 
 /* Takes the label out of the status bar, if OBS hasn't already deleted it
  * with its window. */
-void oci_status_bar_destroy(void);
+void chronotv_status_bar_destroy(void);
 
 #ifdef __cplusplus
 }

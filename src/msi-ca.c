@@ -16,7 +16,7 @@
  *   computer's clock accurate," which it unticks where Group Policy
  *   manages a clock that fails. Where the clock passes but Windows Time
  *   doesn't use Cloudflare's server, and could
- *   (oci_timesync_server_offered), the Clock page offers it.
+ *   (chronotv_timesync_server_offered), the Clock page offers it.
  * - ApplyClock, when "Keep this computer's clock accurate" is ticked, at
  *   install or repair: Microsoft's high-accuracy profile for Windows Time,
  *   and Windows Time kept running. It changes nothing on a computer that
@@ -26,7 +26,7 @@
  *   again, so that an upgrade from a version that left Windows' own server
  *   gets it too, though its clock passes and ApplyClock changes nothing.
  * - ResetClock, when "Reset time settings (not recommended)" is ticked as
- *   OpenClockInject is removed: Windows' own reset of Windows Time.
+ *   ChronoTV is removed: Windows' own reset of Windows Time.
  *
  * ApplyClock, ApplyServer and ResetClock run deferred, as SYSTEM, and check
  * for themselves: they read no properties. None fails the install: what one
@@ -39,7 +39,7 @@
  * them.
  *
  * Diagnostics (AGENTS.md, "Diagnostics"; PRIVACY.md): every action reports
- * to Sentry's openclockinject-installer project (diagnostics.h), as
+ * to Sentry's chronotv-installer project (diagnostics.h), as
  * Warlock's custom actions do, unless DO_NOT_TRACK is set in its own
  * environment:
  * - each action as a transaction, with what it found and did, and its
@@ -69,11 +69,11 @@
 #include <msi.h>
 #include <msiquery.h>
 
-/* The installer's Sentry project, regulad/openclockinject-installer
+/* The installer's Sentry project, regulad/chronotv-installer
  * (platform native, from regulad/homelab's tofu/sentry), built in only for a
- * release (OCI_DSNS, CMakeLists.txt). A DSN only lets a client send events,
+ * release (CHRONOTV_DSNS, CMakeLists.txt). A DSN only lets a client send events,
  * so it isn't a secret. */
-#if OCI_DSNS
+#if CHRONOTV_DSNS
 #define DSN "https://74beb885dbd243f6d0c68f8c96475e96@o4506961510596608.ingest.us.sentry.io/4512545198047232"
 #else
 #define DSN ""
@@ -149,7 +149,7 @@ static void fail(MSIHANDLE install, const wchar_t *format, ...)
 	failures++;
 	say_text(install, text);
 	if (WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, sizeof(utf8), NULL, NULL) > 0)
-		oci_diagnostics_error(utf8);
+		chronotv_diagnostics_error(utf8);
 }
 
 /* Whether property is set to anything. Deferred actions see none. */
@@ -206,7 +206,7 @@ static void set_bool(sentry_value_t object, const char *key, bool value)
 
 /* The install's kind, its UI, the options chosen and what the searches
  * found, as the "install" context: none of it identifying. The clock's state
- * is the clock context's (oci_diagnostics_clock), not CheckClock's
+ * is the clock context's (chronotv_diagnostics_clock), not CheckClock's
  * properties, which the execute sequence doesn't get. */
 static void set_install_context(MSIHANDLE install)
 {
@@ -214,7 +214,7 @@ static void set_install_context(MSIHANDLE install)
 	const char *ui = install_ui(install);
 	sentry_value_t facts;
 
-	if (!oci_diagnostics_on())
+	if (!chronotv_diagnostics_on())
 		return;
 	facts = sentry_value_new_object();
 	sentry_value_set_by_key(facts, "kind", sentry_value_new_string(kind));
@@ -232,8 +232,8 @@ static void set_install_context(MSIHANDLE install)
 	set_bool(facts, "older_found", has(install, L"OLDERFOUND"));
 	set_bool(facts, "newer_found", has(install, L"NEWERFOUND"));
 	sentry_set_context("install", facts);
-	oci_diagnostics_tag("install.kind", kind);
-	oci_diagnostics_tag("install.ui", ui);
+	chronotv_diagnostics_tag("install.kind", kind);
+	chronotv_diagnostics_tag("install.ui", ui);
 }
 
 /* Starts the diagnostics for an action, keeping what isn't sent yet in the
@@ -245,37 +245,39 @@ static sentry_transaction_t *begin(MSIHANDLE install, const char *name, const ch
 	const DWORD n = GetTempPath2W(_countof(database), database);
 
 	failures = 0;
-	if (n && n < _countof(database) && wcscat_s(database, _countof(database), L"OpenClockInject-installer") == 0)
-		oci_diagnostics_start(DSN, database, NULL, NULL);
-	say(install, L"%hs: %hs", name, oci_diagnostics_state(DSN));
+	if (n && n < _countof(database) && wcscat_s(database, _countof(database), L"ChronoTV-installer") == 0)
+		chronotv_diagnostics_start(DSN, database, NULL, NULL);
+	say(install, L"%hs: %hs", name, chronotv_diagnostics_state(DSN));
 	if (!deferred)
 		set_install_context(install);
-	return oci_diagnostics_begin(name, operation);
+	return chronotv_diagnostics_begin(name, operation);
 }
 
 /* Finishes the action's transaction, an internal error if it failed at
  * something, and stops the diagnostics. */
 static void end(sentry_transaction_t *transaction, sentry_span_status_t status)
 {
-	oci_diagnostics_end(transaction,
-			    status == SENTRY_SPAN_STATUS_OK && failures ? SENTRY_SPAN_STATUS_INTERNAL_ERROR : status);
-	oci_diagnostics_stop();
+	chronotv_diagnostics_end(
+		transaction, status == SENTRY_SPAN_STATUS_OK && failures ? SENTRY_SPAN_STATUS_INTERNAL_ERROR : status);
+	chronotv_diagnostics_stop();
 }
 
 /* The state, as the plugin logs it. */
-static void say_state(MSIHANDLE install, const wchar_t *action, const struct oci_timesync_state *state, bool complete)
+static void say_state(MSIHANDLE install, const wchar_t *action, const struct chronotv_timesync_state *state,
+		      bool complete)
 {
-	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
+	char names[CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE];
 
-	oci_timesync_source_names(oci_timesync_sources(state), names);
+	chronotv_timesync_source_names(chronotv_timesync_sources(state), names);
 	say(install,
 	    L"%ls: problems 0x%x (steered %d, Windows Time running %d, automatic %d, triggered %d, polls every %lu s, "
 	    L"at most %u allowed), set by Group Policy %d, sources %hs, Type \"%ls\", NtpServer \"%ls\"; Windows Time's "
 	    L"NTP sources %ld, offset %lld us (-1 unknown); advice %hs%ls",
-	    action, oci_timesync_problems(state), state->steered, state->w32time_running, state->w32time_automatic,
-	    state->w32time_triggered, (unsigned long)state->poll_s, OCI_TIMESYNC_MAX_POLL_S, state->policy_managed,
+	    action, chronotv_timesync_problems(state), state->steered, state->w32time_running, state->w32time_automatic,
+	    state->w32time_triggered, (unsigned long)state->poll_s, CHRONOTV_TIMESYNC_MAX_POLL_S, state->policy_managed,
 	    names, state->type, state->ntp_server, (long)state->ntp_sources, (long long)state->offset_us,
-	    oci_timesync_advice_name(oci_timesync_advice(state)), complete ? L"" : L"; some settings couldn't be read");
+	    chronotv_timesync_advice_name(chronotv_timesync_advice(state)),
+	    complete ? L"" : L"; some settings couldn't be read");
 }
 
 /* Finds whether this is an x86-64 PC, and whether its processor has AVX2.
@@ -301,8 +303,8 @@ static void check_processor(MSIHANDLE install)
 	say(install, L"CheckProcessor: native machine 0x%04x, x86-64 %d, AVX2 %d", native, x64, avx2);
 	MsiSetPropertyW(install, X64_FOUND, x64 ? L"1" : L"");
 	MsiSetPropertyW(install, AVX2_FOUND, avx2 ? L"1" : L"");
-	oci_diagnostics_data(t, "x64", sentry_value_new_bool(x64));
-	oci_diagnostics_data(t, "avx2", sentry_value_new_bool(avx2));
+	chronotv_diagnostics_data(t, "x64", sentry_value_new_bool(x64));
+	chronotv_diagnostics_data(t, "avx2", sentry_value_new_bool(avx2));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
@@ -310,7 +312,7 @@ UINT __declspec(dllexport) __stdcall CheckProcessor(MSIHANDLE install)
 {
 	__try {
 		check_processor(install);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -319,9 +321,9 @@ UINT __declspec(dllexport) __stdcall CheckProcessor(MSIHANDLE install)
 static void check_clock(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "CheckClock", "msi.custom_action", false);
-	struct oci_timesync_state state;
-	const bool complete = oci_timesync_read(&state);
-	const uint32_t problems = oci_timesync_problems(&state);
+	struct chronotv_timesync_state state;
+	const bool complete = chronotv_timesync_read(&state);
+	const uint32_t problems = chronotv_timesync_problems(&state);
 
 	say_state(install, L"CheckClock", &state, complete);
 	MsiSetPropertyW(install, CLOCK_OK, problems == 0 ? L"1" : L"");
@@ -335,9 +337,9 @@ static void check_clock(MSIHANDLE install)
 	/* What ApplyClock would give a clock that fails, offered where it passes
 	 * already, as after an upgrade from a version that left Windows' own
 	 * server (Parker, 2026-12-08). */
-	MsiSetPropertyW(install, CLOUDFLARE_OFFER, oci_timesync_server_offered(&state) ? L"1" : L"");
-	oci_diagnostics_clock(&state, complete);
-	oci_diagnostics_data(t, "clock.problems", sentry_value_new_int64(problems));
+	MsiSetPropertyW(install, CLOUDFLARE_OFFER, chronotv_timesync_server_offered(&state) ? L"1" : L"");
+	chronotv_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_data(t, "clock.problems", sentry_value_new_int64(problems));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
@@ -345,7 +347,7 @@ UINT __declspec(dllexport) __stdcall CheckClock(MSIHANDLE install)
 {
 	__try {
 		check_clock(install);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -516,22 +518,22 @@ done:
 static void apply_clock(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "ApplyClock", "msi.custom_action", true);
-	struct oci_timesync_state state;
-	bool complete = oci_timesync_read(&state);
-	const uint32_t before = oci_timesync_problems(&state);
+	struct chronotv_timesync_state state;
+	bool complete = chronotv_timesync_read(&state);
+	const uint32_t before = chronotv_timesync_problems(&state);
 
 	say_state(install, L"ApplyClock, before", &state, complete);
-	oci_diagnostics_clock(&state, complete);
-	oci_diagnostics_data(t, "clock.problems_before", sentry_value_new_int64(before));
+	chronotv_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_data(t, "clock.problems_before", sentry_value_new_int64(before));
 	if (before == 0) {
 		say(install, L"ApplyClock: the clock passes the check already, so nothing is changed");
-		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: the clock passes"));
+		chronotv_diagnostics_data(t, "changed", sentry_value_new_string("nothing: the clock passes"));
 		end(t, SENTRY_SPAN_STATUS_OK);
 		return;
 	}
 	if (state.policy_managed) {
 		say(install, L"ApplyClock: Group Policy manages Windows Time, so nothing is changed");
-		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: Group Policy manages it"));
+		chronotv_diagnostics_data(t, "changed", sentry_value_new_string("nothing: Group Policy manages it"));
 		end(t, SENTRY_SPAN_STATUS_OK);
 		return;
 	}
@@ -540,8 +542,8 @@ static void apply_clock(MSIHANDLE install)
 	 * service, as Parker decided (2026-12-08): nearer, so its round trip, by
 	 * half of which an offset can be off, is shorter. An organization's
 	 * server stays, and so does Type. */
-	if (oci_timesync_server_replaceable(&state))
-		set_string(install, PARAMETERS_KEY, L"NtpServer", OCI_TIMESYNC_SERVER);
+	if (chronotv_timesync_server_replaceable(&state))
+		set_string(install, PARAMETERS_KEY, L"NtpServer", CHRONOTV_TIMESYNC_SERVER);
 	else
 		say(install, L"ApplyClock: NtpServer names an organization's server, or isn't used, so it stays");
 
@@ -558,12 +560,13 @@ static void apply_clock(MSIHANDLE install)
 
 	keep_running(install, state.w32time_triggered);
 
-	complete = oci_timesync_read(&state);
+	complete = chronotv_timesync_read(&state);
 	say_state(install, L"ApplyClock, after", &state, complete);
-	oci_diagnostics_clock(&state, complete);
-	oci_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
+	chronotv_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
 	/* Windows Time may not have synced yet: not a failure. */
-	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	chronotv_diagnostics_data(t, "clock.problems_after",
+				  sentry_value_new_int64(chronotv_timesync_problems(&state)));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
@@ -571,7 +574,7 @@ UINT __declspec(dllexport) __stdcall ApplyClock(MSIHANDLE install)
 {
 	__try {
 		apply_clock(install);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -596,32 +599,33 @@ static void restart(MSIHANDLE install)
 }
 
 /* Cloudflare's time server where the clock passes the check already, but
- * Windows Time doesn't use it, and could (oci_timesync_server_offered): what
+ * Windows Time doesn't use it, and could (chronotv_timesync_server_offered): what
  * ApplyClock gives a clock that fails, for an upgrade from a version that
  * left Windows' own server, as Parker asked (2026-12-08). It checks the
  * offer again, since a silent install never ran CheckClock. */
 static void apply_server(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "ApplyServer", "msi.custom_action", true);
-	struct oci_timesync_state state;
-	bool complete = oci_timesync_read(&state);
+	struct chronotv_timesync_state state;
+	bool complete = chronotv_timesync_read(&state);
 
 	say_state(install, L"ApplyServer, before", &state, complete);
-	if (!oci_timesync_server_offered(&state)) {
+	if (!chronotv_timesync_server_offered(&state)) {
 		say(install, L"ApplyServer: Cloudflare's server isn't offered here, so nothing is changed");
-		oci_diagnostics_data(t, "changed", sentry_value_new_string("nothing: not offered"));
+		chronotv_diagnostics_data(t, "changed", sentry_value_new_string("nothing: not offered"));
 		end(t, SENTRY_SPAN_STATUS_OK);
 		return;
 	}
-	if (set_string(install, PARAMETERS_KEY, L"NtpServer", OCI_TIMESYNC_SERVER))
+	if (set_string(install, PARAMETERS_KEY, L"NtpServer", CHRONOTV_TIMESYNC_SERVER))
 		restart(install);
 
-	complete = oci_timesync_read(&state);
+	complete = chronotv_timesync_read(&state);
 	say_state(install, L"ApplyServer, after", &state, complete);
-	oci_diagnostics_clock(&state, complete);
-	oci_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
+	chronotv_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_data(t, "changed", sentry_value_new_string("applied"));
 	/* Windows Time may not have synced from it yet: not a failure. */
-	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	chronotv_diagnostics_data(t, "clock.problems_after",
+				  sentry_value_new_int64(chronotv_timesync_problems(&state)));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
@@ -629,7 +633,7 @@ UINT __declspec(dllexport) __stdcall ApplyServer(MSIHANDLE install)
 {
 	__try {
 		apply_server(install);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -638,13 +642,14 @@ UINT __declspec(dllexport) __stdcall ApplyServer(MSIHANDLE install)
 static void reset_clock(MSIHANDLE install)
 {
 	sentry_transaction_t *t = begin(install, "ResetClock", "msi.custom_action", true);
-	struct oci_timesync_state state;
-	bool complete = oci_timesync_read(&state);
+	struct chronotv_timesync_state state;
+	bool complete = chronotv_timesync_read(&state);
 	SC_HANDLE manager;
 	SC_HANDLE service;
 
 	say_state(install, L"ResetClock, before", &state, complete);
-	oci_diagnostics_data(t, "clock.problems_before", sentry_value_new_int64(oci_timesync_problems(&state)));
+	chronotv_diagnostics_data(t, "clock.problems_before",
+				  sentry_value_new_int64(chronotv_timesync_problems(&state)));
 
 	/* Microsoft's reset: stop it, unregister and register it, start it. */
 	manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
@@ -670,10 +675,11 @@ static void reset_clock(MSIHANDLE install)
 	if (manager)
 		CloseServiceHandle(manager);
 
-	complete = oci_timesync_read(&state);
+	complete = chronotv_timesync_read(&state);
 	say_state(install, L"ResetClock, after", &state, complete);
-	oci_diagnostics_clock(&state, complete);
-	oci_diagnostics_data(t, "clock.problems_after", sentry_value_new_int64(oci_timesync_problems(&state)));
+	chronotv_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_data(t, "clock.problems_after",
+				  sentry_value_new_int64(chronotv_timesync_problems(&state)));
 	end(t, SENTRY_SPAN_STATUS_OK);
 }
 
@@ -681,7 +687,7 @@ UINT __declspec(dllexport) __stdcall ResetClock(MSIHANDLE install)
 {
 	__try {
 		reset_clock(install);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -725,21 +731,21 @@ static void ended(MSIHANDLE install, const char *outcome, sentry_span_status_t s
 {
 	const char *kind = install_kind(install);
 	sentry_transaction_t *t = begin(install, kind, "msi.install", false);
-	struct oci_timesync_state state;
-	const bool complete = oci_timesync_read(&state);
+	struct chronotv_timesync_state state;
+	const bool complete = chronotv_timesync_read(&state);
 	char refused[96];
 	char text[160];
 
-	oci_diagnostics_clock(&state, complete);
+	chronotv_diagnostics_clock(&state, complete);
 	refusals(install, refused, sizeof(refused));
 	if (status == SENTRY_SPAN_STATUS_INTERNAL_ERROR && strcmp(refused, "none") != 0)
 		status = SENTRY_SPAN_STATUS_FAILED_PRECONDITION;
 	say(install, L"the %hs %hs; refused for: %hs", kind, outcome, refused);
-	oci_diagnostics_data(t, "outcome", sentry_value_new_string(outcome));
-	oci_diagnostics_data(t, "refused", sentry_value_new_string(refused));
+	chronotv_diagnostics_data(t, "outcome", sentry_value_new_string(outcome));
+	chronotv_diagnostics_data(t, "refused", sentry_value_new_string(refused));
 	if (status == SENTRY_SPAN_STATUS_INTERNAL_ERROR) {
 		snprintf(text, sizeof(text), "the %s failed; refused for: %s", kind, refused);
-		oci_diagnostics_error(text);
+		chronotv_diagnostics_error(text);
 	}
 	end(t, status);
 }
@@ -749,7 +755,7 @@ UINT __declspec(dllexport) __stdcall Finished(MSIHANDLE install)
 {
 	__try {
 		ended(install, "finished", SENTRY_SPAN_STATUS_OK);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -760,7 +766,7 @@ UINT __declspec(dllexport) __stdcall Failed(MSIHANDLE install)
 {
 	__try {
 		ended(install, "failed", SENTRY_SPAN_STATUS_INTERNAL_ERROR);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }
@@ -771,7 +777,7 @@ UINT __declspec(dllexport) __stdcall Cancelled(MSIHANDLE install)
 {
 	__try {
 		ended(install, "cancelled", SENTRY_SPAN_STATUS_CANCELLED);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	return ERROR_SUCCESS;
 }

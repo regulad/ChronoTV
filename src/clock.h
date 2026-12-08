@@ -17,13 +17,13 @@ extern "C" {
  * UTC reading are at most this far apart, so that the offset is good to half
  * of it. Typically they are a few hundred nanoseconds apart; a wider bracket
  * means the thread was preempted between them. */
-#define OCI_CLOCK_MAX_BRACKET_NS 20000
+#define CHRONOTV_CLOCK_MAX_BRACKET_NS 20000
 
 /* Reads UTC between two readings of os_gettime_ns(), a few times, and sets
  * offset_ns to UTC - os_gettime_ns() at the midpoint of the narrowest
  * bracket. Returns false, leaving offset_ns as it was, if no bracket was
  * narrow enough. */
-bool oci_clock_offset(int64_t *offset_ns);
+bool chronotv_clock_offset(int64_t *offset_ns);
 
 #ifdef __cplusplus
 }

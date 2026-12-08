@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! openclockinject-msi: builds OpenClockInject's Windows Installer package,
-//! for winget as `Regulad.OpenClockInject`, as Warlock's and Koala's are
+//! chronotv-msi: builds ChronoTV's Windows Installer package,
+//! for winget as `Regulad.ChronoTV.OBS`, as Warlock's and Koala's are
 //! built: with Windows' own tools only, the Windows Installer API (`msi.dll`)
 //! writing the database and `makecab` packing the files, through
 //! `fe-msi-kit`.
@@ -12,13 +12,13 @@
 //! ```
 //!
 //! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
-//! `installer/target/msi/OpenClockInject-<version>-x64.msi`, the version the
+//! `installer/target/msi/ChronoTV.OBS-<version>-x64.msi`, the version the
 //! plugin's own (`buildspec.json`, which CMake writes into the DLL). It
 //! installs, for every user of the computer, into
-//! `C:\ProgramData\obs-studio\plugins\openclockinject`, where OBS loads
+//! `C:\ProgramData\obs-studio\plugins\chronotv`, where OBS loads
 //! plugins from for all its users, in the layout OBS reads there and the
 //! plugin template installs (`bin\64bit`, `data`):
-//! - `openclockinject.dll`, the plugin, and its text (`data\locale`);
+//! - `chronotv.dll`, the plugin, and its text (`data\locale`);
 //! - the license, `LICENSE.md`;
 //! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
 //!   winget's manifests link as of the release's tag;
@@ -71,27 +71,30 @@ use fe_msi_kit::{
     product_version, runtime_min, s, schema, sequence, with_sizes,
 };
 
-// GUIDs that never change. Generated once with PowerShell 7.6.10's
-// `[guid]::NewGuid()` on 2026-12-04, while writing this builder.
-// - The upgrade code ties every version of OpenClockInject together:
-//   Windows Installer finds an installed one to replace by it.
+// GUIDs that never change, each generated with PowerShell 7.6.10's
+// `[guid]::NewGuid()`.
+// - The upgrade code ties every version together, OpenClockInject's, as
+//   ChronoTV was named until 0.1.3, included: Windows Installer finds an
+//   installed one to replace by it. Generated 2026-12-04, while writing this
+//   builder.
 // - A component's GUID is how Windows Installer counts that component
-//   across versions and products, so each stays with its key file for good.
-//   A new file that isn't one of these goes in a new component with a new
-//   GUID, generated the same way and noted here.
+//   across versions and products, so each stays with its key file's path
+//   for good. A new file that isn't one of these goes in a new component
+//   with a new GUID, generated the same way and noted here. All five were
+//   generated again on 2026-12-08, when the rename moved every key file from
+//   `plugins\openclockinject` to `plugins\chronotv`.
 // The product code and package code are new for every build (`new_guid`).
 const UPGRADE_CODE: &str = "{0DA830C2-3DA3-4F26-9745-2BC42233EDFB}";
-/// Key file `openclockinject.dll`.
-const COMPONENT_PLUGIN: &str = "{0A9688F3-A691-46CA-BA9B-0D7C50FD0C59}";
+/// Key file `chronotv.dll`.
+const COMPONENT_PLUGIN: &str = "{B9B98F8A-A008-474A-883F-CC0DFB5C2F45}";
 /// Key file `en-US.ini`; with the plugin's other locales, if it gets any.
-const COMPONENT_LOCALE: &str = "{A84A3B2C-F18C-4F24-A0A4-74E6721D565E}";
+const COMPONENT_LOCALE: &str = "{0B69E89F-E6B6-4A9F-B4F5-C1BD0C2B4FCC}";
 /// Key file `LICENSE.md`.
-const COMPONENT_LICENSE: &str = "{EBCB7B39-62DF-4F6A-8A25-8407FAC11A6C}";
-/// Key file `PRIVACY.md`. Generated 2026-12-04, as above.
-const COMPONENT_PRIVACY: &str = "{E308CEE8-ECCD-40BD-B43B-BA1355E1469C}";
-/// Key file `THIRD-PARTY-NOTICES.txt` ([`notices`]). Generated 2026-12-05,
-/// as above.
-const COMPONENT_NOTICES: &str = "{01DD6974-B620-46F4-8591-B8124FA883FD}";
+const COMPONENT_LICENSE: &str = "{303AC801-FCF3-4F2E-88BC-65E5FFECA74D}";
+/// Key file `PRIVACY.md`.
+const COMPONENT_PRIVACY: &str = "{F4B5ED85-7360-412A-88DB-54575BF8575E}";
+/// Key file `THIRD-PARTY-NOTICES.txt` ([`notices`]).
+const COMPONENT_NOTICES: &str = "{39865D26-468C-4CD2-A3D6-6969D78E8285}";
 
 /// The least OBS: 31.0.0, the first with the APIs the plugin is built on
 /// (AGENTS.md, "Scope").
@@ -121,7 +124,7 @@ pub const CLOCK_OK: &str = "CLOCKOK";
 /// Set by `CheckClock` when Group Policy manages Windows Time.
 pub const CLOCK_POLICY: &str = "CLOCKPOLICY";
 /// Set by `CheckClock` where the clock passes but Windows Time could use
-/// Cloudflare's server and doesn't (`oci_timesync_server_offered`).
+/// Cloudflare's server and doesn't (`chronotv_timesync_server_offered`).
 pub const CLOUDFLARE_OFFER: &str = "CLOUDFLAREOFFER";
 /// "Use Cloudflare's time server", the offer's checkbox, ticked by default.
 pub const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
@@ -130,16 +133,16 @@ pub const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
 /// search sets and its `short|long` name.
 const RUNTIME_DLLS: [(&str, &str); 1] = [("VCRUNTIME140", "VCRT140.DLL|vcruntime140.dll")];
 /// The property recording the least runtime version, for `winget`.
-const RUNTIME_MIN_PROPERTY: &str = "OciVcRuntimeMin";
+const RUNTIME_MIN_PROPERTY: &str = "ChronoTVVcRuntimeMin";
 
 /// As the winget package's publisher, as Warlock's and Koala's.
 const MANUFACTURER: &str = "Regulad";
-const PACKAGE: &str = "Regulad.OpenClockInject";
-const REPOSITORY: &str = "https://github.com/regulad/OpenClockInject";
+const PACKAGE: &str = "Regulad.ChronoTV.OBS";
+const REPOSITORY: &str = "https://github.com/regulad/ChronoTV";
 const DESCRIPTION: &str = "Stamps every video frame OBS Studio streams with the time OBS rendered it";
-const CABINET: &str = "openclockinject.cab";
+const CABINET: &str = "chronotv.cab";
 /// The custom actions' DLL, in the Binary table.
-const CUSTOM_ACTIONS: &str = "OciCustomActions";
+const CUSTOM_ACTIONS: &str = "ChronoTVCustomActions";
 /// How setup ended, for the diagnostics (`src/msi-ca.c`): the custom
 /// actions' entry points, which `ui` names too.
 pub const FINISHED: &str = "Finished";
@@ -213,7 +216,7 @@ fn tables(
         (RUNTIME_MIN_PROPERTY, runtime_min),
         ("ProductCode", product_code),
         ("UpgradeCode", UPGRADE_CODE),
-        ("ProductName", "OpenClockInject"),
+        ("ProductName", "ChronoTV for OBS"),
         ("ProductVersion", version),
         ("Manufacturer", MANUFACTURER),
         ("ProductLanguage", "1033"),
@@ -233,14 +236,14 @@ fn tables(
     }
     all.push(property);
 
-    // C:\ProgramData\obs-studio\plugins\openclockinject, and the template's
+    // C:\ProgramData\obs-studio\plugins\chronotv, and the template's
     // layout under it. Short names only count where long names don't.
     let mut directory = schema::directory();
     for (dir, parent, name) in [
         ("CommonAppDataFolder", "TARGETDIR", "."),
         ("ObsStudio", "CommonAppDataFolder", "OBSSTUDI|obs-studio"),
         ("ObsPlugins", "ObsStudio", "plugins"),
-        ("PLUGINDIR", "ObsPlugins", "OCI|openclockinject"),
+        ("PLUGINDIR", "ObsPlugins", "CHRONOTV|chronotv"),
         ("Bin", "PLUGINDIR", "bin"),
         ("Bin64", "Bin", "64bit"),
         ("Data", "PLUGINDIR", "data"),
@@ -253,7 +256,7 @@ fn tables(
 
     let mut component = schema::component();
     let components = [
-        ("Plugin", COMPONENT_PLUGIN, "Bin64", "openclockinject.dll"),
+        ("Plugin", COMPONENT_PLUGIN, "Bin64", "chronotv.dll"),
         ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
         ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
         ("Privacy", COMPONENT_PRIVACY, "PLUGINDIR", "PRIVACY.md"),
@@ -265,12 +268,12 @@ fn tables(
     all.push(component);
 
     let mut feature = schema::feature();
-    feature.row(vec![s("OpenClockInject"), None, s("OpenClockInject"), s(DESCRIPTION), n(1), n(1), None, n(0)]);
+    feature.row(vec![s("ChronoTV"), None, s("ChronoTV for OBS"), s(DESCRIPTION), n(1), n(1), None, n(0)]);
     all.push(feature);
 
     let mut feature_components = schema::feature_components();
     for (name, ..) in components {
-        feature_components.row(vec![s("OpenClockInject"), s(name)]);
+        feature_components.row(vec![s("ChronoTV"), s(name)]);
     }
     all.push(feature_components);
 
@@ -327,26 +330,26 @@ fn tables(
     );
     all.extend(search.into_tables());
 
-    let (runtime_found, runtime_missing) = runtime.launch_condition("OpenClockInject");
+    let (runtime_found, runtime_missing) = runtime.launch_condition("ChronoTV");
     let mut launch = schema::launch_condition();
     launch
-        .row(vec![s("VersionNT64"), s("OpenClockInject needs 64-bit Windows.")])
-        .row(vec![s("NOT NEWERFOUND"), s("A newer version of OpenClockInject is already installed.")])
+        .row(vec![s("VersionNT64"), s("ChronoTV needs 64-bit Windows.")])
+        .row(vec![s("NOT NEWERFOUND"), s("A newer version of ChronoTV is already installed.")])
         .row(vec![s(&runtime_found), s(&runtime_missing)])
         // These aren't needed to repair or remove it. Only one is about the
         // processor: on an Arm PC, the first, whatever its emulation offers.
         .row(vec![
             s(&format!("Installed OR {X64_FOUND}")),
-            s("OpenClockInject needs a PC with an x86-64 (Intel or AMD) processor, and this one has an Arm processor."),
+            s("ChronoTV needs a PC with an x86-64 (Intel or AMD) processor, and this one has an Arm processor."),
         ])
         .row(vec![
             s(&format!("Installed OR {AVX2_FOUND} OR NOT {X64_FOUND}")),
-            s("OpenClockInject needs a processor with AVX2, and this one doesn't have it."),
+            s("ChronoTV needs a processor with AVX2, and this one doesn't have it."),
         ])
         .row(vec![
             s(&format!("Installed OR {OBS_FOUND}")),
             s(&format!(
-                "OpenClockInject needs OBS Studio {OBS_MIN} or later. Install it first (winget install \
+                "ChronoTV needs OBS Studio {OBS_MIN} or later. Install it first (winget install \
                  {OBS_PACKAGE}, or https://obsproject.com), then run this again."
             )),
         ]);
@@ -467,8 +470,8 @@ fn version_of(plugin: &Path) -> Result<String> {
 }
 
 fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
-    let plugin = built.join("openclockinject.dll");
-    let custom_actions = built.join("openclockinject-msi-ca.dll");
+    let plugin = built.join("chronotv.dll");
+    let custom_actions = built.join("chronotv-msi-ca.dll");
     let version = version_of(&plugin)?;
     let notices = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(notices::FILE);
     std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
@@ -476,7 +479,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     // The File key, the component, the `short|long` name, the source, and
     // whether it's vital.
     let mut payload = vec![
-        ("openclockinject.dll".to_string(), "Plugin", "OCI.DLL|openclockinject.dll".to_string(), plugin.clone(), true),
+        ("chronotv.dll".to_string(), "Plugin", "CHRONOTV.DLL|chronotv.dll".to_string(), plugin.clone(), true),
         ("LICENSE.md".into(), "License", "LICENSE.MD|LICENSE.md".into(), root.join("LICENSE.md"), false),
         ("PRIVACY.md".into(), "Privacy", "PRIVACY.MD|PRIVACY.md".into(), root.join("PRIVACY.md"), false),
         (file_key(notices::FILE), "Notices", format!("NOTICES.TXT|{}", notices::FILE), notices, false),
@@ -496,10 +499,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let license = license::page(root)?;
     let privacy = license::privacy(root)?;
     let out = out.unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("msi")
-            .join(format!("OpenClockInject-{version}-x64.msi"))
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("msi").join(format!("ChronoTV.OBS-{version}-x64.msi"))
     });
     // Absolute: Windows Installer's import refuses a relative path (161).
     let out = std::path::absolute(out)?;
@@ -514,18 +514,18 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     db.cabinet(CABINET, &files)?;
     db.binary(CUSTOM_ACTIONS, &custom_actions)?;
     db.summary(&Summary {
-        subject: "OpenClockInject",
+        subject: "ChronoTV for OBS",
         author: MANUFACTURER,
         keywords: "Installer, OBS Studio, plugin, timestamps",
-        comments: "This installer database contains the logic and data required to install OpenClockInject.",
+        comments: "This installer database contains the logic and data required to install ChronoTV for OBS.",
         // x64, English.
         template: "x64;1033",
         package_code: &package_code,
-        application: "openclockinject-msi (Windows Installer API)",
+        application: "chronotv-msi (Windows Installer API)",
     })?;
     db.commit()?;
     println!(
-        "{} (OpenClockInject {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later)",
+        "{} (ChronoTV for OBS {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later)",
         out.display()
     );
     Ok(())
@@ -542,8 +542,8 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     let dependencies = [runtime.dependency(), Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
     let manifest = Manifest {
         package: PACKAGE,
-        name: "OpenClockInject",
-        generator: "openclockinject-msi",
+        name: "ChronoTV for OBS",
+        generator: "chronotv-msi",
         license: "AGPL-3.0-or-later",
         short_description: DESCRIPTION,
         // The privacy policy as of this version's tag, as Warlock's: build.yml
@@ -564,8 +564,8 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-const USAGE: &str = "usage: openclockinject-msi [--build-dir DIR] [--config NAME] [--out PATH]\n       \
-                     openclockinject-msi winget MSI --installer-url URL [--out DIR]";
+const USAGE: &str = "usage: chronotv-msi [--build-dir DIR] [--config NAME] [--out PATH]\n       \
+                     chronotv-msi winget MSI --installer-url URL [--out DIR]";
 
 fn main() -> Result<()> {
     let root = root();

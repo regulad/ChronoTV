@@ -1,6 +1,6 @@
 [package]
-name = "openclockinject-msi"
-description = "Builds OpenClockInject's MSI with Windows' own Windows Installer API and makecab, on fe-msi-kit"
+name = "chronotv-msi"
+description = "Builds ChronoTV's MSI with Windows' own Windows Installer API and makecab, on fe-msi-kit"
 # The builder's own version, which nothing reads: the package's is the
 # plugin's (buildspec.json), read from the plugin DLL (`main.rs`).
 version = "0.0.0"

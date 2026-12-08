@@ -1,9 +1,34 @@
-# Agent notes for `regulad/OpenClockInject`
+# Agent notes for `regulad/ChronoTV`
 
-OpenClockInject is an OBS Studio plugin. It stamps every video frame that OBS
+ChronoTV is an OBS Studio plugin. It stamps every video frame that OBS
 streams with the wall-clock time at which OBS rendered it, inside the H.264
 or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
 stamps to line up streams from separate OBS machines.
+
+## Name
+
+- It was OpenClockInject until 0.1.3, and Parker renamed it ChronoTV
+  (2026-12-08): OCI, its short form, clashed with Oracle Cloud
+  Infrastructure and the Open Container Initiative, and the name had to
+  outgrow clocks, as the project is to put a timestamp source in the stream
+  too.
+- **ChronoTV is the brand, with no short form:** CTV, CMTV and OBC each
+  name something else already. Code uses `chronotv_` and `CHRONOTV_` as
+  its prefix.
+- **The product is `ChronoTV for OBS`** where it's named as a title: the
+  MSI's product name, the README's and privacy policy's titles, the
+  release's title and the winget package's name. OBS's Forum Resource and
+  IP Policy (last edited 2026-07-29) forbids OBS's name as part of a
+  plugin's, as in `OBS CoolPlugin`, and allows `CoolPlugin for OBS` at its
+  discretion, for any plugin, not only those on its forum. The suffix
+  leaves room for a port to another program, such as vMix, alongside it.
+- **The winget package is `Regulad.ChronoTV.OBS`, and the MSI
+  `ChronoTV.OBS-<version>-x64.msi`,** to match it, without the product
+  name's `for`.
+- The MSI keeps OpenClockInject's upgrade code, so it replaces an
+  installed OpenClockInject, whose folder, `plugins\openclockinject`, goes
+  with it. The plugin's own Sentry database moves with its module name, to
+  `plugin_config\chronotv`, and the old one is left behind.
 
 ## Scope
 
@@ -134,7 +159,7 @@ a breaking change (see [Versioning](#versioning)).
 - The check (`src/timesync.c`) passes a computer when something steers its
   clock now, and, if that's `w32time`, the service starts with Windows, has
   no start triggers, and polls at least every 1024 s
-  (`OCI_TIMESYNC_MAX_POLL_S`). A clock that another time client steers,
+  (`CHRONOTV_TIMESYNC_MAX_POLL_S`). A clock that another time client steers,
   with `w32time` stopped, passes: that client's settings aren't ours to
   judge.
   - "Steers" is `GetSystemTimeAdjustmentPrecise()` reporting time
@@ -214,10 +239,10 @@ a breaking change (see [Versioning](#versioning)).
     doesn't exercise NTP.
 <!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
 - `ApplyClock` points Windows Time at Cloudflare's server,
-  `time.cloudflare.com,0x9` (`OCI_TIMESYNC_SERVER`), as Parker decided
+  `time.cloudflare.com,0x9` (`CHRONOTV_TIMESYNC_SERVER`), as Parker decided
   (2026-12-08), where Windows Time takes the time from `NtpServer` alone
   (`Type` `NTP`) and `NtpServer` names only public services, or nothing
-  (`oci_timesync_server_replaceable()`). An organization's server stays,
+  (`chronotv_timesync_server_replaceable()`). An organization's server stays,
   alone or among public ones, as Group Policy's settings do, and so do the
   domain hierarchy (`NT5DS`, `AllSync`) and `Type`. The Clock page says so.
   - Up to 0.1.3 it left `NtpServer` alone: on 2026-12-04, `time.windows.com`
@@ -242,7 +267,7 @@ a breaking change (see [Versioning](#versioning)).
     checkbox, `Use Cloudflare's time server` (`USECLOUDFLARE`), ticked by
     default. It shows wherever the clock passes, Windows Time keeps it,
     Group Policy doesn't set it, and `NtpServer` is replaceable but isn't
-    Cloudflare's alone (`oci_timesync_server_offered()`, by which
+    Cloudflare's alone (`chronotv_timesync_server_offered()`, by which
     `CheckClock` sets `CLOUDFLAREOFFER`). `ApplyServer`, after `ApplyClock`, sets it
     and restarts Windows Time, at install or upgrade (`NOT Installed`), not
     at repair, whose page doesn't offer it. It checks the offer again for
@@ -250,7 +275,7 @@ a breaking change (see [Versioning](#versioning)).
     the default too, as it does `FIXCLOCK`'s; `USECLOUDFLARE=""` opts out.
 - The plugin names where the time comes from, so that a computer
   on an organization's time server shows up as one when troubleshooting
-  (`oci_timesync_sources()`).
+  (`chronotv_timesync_sources()`).
   <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
   Parker named the public services that count:
   - Microsoft, `time.windows.com`, Windows' default;
@@ -270,7 +295,7 @@ a breaking change (see [Versioning](#versioning)).
   another client steers with `w32time` stopped, the source is
   `third-party`, and not judged.
 - The OBS log shows `NtpServer` as it is. Diagnostics get it through
-  `oci_timesync_ntp_server_redacted()`, as Parker decided: a public
+  `chronotv_timesync_ntp_server_redacted()`, as Parker decided: a public
   service's peer by name, and `other` in place of anything else, so that an
   organization's server names and addresses stay on its computers. The
   public names are rebuilt from what matched, lowercase and with their
@@ -283,7 +308,7 @@ a breaking change (see [Versioning](#versioning)).
 - The plugin only reads. When OBS has loaded
   (`OBS_FRONTEND_EVENT_FINISHED_LOADING`), it logs the state, and if the
   check fails it shows a dialog over OBS's window that says what the
-  computer needs (`oci_timesync_advice()`, `src/timesync-warning.c`), as
+  computer needs (`chronotv_timesync_advice()`, `src/timesync-warning.c`), as
   Parker asked (2026-12-06):
   - Windows Time's settings: the installer's Repair, or IT where Group
     Policy sets them;
@@ -324,7 +349,7 @@ a breaking change (see [Versioning](#versioning)).
   (`Computed Time Offset`), plus or minus half of its last round trip to its
   time server (`NTP Roundtrip Delay`), as `1234.0us +/- 8.2ms`, with a `μ`
   for the `u` and a plus-minus sign for the `+/-`
-  (`oci_timesync_figures()`). The offset is in microseconds, and half the
+  (`chronotv_timesync_figures()`). The offset is in microseconds, and half the
   round trip in milliseconds, the unit a round trip is measured in, as
   `ping` gives it, as Parker asked (2026-12-08); both were in microseconds
   at first. Half the round trip is as far as an uneven network path can
@@ -333,7 +358,7 @@ a breaking change (see [Versioning](#versioning)).
   "Time accuracy improvements for Windows Server 2016," Network
   considerations). No name goes before the figures, by Parker's format;
   their tooltip (`ClockStatus.Tooltip`) says what they are.
-- Its color is the reading's level (`oci_timesync_level()`), against a frame
+- Its color is the reading's level (`chronotv_timesync_level()`), against a frame
   of the video OBS renders, whose frame rate is read with each reading, as
   Parker agreed (2026-12-08):
   - green, when the offset plus half the round trip is under half a frame,
@@ -364,7 +389,7 @@ a breaking change (see [Versioning](#versioning)).
 - `src/clock-status.c` reads the clock every second (`PERIOD_MS`), on a
   thread of its own rather than the check's task queue, which waits on
   Windows Time for up to 10 s at a time while OBS starts. It keeps Windows
-  Time's counters open between readings (`oci_timesync_counters_open()`),
+  Time's counters open between readings (`chronotv_timesync_counters_open()`),
   and opens them again whenever Windows Time has stopped or has none to
   give: a reading took 1.09 ms with them open, against 343 ms for one that
   opens them (`timesync-probe`, Parker's machine, 2026-12-08). Each reading
@@ -457,37 +482,37 @@ a breaking change (see [Versioning](#versioning)).
 - **What and where:** crash reports and diagnostics go to Sentry, through
   its SDK for C, sentry-native (`third_party/sentry-native`, a submodule at
   0.17.7, MIT), as Warlock's do. The plugin reports to the
-  `openclockinject` project, the installer's custom actions to
-  `openclockinject-installer`, both from regulad/homelab's `tofu/sentry`,
+  `chronotv` project, the installer's custom actions to
+  `chronotv-installer`, both from regulad/homelab's `tofu/sentry`,
   which stores no IP addresses. `PRIVACY.md` says what's sent, and a change
   to what's sent changes it, with its effective date. `src/diagnostics.c`
   is the only code that calls the SDK, apart from the contexts the custom
   actions set.
 - **Only a release sends anything.** The DSNs are built in for a tag's build
   on GitHub (`GITHUB_REF_TYPE` is `tag`) and for a trial
-  (`-DOCI_DIAGNOSTICS=ON`), as in Warlock. Without them, link-time code
+  (`-DCHRONOTV_DIAGNOSTICS=ON`), as in Warlock. Without them, link-time code
   generation drops the SDK: the plugin was 128,512 bytes without and
   220,672 with, and imported WinHTTP only with (2026-12-05). The release is
-  `openclockinject@<version>`, with `+<commit>` (12 characters) for any
+  `chronotv@<version>`, with `+<commit>` (12 characters) for any
   build but a tag's, and the environment `production` for a tag's build,
   `development` for any other.
 - **Nothing that identifies anyone:** a fixed user, `anonymous`, set before
   the session starts, so that sentry-native never sends the installation ID
   it keeps in its database; module paths cut to file names (`before_send`);
-  Windows Time's server through `oci_timesync_ntp_server_redacted()`; and
+  Windows Time's server through `chronotv_timesync_ntp_server_redacted()`; and
   `DO_NOT_TRACK`, which counts when set to anything but empty, `0` or
   `false`.
-- **Crashes only in OpenClockInject's own code.** Each entry point (the
+- **Crashes only in ChronoTV's own code.** Each entry point (the
   packet callback, the frontend's events, the module's load and unload, each
   custom action) runs its body under
-  `__try`/`__except (oci_diagnostics_crashed(...))`. The filter reports the
+  `__try`/`__except (chronotv_diagnostics_crashed(...))`. The filter reports the
   crash through `sentry_handle_exception()` and returns
   `EXCEPTION_CONTINUE_SEARCH`, so OBS's own crash handler still runs. It
   skips breakpoints, single steps, C++ exceptions and stack overflows. The
   warnings' `MessageBoxW` (`src/dialog.c`) stays outside its guard: its
   modal loop runs OBS's windows, whose crashes aren't ours. A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
-  `OpenClockInject-installer` in the installer's temporary folder) and sent
+  `ChronoTV-installer` in the installer's temporary folder) and sent
   at the next start.
 - **The SDK's in-process backend takes over the process** as it starts
   (`startup_inproc_backend` in
@@ -495,11 +520,11 @@ a breaking change (see [Versioning](#versioning)).
   without ever calling the one it replaced, the error mode
   (`SEM_FAILCRITICALERRORS`), and the C runtime's SIGABRT handler. In OBS
   and in Windows Installer's custom-action server, those are the host's, so
-  `oci_diagnostics_start()` puts all three back right after `sentry_init()`,
+  `chronotv_diagnostics_start()` puts all three back right after `sentry_init()`,
   with a stand-in filter in between so that there's never none, and SIGABRT
   again around `sentry_close()`. `test/diagnostics.c` checks them. Updating
   sentry-native means reading `startup_inproc_backend` again.
-- **Built twice,** as each DLL that links it is built (`_oci_sentry_native`
+- **Built twice,** as each DLL that links it is built (`_chronotv_sentry_native`
   in `CMakeLists.txt`, through `ExternalProject`): the plugin's with the C
   runtime's DLL and `/arch:AVX2`, the custom actions' with the runtime
   linked in and without AVX2. Only the in-process backend and WinHTTP, so
@@ -587,17 +612,17 @@ a breaking change (see [Versioning](#versioning)).
   but for `status-bar.cpp`, in C++ since Qt is.
   `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
   the status byte and the `time_code`) don't use libobs. They build as a
-  static library, `openclockinject-bitstream`, which the plugin and the
+  static library, `chronotv-bitstream`, which the plugin and the
   tests link. Neither does the clock check, `timesync.c`, which builds as
-  `openclockinject-timesync` for the plugin and the tests, nor do the
+  `chronotv-timesync` for the plugin and the tests, nor do the
   diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
-  build as `openclockinject-diagnostics`. `clock.c` pairs the clocks,
+  build as `chronotv-diagnostics`. `clock.c` pairs the clocks,
   `timesync-warning.c` reports the check in OBS, `clock-status.c` reads
   the clock for the status bar and `status-bar.cpp` shows it there (see
   [The status bar](#the-status-bar)), `dialog.c` shows the plugin's
   warnings over OBS's window, and `plugin-main.c` hooks the stream output.
 - `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
-  `openclockinject-msi-ca`. Windows Installer loads it as OpenClockInject
+  `chronotv-msi-ca`. Windows Installer loads it as ChronoTV
   is removed too, when the Visual C++ runtime may be gone, so it links the
   C runtime in, and compiles `timesync.c` and `diagnostics.c` in with it,
   with a build of sentry-native of its own.
@@ -627,7 +652,7 @@ a breaking change (see [Versioning](#versioning)).
   the computer it runs on, and what the status bar would show there. `diagnostics.c` runs the diagnostics through
   sentry-native with its own transport, which keeps what would be sent, and checks
   that the host's handlers stay, that a crash is reported, and that nothing
-  identifying leaves; `OCI_SHOW_DIAGNOSTICS=1` prints what it kept.
+  identifying leaves; `CHRONOTV_SHOW_DIAGNOSTICS=1` prints what it kept.
   `sandbox/` is the release test (see [Scope](#scope)), started by hand
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
   OBS; `run.ps1` says how to run it and what it depends on.
@@ -644,10 +669,10 @@ a breaking change (see [Versioning](#versioning)).
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `openclockinject-bitstream`, `openclockinject-timesync` and
-    `openclockinject-diagnostics` libraries, the two builds of sentry-native,
-    the installer's custom actions (`openclockinject-msi-ca`), and the
-    `ENABLE_TESTS` and `OCI_DIAGNOSTICS` options (see [Building](#building)
+    `chronotv-bitstream`, `chronotv-timesync` and
+    `chronotv-diagnostics` libraries, the two builds of sentry-native,
+    the installer's custom actions (`chronotv-msi-ca`), and the
+    `ENABLE_TESTS` and `CHRONOTV_DIAGNOSTICS` options (see [Building](#building)
     and [Diagnostics](#diagnostics));
   - the placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
@@ -726,7 +751,7 @@ a breaking change (see [Versioning](#versioning)).
   plugin copied into OBS by hand isn't checked.
 - The MSI, after the CMake build: `cargo run --manifest-path
   installer/Cargo.toml`, which writes
-  `installer/target/msi/OpenClockInject-<version>-x64.msi`.
+  `installer/target/msi/ChronoTV.OBS-<version>-x64.msi`.
   `cargo test --manifest-path installer/Cargo.toml` checks its tables and
   pages.
 - The plugin links the Visual C++ runtime's DLL, so the MSI requires the
@@ -769,7 +794,7 @@ a breaking change (see [Versioning](#versioning)).
     A `v*` tag signs from `release` and publishes a GitHub release with the
     MSI and winget's manifests, the annotated tag's message as its notes.
     The tag names `buildspec.json`'s version: `v0.1.0` for
-    `OpenClockInject-0.1.0-x64.msi`.
+    `ChronoTV.OBS-0.1.0-x64.msi`.
   - Submitting the manifests to winget, as regubot, with Komac, is the
     `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
     until #1 brings it to `master`.

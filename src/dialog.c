@@ -47,7 +47,7 @@ static void show(void *param)
 		os_utf8_to_wcs_ptr(obs_module_text("Warning.Title"), 0, &title);
 		os_utf8_to_wcs_ptr(text.array, 0, &body);
 		window = (HWND)obs_frontend_get_main_window_handle();
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 	if (title && body)
 		MessageBoxW(window, body, title, MB_OK | MB_ICONWARNING);
@@ -63,11 +63,11 @@ static void queue_show(void *param)
 {
 	__try {
 		obs_queue_task(OBS_TASK_UI, show, param, false);
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
-void oci_dialog_warn(const char *key, const char *arg)
+void chronotv_dialog_warn(const char *key, const char *arg)
 {
 	struct dialog *dialog = bzalloc(sizeof(*dialog));
 
@@ -83,7 +83,7 @@ void oci_dialog_warn(const char *key, const char *arg)
 	obs_queue_task(OBS_TASK_UI, show, dialog, false);
 }
 
-void oci_dialog_stop(void)
+void chronotv_dialog_stop(void)
 {
 	/* Runs what's queued, then ends its thread. */
 	os_task_queue_destroy(hop);

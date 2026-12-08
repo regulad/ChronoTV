@@ -1,6 +1,6 @@
-# Builds OpenClockInject, signs it with Azure Artifact Signing and packages
+# Builds ChronoTV, signs it with Azure Artifact Signing and packages
 # it, as Koala's and Warlock's build.yml do:
-# OpenClockInject-<version>-x64.msi, signed, with the plugin inside signed
+# ChronoTV.OBS-<version>-x64.msi, signed, with the plugin inside signed
 # too, and the custom actions' DLL (src/msi-ca.c), which Windows Installer
 # runs from the package.
 #
@@ -71,8 +71,8 @@ jobs:
         with:
           name: unsigned-binaries
           path: |
-            build_x64/RelWithDebInfo/openclockinject.dll
-            build_x64/RelWithDebInfo/openclockinject-msi-ca.dll
+            build_x64/RelWithDebInfo/chronotv.dll
+            build_x64/RelWithDebInfo/chronotv-msi-ca.dll
           if-no-files-found: error
           retention-days: 1
       # Each DLL with its PDB, which holds sentry-native's debug information
@@ -82,10 +82,10 @@ jobs:
         with:
           name: debug-files
           path: |
-            build_x64/RelWithDebInfo/openclockinject.dll
-            build_x64/RelWithDebInfo/openclockinject.pdb
-            build_x64/RelWithDebInfo/openclockinject-msi-ca.dll
-            build_x64/RelWithDebInfo/openclockinject-msi-ca.pdb
+            build_x64/RelWithDebInfo/chronotv.dll
+            build_x64/RelWithDebInfo/chronotv.pdb
+            build_x64/RelWithDebInfo/chronotv-msi-ca.dll
+            build_x64/RelWithDebInfo/chronotv-msi-ca.pdb
           if-no-files-found: error
           retention-days: 1
 
@@ -123,8 +123,8 @@ jobs:
             for f in "$@"; do "$cli" debug-files check "debug-files/$f"; done
             "$cli" debug-files upload -o regulad -p "$project" --wait "${@/#/debug-files/}"
           }
-          upload openclockinject openclockinject.dll openclockinject.pdb
-          upload openclockinject-installer openclockinject-msi-ca.dll openclockinject-msi-ca.pdb
+          upload chronotv chronotv.dll chronotv.pdb
+          upload chronotv-installer chronotv-msi-ca.dll chronotv-msi-ca.pdb
 
   sign-binaries:
     name: Sign the binaries
@@ -200,7 +200,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: installer -> target
-          shared-key: openclockinject
+          shared-key: chronotv
           save-if: false
       # Where the builder takes them from: the windows-x64 preset's folder
       # and configuration.
@@ -263,7 +263,7 @@ jobs:
           $programs = @(Get-ChildItem "$tables\Binary" -File | Where-Object {
             $head = [IO.File]::ReadAllBytes($_.FullName)[0..1]; $head[0] -eq 0x4D -and $head[1] -eq 0x5A
           })
-          $files = @($msi) + @(Get-ChildItem "$env:RUNNER_TEMP\unpacked" -Recurse -Filter openclockinject.dll) + $programs
+          $files = @($msi) + @(Get-ChildItem "$env:RUNNER_TEMP\unpacked" -Recurse -Filter chronotv.dll) + $programs
           $bad = 0
           foreach ($f in $files) {
             $s = Get-AuthenticodeSignature $f.FullName
@@ -298,14 +298,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: installer -> target
-          shared-key: openclockinject
+          shared-key: chronotv
           save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
           path: package
       # The tag names the version the package carries: v0.1.0 for
-      # OpenClockInject-0.1.0-x64.msi. The installer URL is where the
+      # ChronoTV.OBS-0.1.0-x64.msi. The installer URL is where the
       # release step puts it.
       - name: Write the manifests
         shell: pwsh
@@ -313,7 +313,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           DOWNLOADS: ${{ github.server_url }}/${{ github.repository }}/releases/download
         run: |
-          $name = "OpenClockInject-$($env:TAG.Substring(1))-x64.msi"
+          $name = "ChronoTV.OBS-$($env:TAG.Substring(1))-x64.msi"
           if (-not (Test-Path "package/$name")) {
             "The tag $env:TAG wants package/$name, which isn't there: does buildspec.json's version match the tag?"
             Get-ChildItem package
@@ -365,10 +365,10 @@ jobs:
         run: |
           ls -l assets
           gh release create "$TAG" assets/*.msi assets/*.yaml \
-            --title "OpenClockInject ${TAG#v}" --notes-from-tag --verify-tag
+            --title "ChronoTV for OBS ${TAG#v}" --notes-from-tag --verify-tag
 
   # The release in Sentry, named as the plugin and the custom actions name it
-  # (`openclockinject@<version>`, CMakeLists.txt), in both projects, with the
+  # (`chronotv@<version>`, CMakeLists.txt), in both projects, with the
   # commits since the last one, finalized, and a deploy to `production`: when
   # it was published, as Warlock's build.yml does.
   sentry-release:
@@ -396,8 +396,8 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          "$RUNNER_TEMP/sentry-cli" releases new "openclockinject@${TAG#v}" \
-            -p openclockinject -p openclockinject-installer
+          "$RUNNER_TEMP/sentry-cli" releases new "chronotv@${TAG#v}" \
+            -p chronotv -p chronotv-installer
       # Through Sentry's GitHub integration. As Warlock found, reports differ
       # on whether an organization token (Sentry's `org:ci` scope) may do
       # this: if it can't, the run shows the failure, and the release goes on
@@ -407,11 +407,11 @@ jobs:
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: '"$RUNNER_TEMP/sentry-cli" releases set-commits "openclockinject@${TAG#v}" --commit "$GITHUB_REPOSITORY@$GITHUB_SHA"'
+        run: '"$RUNNER_TEMP/sentry-cli" releases set-commits "chronotv@${TAG#v}" --commit "$GITHUB_REPOSITORY@$GITHUB_SHA"'
       - name: Finalize and deploy
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          "$RUNNER_TEMP/sentry-cli" releases finalize "openclockinject@${TAG#v}"
-          "$RUNNER_TEMP/sentry-cli" deploys new --release "openclockinject@${TAG#v}" -e production
+          "$RUNNER_TEMP/sentry-cli" releases finalize "chronotv@${TAG#v}"
+          "$RUNNER_TEMP/sentry-cli" deploys new --release "chronotv@${TAG#v}" -e production

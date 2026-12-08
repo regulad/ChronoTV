@@ -5,7 +5,7 @@
 #include <util/platform.h>
 
 #ifndef _WIN32
-#error "The clock pairing reads Windows' UTC clock; OpenClockInject supports only Windows (AGENTS.md, Scope)."
+#error "The clock pairing reads Windows' UTC clock; ChronoTV supports only Windows (AGENTS.md, Scope)."
 #endif
 
 #define WIN32_LEAN_AND_MEAN
@@ -33,9 +33,9 @@ static int64_t utc_now_ns(void)
 	return ((int64_t)t.QuadPart - FILETIME_UNIX_EPOCH) * 100;
 }
 
-bool oci_clock_offset(int64_t *offset_ns)
+bool chronotv_clock_offset(int64_t *offset_ns)
 {
-	uint64_t narrowest = OCI_CLOCK_MAX_BRACKET_NS + 1;
+	uint64_t narrowest = CHRONOTV_CLOCK_MAX_BRACKET_NS + 1;
 
 	for (int i = 0; i < ATTEMPTS; i++) {
 		const uint64_t before = os_gettime_ns();
@@ -48,5 +48,5 @@ bool oci_clock_offset(int64_t *offset_ns)
 			*offset_ns = utc - (int64_t)(before + width / 2);
 		}
 	}
-	return narrowest <= OCI_CLOCK_MAX_BRACKET_NS;
+	return narrowest <= CHRONOTV_CLOCK_MAX_BRACKET_NS;
 }

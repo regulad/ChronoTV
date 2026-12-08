@@ -1,4 +1,4 @@
-# OpenClockInject
+# ChronoTV for OBS
 
 An OBS Studio plugin that stamps every video frame OBS streams with the
 wall-clock time OBS rendered it, as a MISB ST 0604 Precision Time Stamp in the
@@ -24,8 +24,8 @@ It's in early development.
 
 ## Installing
 
-Download `OpenClockInject-<version>-x64.msi` from the
-[latest release](https://github.com/regulad/OpenClockInject/releases/latest)
+Download `ChronoTV.OBS-<version>-x64.msi` from the
+[latest release](https://github.com/regulad/ChronoTV/releases/latest)
 and run it; OBS loads the plugin the next time it starts. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
 synchronized, since the stamps are only as accurate as the clock.

@@ -6,7 +6,7 @@
 
 # The UUIDs of ST 0604's user_data_unregistered SEI (AGENTS.md, "The
 # bitstream contract").
-$OciUuids = @{
+$ChronoTVUuids = @{
     h264 = [byte[]][char[]]'MISPmicrosectime'
     hevc = [byte[]](0xa8, 0x68, 0x7d, 0xd4, 0xd7, 0x59, 0x37, 0x58, 0xa5, 0xce, 0xf0, 0x33, 0x8b, 0x65, 0x45, 0xf1)
 }
@@ -14,7 +14,7 @@ $OciUuids = @{
 # The stamps in the file's first video stream, in decoding order. Each is a
 # hashtable: the payload's bytes (Payload) and, in HEVC, the fields of the
 # time_code SEI that follows it.
-function Read-OciStamps([string] $Path, [string] $Codec) {
+function Read-ChronoTVStamps([string] $Path, [string] $Codec) {
     $records = [System.Collections.Generic.List[hashtable]]::new()
     $current = $null
     $trace = & ffmpeg -hide_banner -i $Path -map 0:v:0 -c:v copy -bsf:v trace_headers -f null - 2>&1
@@ -34,13 +34,13 @@ function Read-OciStamps([string] $Path, [string] $Codec) {
             $current[$Matches[1]] = $value
         }
     }
-    $records | Where-Object { [Linq.Enumerable]::SequenceEqual([byte[]]$_.Uuid.ToArray(), [byte[]]$OciUuids[$Codec]) }
+    $records | Where-Object { [Linq.Enumerable]::SequenceEqual([byte[]]$_.Uuid.ToArray(), [byte[]]$ChronoTVUuids[$Codec]) }
 }
 
 # A stamp's status byte and MISP time, or $null if its payload isn't ST
 # 0604's layout: 12 bytes, the status byte, then the time's 8 bytes with
 # 0xFF after every two.
-function ConvertFrom-OciPayload($Payload) {
+function ConvertFrom-ChronoTVPayload($Payload) {
     if ($Payload.Count -ne 12 -or $Payload[3] -ne 0xff -or $Payload[6] -ne 0xff -or $Payload[9] -ne 0xff) { return $null }
     [uint64]$misp = 0
     foreach ($i in 1, 2, 4, 5, 7, 8, 10, 11) { $misp = $misp * 256 + $Payload[$i] }

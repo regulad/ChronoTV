@@ -62,7 +62,7 @@ function(_setup_obs_studio)
     set(_cmake_extra "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
   endif()
 
-  # OpenClockInject: OBS builds itself with warnings as errors
+  # ChronoTV: OBS builds itself with warnings as errors
   # (cmake/common/compiler_common.cmake in its sources), and newer compilers
   # than its release knew warn in it: MSVC 14.52 gives C4244 in OBS 31.0's
   # libobs/obs-properties.c. libobs is built here only to link against, so its

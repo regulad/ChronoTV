@@ -46,7 +46,7 @@ try {
     # So that a release's plugin reports nothing to Sentry (setup.ps1).
     $env:DO_NOT_TRACK = '1'
     $bin = 'C:\Program Files\obs-studio\bin\64bit'
-    $common = @('--profile', 'OCI', '--disable-updater', '--disable-shutdown-check')
+    $common = @('--profile', 'ChronoTV', '--disable-updater', '--disable-shutdown-check')
 
     # First start: OBS makes its default scene collection. It acts on
     # --startstreaming only when it loads one from a file (OBSBasic::LoadData).

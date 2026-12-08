@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Third-party notices: the licenses of the code built into
-//! OpenClockInject's binaries that isn't its own, which the package installs
+//! ChronoTV's binaries that isn't its own, which the package installs
 //! as `THIRD-PARTY-NOTICES.txt`, as Warlock's does. Each is MIT, which asks
 //! for its notice to go with the program.
 //!
@@ -100,12 +100,12 @@ pub fn generate(root: &Path) -> Result<String> {
         .and_then(|rest| rest.strip_suffix('"'))
         .ok_or_else(|| format!("{}: no SENTRY_SDK_VERSION", header_file.display()))?;
     let mut out = vec![
-        "Third-party software in OpenClockInject".to_owned(),
+        "Third-party software in ChronoTV".to_owned(),
         String::new(),
-        "OpenClockInject's plugin and its installer's custom actions are built with".to_owned(),
+        "ChronoTV's plugin and its installer's custom actions are built with".to_owned(),
         "the following free software, Sentry's SDK for C among it, which sends".to_owned(),
-        "OpenClockInject's diagnostics (PRIVACY.md). Each license follows, by".to_owned(),
-        "number, after the list. OpenClockInject's own license is in LICENSE.md.".to_owned(),
+        "ChronoTV's diagnostics (PRIVACY.md). Each license follows, by".to_owned(),
+        "number, after the list. ChronoTV's own license is in LICENSE.md.".to_owned(),
         String::new(),
     ];
     let mut texts = Vec::new();

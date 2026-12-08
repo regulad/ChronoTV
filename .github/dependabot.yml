@@ -1,4 +1,4 @@
-# Dependabot keeps OpenClockInject's dependencies current, weekly, as
+# Dependabot keeps ChronoTV's dependencies current, weekly, as
 # Koala's and Warlock's does:
 #   * the installer's crates (installer/Cargo.toml, Cargo.lock);
 #   * the GitHub Actions in .github/workflows/;

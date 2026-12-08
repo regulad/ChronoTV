@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package's own pages, for an install started by hand (winget's silent
-//! installs never show them): fe-msi-kit's standard ones in OpenClockInject's
+//! installs never show them): fe-msi-kit's standard ones in ChronoTV's
 //! words, and the clock's.
 //!
 //! - License ([`crate::license`]). It asks nothing: the AGPL needn't be
@@ -46,7 +46,7 @@ const SUFFICIENT: &str = "The settings on this host are sufficient for precise a
      trustworthy.";
 
 /// The warning's first sentence, which the Repair page shows alone.
-const TOO_LOOSE: &str = "WARNING: Windows' default time settings are too loose for OpenClockInject.";
+const TOO_LOOSE: &str = "WARNING: Windows' default time settings are too loose for ChronoTV.";
 
 /// Where the clock fails the check and the checkbox is unticked.
 fn warning() -> String {
@@ -76,29 +76,29 @@ fn show_only_if(ui: &mut Ui, dialog: &str, control: &str, condition: &str) {
 /// The pages. `license` and `privacy` are the license and privacy pages'
 /// RTF.
 pub fn build(license: &str, privacy: &str) -> Ui {
-    let mut ui = Ui::new("OpenClockInject");
+    let mut ui = Ui::new("ChronoTV for OBS");
 
     let step = Step {
         dialog: FIRST,
         title: "License",
-        description: "OpenClockInject is free software, under this license.",
+        description: "ChronoTV is free software, under this license.",
         back: None,
         next: Some("PrivacyDlg"),
         before: &[],
     };
-    let note = "You don't have to accept this license to install or use OpenClockInject. It says what you may do \
+    let note = "You don't have to accept this license to install or use ChronoTV. It says what you may do \
                 when you copy, change or share it.";
     ui.document_page(&step, "LicenseText", license, note);
 
     let step = Step {
         dialog: "PrivacyDlg",
         title: "Privacy",
-        description: "What OpenClockInject sends to find and fix problems, and how to turn it off.",
+        description: "What ChronoTV sends to find and fix problems, and how to turn it off.",
         back: Some(FIRST),
         next: Some("ClockDlg"),
         before: &[],
     };
-    let note = "This is OpenClockInject's privacy policy, which is installed with it. Nothing on this page changes \
+    let note = "This is ChronoTV's privacy policy, which is installed with it. Nothing on this page changes \
                 your computer.";
     ui.document_page(&step, "PrivacyText", privacy, note);
 
@@ -108,9 +108,9 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     // The Cancelled and Failed pages' Finish reports how setup ended, for the
     // diagnostics (`src/msi-ca.c`), then ends it.
     ui.ends(&Ends {
-        installed: "OpenClockInject is installed. OBS loads it the next time it starts, and from then on stamps \
+        installed: "ChronoTV is installed. OBS loads it the next time it starts, and from then on stamps \
                     every frame it streams with this computer's time.",
-        removed: "OpenClockInject is removed.",
+        removed: "ChronoTV is removed.",
         finish: &[],
         cancelled: Some(CANCELLED),
         failed: Some(FAILED),
@@ -142,7 +142,7 @@ fn clock(ui: &mut Ui) {
         d,
         "Intro",
         (20, 52, 330, 38),
-        "OpenClockInject stamps every frame OBS streams with this computer's time. Streams from different \
+        "ChronoTV stamps every frame OBS streams with this computer's time. Streams from different \
          computers line up only as well as their clocks agree, so Windows has to keep this one accurate.",
     );
     ui.check_box(d, "Keep", (20, 94, 330, 14), FIX_CLOCK, KEEP, Some("Cloudflare"));
@@ -188,8 +188,8 @@ fn clock(ui: &mut Ui) {
 fn maintenance(ui: &mut Ui) {
     let d = "MaintenanceDlg";
     let [(x, y), (rx, ry)] = ui.maintenance_page_with_room(
-        "Puts OpenClockInject's files back as installed.",
-        "Removes OpenClockInject. Windows Time keeps its settings unless they're reset.",
+        "Puts ChronoTV's files back as installed.",
+        "Removes ChronoTV. Windows Time keeps its settings unless they're reset.",
         42,
     );
 
@@ -211,7 +211,7 @@ fn maintenance(ui: &mut Ui) {
         d,
         "ResetNote",
         (rx, ry + 14, 240, 26),
-        "Puts Windows Time back as Windows ships it, which is too loose for OpenClockInject.",
+        "Puts Windows Time back as Windows ships it, which is too loose for ChronoTV.",
     );
 }
 
@@ -273,7 +273,7 @@ mod tests {
         // checkbox stays ticked; where Group Policy keeps it from passing,
         // CheckClock has unticked it.
         // Cloudflare's server is offered only where the clock passes and
-        // Group Policy doesn't set it (`oci_timesync_server_offered`).
+        // Group Policy doesn't set it (`chronotv_timesync_server_offered`).
         let cases: [(State, &[&str]); 6] = [
             ((false, false, true, false), &[]),
             ((false, false, false, false), &["Warning"]),

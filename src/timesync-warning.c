@@ -43,25 +43,25 @@ static uint64_t loaded_ns;
 static bool waiting;
 
 struct reading {
-	struct oci_timesync_state state;
+	struct chronotv_timesync_state state;
 	bool complete;
 	uint32_t problems;
-	enum oci_timesync_advice advice;
+	enum chronotv_timesync_advice advice;
 };
 
 static void take_reading(struct reading *r)
 {
-	r->complete = oci_timesync_read(&r->state);
-	r->problems = oci_timesync_problems(&r->state);
-	r->advice = oci_timesync_advice(&r->state);
+	r->complete = chronotv_timesync_read(&r->state);
+	r->problems = chronotv_timesync_problems(&r->state);
+	r->advice = chronotv_timesync_advice(&r->state);
 }
 
-const char *oci_timesync_warning_key(enum oci_timesync_advice advice)
+const char *chronotv_timesync_warning_key(enum chronotv_timesync_advice advice)
 {
 	switch (advice) {
-	case OCI_TIMESYNC_ADVICE_MANAGED:
+	case CHRONOTV_TIMESYNC_ADVICE_MANAGED:
 		return "ClockWarning.Managed";
-	case OCI_TIMESYNC_ADVICE_NOT_SYNCED:
+	case CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED:
 		return "ClockWarning.NotSynced";
 	default:
 		return "ClockWarning.Repair";
@@ -80,15 +80,15 @@ static void append_problem(struct dstr *out, uint32_t problems, uint32_t problem
 /* Where the time comes from, as a warning unless it's only the public
  * services, so that a computer on an organization's time server shows up as
  * one in its log. It isn't a problem in itself, so there's no dialog. */
-static void log_sources(const struct oci_timesync_state *state)
+static void log_sources(const struct chronotv_timesync_state *state)
 {
-	const uint32_t sources = oci_timesync_sources(state);
-	char names[OCI_TIMESYNC_SOURCE_NAMES_SIZE];
+	const uint32_t sources = chronotv_timesync_sources(state);
+	char names[CHRONOTV_TIMESYNC_SOURCE_NAMES_SIZE];
 	char *type = NULL;
 	char *servers = NULL;
 
-	oci_timesync_source_names(sources, names);
-	if (sources == OCI_TIMESYNC_SOURCE_THIRD_PARTY) {
+	chronotv_timesync_source_names(sources, names);
+	if (sources == CHRONOTV_TIMESYNC_SOURCE_THIRD_PARTY) {
 		obs_log(LOG_INFO, "time source: %s (another time client steers the clock, so its servers aren't known)",
 			names);
 		return;
@@ -96,7 +96,7 @@ static void log_sources(const struct oci_timesync_state *state)
 
 	os_wcs_to_utf8_ptr(state->type, 0, &type);
 	os_wcs_to_utf8_ptr(state->ntp_server, 0, &servers);
-	if (oci_timesync_sources_public(sources))
+	if (chronotv_timesync_sources_public(sources))
 		obs_log(LOG_INFO, "time source: %s (Windows Time's Type %s, NtpServer \"%s\")", names, type, servers);
 	else
 		obs_log(LOG_WARNING,
@@ -112,16 +112,16 @@ static void log_sources(const struct oci_timesync_state *state)
  * what it read. */
 static void log_reading(int level, const char *verdict, const char *when, const struct reading *r)
 {
-	const struct oci_timesync_state *state = &r->state;
+	const struct chronotv_timesync_state *state = &r->state;
 	char sources[16] = "unknown";
 	char offset[32] = "unknown";
 	char roundtrip[32] = "unknown";
 
-	if (state->ntp_sources != OCI_TIMESYNC_UNKNOWN)
+	if (state->ntp_sources != CHRONOTV_TIMESYNC_UNKNOWN)
 		snprintf(sources, sizeof(sources), "%" PRId32, state->ntp_sources);
-	if (state->offset_us != OCI_TIMESYNC_UNKNOWN)
+	if (state->offset_us != CHRONOTV_TIMESYNC_UNKNOWN)
 		snprintf(offset, sizeof(offset), "%.1f ms", (double)state->offset_us / 1000.0);
-	if (state->roundtrip_us != OCI_TIMESYNC_UNKNOWN)
+	if (state->roundtrip_us != CHRONOTV_TIMESYNC_UNKNOWN)
 		snprintf(roundtrip, sizeof(roundtrip), "%.1f ms", (double)state->roundtrip_us / 1000.0);
 
 	obs_log(level,
@@ -129,8 +129,8 @@ static void log_reading(int level, const char *verdict, const char *when, const 
 		" s, at most %u allowed, set by Group Policy %d; Windows Time's NTP sources %s, offset %s, round trip "
 		"%s; advice %s%s)",
 		verdict, when, state->steered, state->w32time_running, state->w32time_automatic,
-		state->w32time_triggered, state->poll_s, OCI_TIMESYNC_MAX_POLL_S, state->policy_managed, sources,
-		offset, roundtrip, oci_timesync_advice_name(r->advice),
+		state->w32time_triggered, state->poll_s, CHRONOTV_TIMESYNC_MAX_POLL_S, state->policy_managed, sources,
+		offset, roundtrip, chronotv_timesync_advice_name(r->advice),
 		r->complete ? "" : "; some settings couldn't be read");
 }
 
@@ -142,10 +142,10 @@ static void report(const struct reading *r, const char *when)
 	struct dstr why = {0};
 	struct dstr verdict = {0};
 
-	append_problem(&why, r->problems, OCI_TIMESYNC_NOT_STEERED, "nothing is steering the clock");
-	append_problem(&why, r->problems, OCI_TIMESYNC_NOT_AUTOMATIC, "Windows Time doesn't start with Windows");
-	append_problem(&why, r->problems, OCI_TIMESYNC_TRIGGERED, "Windows Time stops itself between syncs");
-	append_problem(&why, r->problems, OCI_TIMESYNC_POLL_TOO_LONG, "Windows Time polls too rarely");
+	append_problem(&why, r->problems, CHRONOTV_TIMESYNC_NOT_STEERED, "nothing is steering the clock");
+	append_problem(&why, r->problems, CHRONOTV_TIMESYNC_NOT_AUTOMATIC, "Windows Time doesn't start with Windows");
+	append_problem(&why, r->problems, CHRONOTV_TIMESYNC_TRIGGERED, "Windows Time stops itself between syncs");
+	append_problem(&why, r->problems, CHRONOTV_TIMESYNC_POLL_TOO_LONG, "Windows Time polls too rarely");
 	if (r->problems)
 		dstr_printf(&verdict, "not disciplined: %s", why.array ? why.array : "");
 	else
@@ -153,10 +153,10 @@ static void report(const struct reading *r, const char *when)
 	log_reading(r->problems ? LOG_WARNING : LOG_INFO, verdict.array, when, r);
 	/* Where the time comes from goes as the public services' names only,
 	 * not as log_sources() logs it, with NtpServer as it is. */
-	oci_diagnostics_clock(&r->state, r->complete);
+	chronotv_diagnostics_clock(&r->state, r->complete);
 	if (r->problems) {
 		dstr_insert(&verdict, 0, "clock ");
-		oci_diagnostics_warning(verdict.array);
+		chronotv_diagnostics_warning(verdict.array);
 	}
 	dstr_free(&verdict);
 	dstr_free(&why);
@@ -181,7 +181,7 @@ static void check(void)
 
 	const uint64_t waited_s = (os_gettime_ns() - loaded_ns) / 1000000000;
 
-	if (may_wait && r.advice == OCI_TIMESYNC_ADVICE_NOT_SYNCED && waited_s < PATIENCE_S) {
+	if (may_wait && r.advice == CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED && waited_s < PATIENCE_S) {
 		if (!waiting) {
 			char verdict[96];
 
@@ -201,7 +201,7 @@ static void check(void)
 	log_sources(&r.state);
 
 	if (r.problems)
-		oci_dialog_warn(oci_timesync_warning_key(r.advice), NULL);
+		chronotv_dialog_warn(chronotv_timesync_warning_key(r.advice), NULL);
 }
 
 /* A task on the check's thread, so an entry point. */
@@ -211,7 +211,7 @@ static void check_task(void *param)
 
 	__try {
 		check();
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
@@ -233,7 +233,7 @@ static void stream_task(void *param)
 
 	__try {
 		check_stream();
-	} __except (oci_diagnostics_crashed(GetExceptionInformation())) {
+	} __except (chronotv_diagnostics_crashed(GetExceptionInformation())) {
 	}
 }
 
@@ -250,7 +250,7 @@ static bool start(void)
 	return queue != NULL;
 }
 
-void oci_timesync_warn(void)
+void chronotv_timesync_warn(void)
 {
 	loaded_ns = os_gettime_ns();
 	/* Without a thread, here, holding up OBS's window. */
@@ -258,7 +258,7 @@ void oci_timesync_warn(void)
 		check_task(NULL);
 }
 
-void oci_timesync_stream_starting(void)
+void chronotv_timesync_stream_starting(void)
 {
 	/* Without a thread, the reading would hold up OBS's window, so there's
 	 * none. */
@@ -268,7 +268,7 @@ void oci_timesync_stream_starting(void)
 	os_event_signal(wake);
 }
 
-void oci_timesync_warn_stop(void)
+void chronotv_timesync_warn_stop(void)
 {
 	os_atomic_set_bool(&stopping, true);
 	if (wake)

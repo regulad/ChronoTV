@@ -10,13 +10,13 @@ if (-not (Test-Path $ts)) { 'verdict: FAIL: nothing was captured'; exit 1 }
 $packets = [int](& ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 $ts)
 $codec = & ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $ts
 $video = & ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -of csv=p=0 $ts
-if (-not $OciUuids.ContainsKey("$codec")) { "verdict: FAIL: the video is $codec, not H.264 or HEVC"; exit 1 }
+if (-not $ChronoTVUuids.ContainsKey("$codec")) { "verdict: FAIL: the video is $codec, not H.264 or HEVC"; exit 1 }
 
-$ours = @(Read-OciStamps $ts $codec)
+$ours = @(Read-ChronoTVStamps $ts $codec)
 $bad = 0
 $status = @{}
 $times = foreach ($r in $ours) {
-    $stamp = ConvertFrom-OciPayload $r.Payload
+    $stamp = ConvertFrom-ChronoTVPayload $r.Payload
     if (-not $stamp) { $bad++; continue }
     $status['0x{0:X2}' -f $stamp.Status]++
     $stamp.Misp

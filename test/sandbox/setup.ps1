@@ -1,6 +1,6 @@
 # run.ps1's setup, as SYSTEM in Windows Sandbox (Windows PowerShell 5.1).
 # Turns Smart App Control off, sets DO_NOT_TRACK, installs the Visual C++
-# runtime, OBS and OpenClockInject's MSI, waits for the clock to pass the
+# runtime, OBS and ChronoTV's MSI, waits for the clock to pass the
 # plugin's check, and seeds OBS's settings for the sandbox's user: an SRT
 # stream to a local listener, x264, no wizard.
 param(
@@ -39,35 +39,35 @@ try {
     "msiexec exit $($p.ExitCode)"
     if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
     Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
-    Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\openclockinject' | ForEach-Object { $_.FullName }
+    Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\chronotv' | ForEach-Object { $_.FullName }
 
     # Until the clock passes, the plugin shows a modal warning as OBS starts.
     $deadline = (Get-Date).AddMinutes(6)
     do {
         Start-Sleep -Seconds 10
-        $probe = & C:\probe\openclockinject-timesync-probe.exe
+        $probe = & C:\probe\chronotv-timesync-probe.exe
     } until (($probe -match '\(disciplined\)') -or (Get-Date) -gt $deadline)
     $probe
     if (-not ($probe -match '\(disciplined\)')) { throw 'the clock never passed the check' }
     "clock passed at $((Get-Date).ToUniversalTime().ToString('o'))"
 
     $cfg = 'C:\Users\WDAGUtilityAccount\AppData\Roaming\obs-studio'
-    New-Item -ItemType Directory -Force "$cfg\basic\profiles\OCI" | Out-Null
+    New-Item -ItemType Directory -Force "$cfg\basic\profiles\ChronoTV" | Out-Null
     # Without this, OBS 31 moves global.ini to user.ini, and refuses with an
     # error box when user.ini exists (OBSApp::MigrateGlobalSettings).
     Set-Content -Encoding ascii "$cfg\global.ini" @('[General]', 'Pre31Migrated=true')
     Set-Content -Encoding ascii "$cfg\user.ini" @(
         '[General]', 'FirstRun=true', '',
         '[BasicWindow]', 'WarnBeforeStoppingStream=false', 'WarnBeforeStartingStream=false', '',
-        '[Basic]', 'Profile=OCI', 'ProfileDir=OCI'
+        '[Basic]', 'Profile=ChronoTV', 'ProfileDir=ChronoTV'
     )
-    Set-Content -Encoding ascii "$cfg\basic\profiles\OCI\basic.ini" @(
-        '[General]', 'Name=OCI', '',
+    Set-Content -Encoding ascii "$cfg\basic\profiles\ChronoTV\basic.ini" @(
+        '[General]', 'Name=ChronoTV', '',
         '[Output]', 'Mode=Simple', '',
         '[SimpleOutput]', 'StreamEncoder=x264', 'VBitrate=2500', 'ABitrate=160', 'Preset=veryfast', '',
         '[Video]', 'BaseCX=1280', 'BaseCY=720', 'OutputCX=1280', 'OutputCY=720', 'FPSType=0', 'FPSCommon=30'
     )
-    Set-Content -Encoding ascii "$cfg\basic\profiles\OCI\service.json" `
+    Set-Content -Encoding ascii "$cfg\basic\profiles\ChronoTV\service.json" `
         '{"type":"rtmp_custom","settings":{"server":"srt://127.0.0.1:9000?mode=caller","key":"","use_auth":false,"bwtest":false}}'
     # obs-websocket, local and without a password, so that stream.ps1 can stop
     # the stream before closing OBS, which otherwise asks "Exit OBS?".

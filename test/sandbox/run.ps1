@@ -1,4 +1,4 @@
-# The release test that AGENTS.md asks for ("Scope"): OpenClockInject's MSI,
+# The release test that AGENTS.md asks for ("Scope"): ChronoTV's MSI,
 # installed in a fresh Windows Sandbox for each version of OBS, which must
 # load the plugin and stamp every frame of a stream. By default, the version
 # buildspec.json pins and the newest release. Run on the host, in PowerShell
@@ -38,12 +38,12 @@ if (-not $Obs) {
 }
 if (-not $BuildDir) { $BuildDir = Join-Path $repo 'build_x64' }
 if (-not $Msi) {
-    $Msi = (Get-ChildItem (Join-Path $repo 'installer\target\msi') -Filter 'OpenClockInject-*-x64.msi' |
+    $Msi = (Get-ChildItem (Join-Path $repo 'installer\target\msi') -Filter 'ChronoTV.OBS-*-x64.msi' |
         Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 }
 if (-not $Msi -or -not (Test-Path $Msi)) { throw 'No MSI: build it, or name one with -Msi.' }
 $Msi = (Resolve-Path $Msi).Path
-$probe = Join-Path $BuildDir 'test\RelWithDebInfo\openclockinject-timesync-probe.exe'
+$probe = Join-Path $BuildDir 'test\RelWithDebInfo\chronotv-timesync-probe.exe'
 if (-not (Test-Path $probe)) { throw "No clock probe at $probe`: build with -DENABLE_TESTS=ON." }
 Get-Command wsb -CommandType Application | Out-Null
 
@@ -124,7 +124,7 @@ function Test-Obs($installer, [string] $out) {
         Get-Content "$out\stream.txt" |
             Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|stream finished|FAILED' |
             Out-Host
-        Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern '\[openclockinject\]|==== Streaming (Start|Stop)' |
+        Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern '\[chronotv\]|==== Streaming (Start|Stop)' |
             ForEach-Object { "$($_.Filename): $($_.Line)" } | Out-Host
     } finally {
         wsb stop --id $id | Out-Null
@@ -133,7 +133,7 @@ function Test-Obs($installer, [string] $out) {
     $LASTEXITCODE -eq 0
 }
 
-$work = [IO.Directory]::CreateTempSubdirectory('oci-sandbox-').FullName
+$work = [IO.Directory]::CreateTempSubdirectory('chronotv-sandbox-').FullName
 $dl = (New-Item -ItemType Directory (Join-Path $work 'dl')).FullName
 $ffmpeg = Find-FFmpeg
 "MSI: $Msi"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The license page's text: what OpenClockInject is licensed under, then the
+//! The license page's text: what ChronoTV is licensed under, then the
 //! license itself, from the repository's `LICENSE.md`; and the privacy page's,
 //! `PRIVACY.md`, as Warlock's are. `fe_msi_kit::rtf` makes them the RTF a
 //! ScrollableText control shows.
@@ -10,12 +10,12 @@ use fe_msi_kit::{Result, rtf};
 
 /// What the page says before the license.
 const INTRO: [&str; 4] = [
-    "**OpenClockInject is free software.**",
-    "`openclockinject.dll`, the plugin, and this installer's own code are licensed under the GNU Affero General \
+    "**ChronoTV is free software.**",
+    "`chronotv.dll`, the plugin, and this installer's own code are licensed under the GNU Affero General \
      Public License, version 3 or (at your option) any later version. Its source code is at \
-     https://github.com/regulad/OpenClockInject.",
+     https://github.com/regulad/ChronoTV.",
     "The license follows, and is installed with the plugin.",
-    "The plugin and the installer are built with other free software, Sentry's SDK for C among it, which sends OpenClockInject's \
+    "The plugin and the installer are built with other free software, Sentry's SDK for C among it, which sends ChronoTV's \
      diagnostics (PRIVACY.md says what, and how to turn them off): THIRD-PARTY-NOTICES.txt, installed with the \
      plugin, has its licenses.",
 ];

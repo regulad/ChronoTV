@@ -23,7 +23,7 @@ static const uint8_t uuid_hevc[16] = {0xa8, 0x68, 0x7d, 0xd4, 0xd7, 0x59, 0x37, 
 /* The time_code payload: 43 bits (see write_time_code), padded to 6 bytes. */
 #define TIME_CODE_PAYLOAD_SIZE 6
 
-void oci_st0604_payload(uint8_t status, uint64_t misp_us, uint8_t out[OCI_ST0604_PAYLOAD_SIZE])
+void chronotv_st0604_payload(uint8_t status, uint64_t misp_us, uint8_t out[CHRONOTV_ST0604_PAYLOAD_SIZE])
 {
 	size_t o = 0;
 
@@ -37,7 +37,7 @@ void oci_st0604_payload(uint8_t status, uint64_t misp_us, uint8_t out[OCI_ST0604
 	}
 }
 
-size_t oci_rbsp_to_ebsp(const uint8_t *rbsp, size_t size, uint8_t *dst)
+size_t chronotv_rbsp_to_ebsp(const uint8_t *rbsp, size_t size, uint8_t *dst)
 {
 	size_t o = 0;
 	int zeros = 0;
@@ -76,7 +76,7 @@ static void put_bits(struct bit_writer *w, uint32_t value, int count)
  * widths follow FFmpeg's sei_time_code in libavcodec/cbs_h265_syntax_template.c.
  * It comes to 43 bits, so the message ends with a 1 bit and zero bits up to
  * the byte boundary (sei_payload, H.265 D.2.1), as FFmpeg's writer does. */
-static void write_time_code(const struct oci_time_code *tc, uint8_t out[TIME_CODE_PAYLOAD_SIZE])
+static void write_time_code(const struct chronotv_time_code *tc, uint8_t out[TIME_CODE_PAYLOAD_SIZE])
 {
 	struct bit_writer w = {out, 0};
 
@@ -112,18 +112,18 @@ static size_t put_sei_message(uint8_t *dst, unsigned type, const uint8_t *payloa
 	return o + size;
 }
 
-size_t oci_sei_write(enum oci_codec codec, const struct oci_stamp *stamp, uint8_t *dst)
+size_t chronotv_sei_write(enum chronotv_codec codec, const struct chronotv_stamp *stamp, uint8_t *dst)
 {
-	uint8_t udu[16 + OCI_ST0604_PAYLOAD_SIZE];
+	uint8_t udu[16 + CHRONOTV_ST0604_PAYLOAD_SIZE];
 	uint8_t rbsp[64];
 	size_t r = 0;
 	size_t o = 0;
 
-	memcpy(udu, codec == OCI_CODEC_H264 ? uuid_h264 : uuid_hevc, 16);
-	oci_st0604_payload(stamp->status, stamp->misp_us, udu + 16);
+	memcpy(udu, codec == CHRONOTV_CODEC_H264 ? uuid_h264 : uuid_hevc, 16);
+	chronotv_st0604_payload(stamp->status, stamp->misp_us, udu + 16);
 	r += put_sei_message(rbsp + r, SEI_USER_DATA_UNREGISTERED, udu, sizeof(udu));
 
-	if (codec == OCI_CODEC_HEVC && stamp->has_time_code) {
+	if (codec == CHRONOTV_CODEC_HEVC && stamp->has_time_code) {
 		uint8_t tc[TIME_CODE_PAYLOAD_SIZE];
 
 		write_time_code(&stamp->time_code, tc);
@@ -136,7 +136,7 @@ size_t oci_sei_write(enum oci_codec codec, const struct oci_stamp *stamp, uint8_
 	dst[o++] = 0x00;
 	dst[o++] = 0x00;
 	dst[o++] = 0x01;
-	if (codec == OCI_CODEC_H264) {
+	if (codec == CHRONOTV_CODEC_H264) {
 		/* forbidden_zero_bit 0, nal_ref_idc 0, nal_unit_type 6 */
 		dst[o++] = H264_NAL_SEI;
 	} else {
@@ -145,12 +145,12 @@ size_t oci_sei_write(enum oci_codec codec, const struct oci_stamp *stamp, uint8_
 		dst[o++] = (uint8_t)(HEVC_NAL_PREFIX_SEI << 1);
 		dst[o++] = 0x01;
 	}
-	return o + oci_rbsp_to_ebsp(rbsp, r, dst + o);
+	return o + chronotv_rbsp_to_ebsp(rbsp, r, dst + o);
 }
 
-static bool is_vcl(enum oci_codec codec, uint8_t header)
+static bool is_vcl(enum chronotv_codec codec, uint8_t header)
 {
-	if (codec == OCI_CODEC_H264) {
+	if (codec == CHRONOTV_CODEC_H264) {
 		const uint8_t type = header & 0x1f;
 
 		return type >= 1 && type <= 5;
@@ -158,7 +158,7 @@ static bool is_vcl(enum oci_codec codec, uint8_t header)
 	return ((header >> 1) & 0x3f) <= 31;
 }
 
-bool oci_annexb_sei_offset(enum oci_codec codec, const uint8_t *au, size_t size, size_t *offset)
+bool chronotv_annexb_sei_offset(enum chronotv_codec codec, const uint8_t *au, size_t size, size_t *offset)
 {
 	for (size_t i = 0; i + 3 < size; i++) {
 		if (au[i] != 0 || au[i + 1] != 0 || au[i + 2] != 1)
@@ -174,17 +174,17 @@ bool oci_annexb_sei_offset(enum oci_codec codec, const uint8_t *au, size_t size,
 	return false;
 }
 
-size_t oci_annexb_stamp(enum oci_codec codec, const struct oci_stamp *stamp, const uint8_t *au, size_t size,
-			uint8_t *dst)
+size_t chronotv_annexb_stamp(enum chronotv_codec codec, const struct chronotv_stamp *stamp, const uint8_t *au,
+			     size_t size, uint8_t *dst)
 {
-	uint8_t sei[OCI_SEI_NAL_MAX];
+	uint8_t sei[CHRONOTV_SEI_NAL_MAX];
 	size_t offset;
 	size_t sei_size;
 
-	if (!oci_annexb_sei_offset(codec, au, size, &offset))
+	if (!chronotv_annexb_sei_offset(codec, au, size, &offset))
 		return 0;
 
-	sei_size = oci_sei_write(codec, stamp, sei);
+	sei_size = chronotv_sei_write(codec, stamp, sei);
 	memcpy(dst, au, offset);
 	memcpy(dst + offset, sei, sei_size);
 	memcpy(dst + offset + sei_size, au + offset, size - offset);

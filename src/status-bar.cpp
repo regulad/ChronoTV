@@ -27,14 +27,14 @@ static QPointer<QLabel> label;
  * (OBSBasicStats, UI/window-basic-stats.cpp), so the colors follow the
  * theme: Yami defines them, and its light variants inherit them
  * (UI/data/themes/Yami.obt). */
-static const char *level_class(enum oci_timesync_level level)
+static const char *level_class(enum chronotv_timesync_level level)
 {
 	switch (level) {
-	case OCI_TIMESYNC_LEVEL_GOOD:
+	case CHRONOTV_TIMESYNC_LEVEL_GOOD:
 		return "text-success";
-	case OCI_TIMESYNC_LEVEL_FAIR:
+	case CHRONOTV_TIMESYNC_LEVEL_FAIR:
 		return "text-warning";
-	case OCI_TIMESYNC_LEVEL_BAD:
+	case CHRONOTV_TIMESYNC_LEVEL_BAD:
 		return "text-danger";
 	default:
 		return "text-muted";
@@ -56,7 +56,7 @@ static void set_classes(QWidget *widget, const char *classes)
 	widget->setStyleSheet(qss);
 }
 
-bool oci_status_bar_create(void)
+bool chronotv_status_bar_create(void)
 {
 	auto *window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 
@@ -73,7 +73,7 @@ bool oci_status_bar_create(void)
 	return true;
 }
 
-void oci_status_bar_set(enum oci_timesync_level level, const char *text, const char *tooltip)
+void chronotv_status_bar_set(enum chronotv_timesync_level level, const char *text, const char *tooltip)
 {
 	if (!label)
 		return;
@@ -86,7 +86,7 @@ void oci_status_bar_set(enum oci_timesync_level level, const char *text, const c
 	label->setMinimumWidth(qMax(label->minimumWidth(), label->sizeHint().width()));
 }
 
-void oci_status_bar_destroy(void)
+void chronotv_status_bar_destroy(void)
 {
 	delete label.data();
 	label.clear();
