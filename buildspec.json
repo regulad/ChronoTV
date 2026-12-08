@@ -38,7 +38,7 @@
   },
   "name": "chronotv",
   "displayName": "ChronoTV for OBS",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "author": "Parker Wahle",
   "website": "https://github.com/regulad/ChronoTV",
   "email": "regulad@regulad.xyz"
