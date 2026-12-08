@@ -29,3 +29,4 @@ VUI
 Wahle
 winget
 WinHTTP
+Yami

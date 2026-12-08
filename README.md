@@ -7,6 +7,10 @@ machines by time.
 
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
 - H.264 and HEVC.
+- OBS's status bar shows how far off Windows Time reckons this computer's
+  clock is: green within half a frame, yellow within a frame, red beyond. It
+  shows `PENDING` in blue until Windows Time first syncs, and `AUX. CLOCK`
+  in blue where another time client keeps the clock.
 - A source, ChronoTV Clock, shows each frame's stamp as text, in UTC: OBS's
   Text (GDI+), with a date format in place of its text.
 

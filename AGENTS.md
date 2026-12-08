@@ -365,17 +365,29 @@ a breaking change (see [Versioning](#versioning)).
     so that two computers in the green agree within a frame;
   - yellow, under a frame;
   - red, a frame or more, or when the clock fails the check;
+  - blue, where there's nothing wrong and nothing to measure: Windows Time
+    is set up and hasn't synced yet, or another time client keeps the clock,
+    as Parker asked (2026-12-08);
   - gray, where a figure or the frame rate is unknown.
 
   The colors are the theme's classes that OBS's own stats window colors its
   figures with (`text-success`, `text-warning`, `text-danger` and
   `text-muted`, in `UI/window-basic-stats.cpp`), so they follow the theme.
+  The theme has no blue class, so blue is the label's own style sheet,
+  `color: palette(link)`: the theme's link color, which OBS sets in Qt's
+  palette from the theme's `palette_` variables (`PreparePalette` in
+  `UI/obs-app-theming.cpp`), Yami's `blue2`.
 - The figures show only for a clock that passes the check, since Windows
-  Time's offset reads 0 until it first syncs. One that fails shows
-  `Clock not synced` or `Clock not disciplined`, red, with the check's own
-  warning as its tooltip. One whose figures can't be read, as where another
-  time client keeps the clock, shows `Clock offset unknown`, gray. The words
-  are in `data/locale/en-US.ini`.
+  Time's offset reads 0 until it first syncs. In their place:
+  - `PENDING`, blue, while Windows Time is set up and waits for its first
+    sync, and `Clock not disciplined`, red, for a clock that fails the check
+    otherwise, each with the check's own warning as its tooltip;
+  - `AUX. CLOCK`, blue, where another time client keeps the clock, with
+    Windows Time stopped, which then publishes no figures;
+  - `Clock offset unknown`, gray, where the figures can't be read otherwise.
+
+  `PENDING` and `AUX. CLOCK` are Parker's words (2026-12-08). The words are
+  in `data/locale/en-US.ini`.
 - The level is the worst case, so internet NTP easily reads red at 60 fps.
   Parker's machine read `0.0us +/- 20.9ms`, its round trip to
   `pool.ntp.org` 41.7 ms (2026-12-08), though public servers agreed within

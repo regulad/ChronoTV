@@ -567,6 +567,9 @@ bool chronotv_timesync_read(struct chronotv_timesync_state *state)
 enum chronotv_timesync_level chronotv_timesync_level(const struct chronotv_timesync_state *state, uint32_t fps_num,
 						     uint32_t fps_den)
 {
+	if (chronotv_timesync_advice(state) == CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED ||
+	    chronotv_timesync_sources(state) == CHRONOTV_TIMESYNC_SOURCE_THIRD_PARTY)
+		return CHRONOTV_TIMESYNC_LEVEL_INFO;
 	if (chronotv_timesync_problems(state))
 		return CHRONOTV_TIMESYNC_LEVEL_BAD;
 	if (state->offset_us < 0 || state->roundtrip_us < 0 || fps_num == 0 || fps_den == 0)

@@ -343,9 +343,16 @@ static void test_timesync_level(void)
 	s.offset_us = INT64_MAX / 2;
 	CHECK(chronotv_timesync_level(&s, 240, 1) == CHRONOTV_TIMESYNC_LEVEL_BAD);
 
-	/* Failing the check is red, whatever the figures. */
+	/* Failing the check is red, whatever the figures, but for a Windows
+	 * Time that's set up and hasn't synced yet, which is blue. */
 	s = passing;
 	s.steered = false;
+	CHECK(chronotv_timesync_level(&s, 60, 1) == CHRONOTV_TIMESYNC_LEVEL_INFO);
+	s.w32time_running = false;
+	CHECK(chronotv_timesync_level(&s, 60, 1) == CHRONOTV_TIMESYNC_LEVEL_BAD);
+	s = passing;
+	s.steered = false;
+	s.poll_s = 604800;
 	CHECK(chronotv_timesync_level(&s, 60, 1) == CHRONOTV_TIMESYNC_LEVEL_BAD);
 
 	/* Nothing to judge by: a figure, or the frame rate. */
@@ -358,14 +365,14 @@ static void test_timesync_level(void)
 	s = passing;
 	CHECK(chronotv_timesync_level(&s, 0, 1) == CHRONOTV_TIMESYNC_LEVEL_UNKNOWN);
 	CHECK(chronotv_timesync_level(&s, 60, 0) == CHRONOTV_TIMESYNC_LEVEL_UNKNOWN);
-	/* Another client steers, with w32time stopped: it passes, and
-	 * Windows Time publishes nothing. */
+	/* Another client steers, with w32time stopped: it passes, Windows Time
+	 * publishes nothing, and it's blue. */
 	s = (struct chronotv_timesync_state){
 		.steered = true,
 		.offset_us = CHRONOTV_TIMESYNC_UNKNOWN,
 		.roundtrip_us = CHRONOTV_TIMESYNC_UNKNOWN,
 	};
-	CHECK(chronotv_timesync_level(&s, 60, 1) == CHRONOTV_TIMESYNC_LEVEL_UNKNOWN);
+	CHECK(chronotv_timesync_level(&s, 60, 1) == CHRONOTV_TIMESYNC_LEVEL_INFO);
 }
 
 static void test_timesync_figures(void)

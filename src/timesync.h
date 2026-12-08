@@ -153,7 +153,7 @@ void chronotv_timesync_counters_close(struct chronotv_timesync_counters *counter
 /* How the status bar colors the clock (AGENTS.md, "The status bar"). */
 enum chronotv_timesync_level {
 	/* Gray: nothing to judge it by, such as Windows Time's figures where
-	 * another time client keeps the clock. */
+	 * they can't be read. */
 	CHRONOTV_TIMESYNC_LEVEL_UNKNOWN,
 	/* Green: within half a frame, so that two computers that both are agree
 	 * within one. */
@@ -162,13 +162,19 @@ enum chronotv_timesync_level {
 	CHRONOTV_TIMESYNC_LEVEL_FAIR,
 	/* Red: a frame or more off, or the clock fails the check. */
 	CHRONOTV_TIMESYNC_LEVEL_BAD,
+	/* Blue: nothing wrong, and nothing to measure yet or here: Windows Time
+	 * is set up but hasn't synced (CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED), or
+	 * another time client keeps the clock
+	 * (CHRONOTV_TIMESYNC_SOURCE_THIRD_PARTY). */
+	CHRONOTV_TIMESYNC_LEVEL_INFO,
 };
 
 /* The level of a clock offset_us off, give or take half of roundtrip_us,
  * against a frame of the video at fps_num / fps_den frames a second:
- * CHRONOTV_TIMESYNC_LEVEL_BAD whenever the clock fails the check, and
- * CHRONOTV_TIMESYNC_LEVEL_UNKNOWN where the check passes but a figure or the
- * frame rate is unknown. */
+ * CHRONOTV_TIMESYNC_LEVEL_INFO where Windows Time hasn't synced yet or
+ * another time client keeps the clock, CHRONOTV_TIMESYNC_LEVEL_BAD wherever
+ * else the clock fails the check, and CHRONOTV_TIMESYNC_LEVEL_UNKNOWN where
+ * the check passes but a figure or the frame rate is unknown. */
 enum chronotv_timesync_level chronotv_timesync_level(const struct chronotv_timesync_state *state, uint32_t fps_num,
 						     uint32_t fps_den);
 

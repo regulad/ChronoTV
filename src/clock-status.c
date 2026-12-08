@@ -35,6 +35,8 @@ static os_event_t *stop;
 struct reading {
 	enum chronotv_timesync_level level;
 	enum chronotv_timesync_advice advice;
+	/* Another time client keeps the clock, with Windows Time stopped. */
+	bool third_party;
 	bool has_figures;
 	char figures[CHRONOTV_TIMESYNC_FIGURES_SIZE];
 };
@@ -44,11 +46,14 @@ struct reading {
 static void words(const struct reading *r, const char **text, const char **tooltip)
 {
 	if (r->advice == CHRONOTV_TIMESYNC_ADVICE_NOT_SYNCED) {
-		*text = obs_module_text("ClockStatus.NotSynced");
+		*text = obs_module_text("ClockStatus.Pending");
 		*tooltip = obs_module_text(chronotv_timesync_warning_key(r->advice));
 	} else if (r->advice != CHRONOTV_TIMESYNC_ADVICE_NONE) {
 		*text = obs_module_text("ClockStatus.NotDisciplined");
 		*tooltip = obs_module_text(chronotv_timesync_warning_key(r->advice));
+	} else if (r->third_party) {
+		*text = obs_module_text("ClockStatus.Aux");
+		*tooltip = obs_module_text("ClockStatus.AuxTooltip");
 	} else {
 		*text = obs_module_text("ClockStatus.Unknown");
 		*tooltip = obs_module_text("ClockStatus.UnknownTooltip");
@@ -110,6 +115,7 @@ static void read_clock(struct chronotv_timesync_counters **counters)
 
 	r->level = chronotv_timesync_level(&state, ovi.fps_num, ovi.fps_den);
 	r->advice = chronotv_timesync_advice(&state);
+	r->third_party = chronotv_timesync_sources(&state) == CHRONOTV_TIMESYNC_SOURCE_THIRD_PARTY;
 	r->has_figures = chronotv_timesync_figures(&state, r->figures);
 	obs_queue_task(OBS_TASK_UI, show, r, false);
 }

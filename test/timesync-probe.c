@@ -44,7 +44,7 @@ int main(void)
 
 	/* What the status bar would show at 60 fps (its figures in UTF-8), and
 	 * how long its once-a-second reading takes with the counters open. */
-	static const char *const levels[] = {"unknown", "good", "fair", "bad"};
+	static const char *const levels[] = {"unknown", "good", "fair", "bad", "info"};
 	char figures[CHRONOTV_TIMESYNC_FIGURES_SIZE];
 	struct chronotv_timesync_counters *counters = chronotv_timesync_counters_open();
 	struct chronotv_timesync_state again;
