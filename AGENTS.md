@@ -748,6 +748,10 @@ a breaking change (see [Versioning](#versioning)).
   and `guest.ps1` in the sandbox. The sandbox runs everything elevated, a
   scheduled task asked for a limited token included, so its setup shows no
   UAC shield on Install (2026-12-08).
+- `screenshots/` holds the screenshots that `test/sandbox/screenshots.ps1`
+  takes, committed at its root as Parker asked (2026-12-08): the README
+  shows `obs-clock.png`, and pages elsewhere, such as the dl30rock post on
+  regulad.net, use the rest. A change to what they show takes them again.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:

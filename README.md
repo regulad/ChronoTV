@@ -14,6 +14,10 @@ machines by time.
 - A source, ChronoTV Clock, shows each frame's stamp as text, in UTC: OBS's
   Text (GDI+), with a date format in place of its text.
 
+![OBS with a ChronoTV Clock source in its preview, showing the time in UTC,
+and the clock's offset at the right of its status
+bar](screenshots/obs-clock.png)
+
 It's in early development.
 
 ## Requirements
