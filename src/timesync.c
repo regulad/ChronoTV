@@ -591,12 +591,11 @@ bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OC
 {
 	/* U+03BC GREEK SMALL LETTER MU and U+00B1 PLUS-MINUS SIGN, in UTF-8. */
 	static const char format[] = "%.1f\xCE\xBC"
-				     "s \xC2\xB1 %.1f\xCE\xBC"
-				     "s";
+				     "s \xC2\xB1 %.1fms";
 
 	buffer[0] = '\0';
 	if (state->offset_us < 0 || state->roundtrip_us < 0)
 		return false;
 	return snprintf(buffer, OCI_TIMESYNC_FIGURES_SIZE, format, (double)state->offset_us,
-			(double)state->roundtrip_us / 2.0) > 0;
+			(double)state->roundtrip_us / 2000.0) > 0;
 }

@@ -174,9 +174,10 @@ enum oci_timesync_level oci_timesync_level(const struct oci_timesync_state *stat
 #define OCI_TIMESYNC_FIGURES_SIZE 64
 
 /* The offset and half the round trip as the status bar shows them, in UTF-8:
- * "1234.0us +/- 2500.5us", with a mu for the u and a plus-minus sign for the
- * +/-, as Parker asked (2026-12-08). False, and buffer empty, where either is
- * unknown. */
+ * "1234.0us +/- 8.2ms", with a mu for the u and a plus-minus sign for the
+ * +/-: the offset in microseconds, and half the round trip in milliseconds,
+ * the unit a round trip is measured in, as Parker asked (2026-12-08). False,
+ * and buffer empty, where either is unknown. */
 bool oci_timesync_figures(const struct oci_timesync_state *state, char buffer[OCI_TIMESYNC_FIGURES_SIZE]);
 
 /* 0 if the clock is disciplined, else the problems. A clock something other

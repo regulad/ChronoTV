@@ -368,15 +368,21 @@ static void test_timesync_level(void)
 
 static void test_timesync_figures(void)
 {
-	/* "1234.0" MU "s " PLUS-MINUS " 2500.5" MU "s", in UTF-8. */
+	/* "1234.0" MU "s " PLUS-MINUS " 8.2ms", in UTF-8: the offset in
+	 * microseconds, half the round trip in milliseconds, each to a tenth. */
 	static const char want[] = "1234.0\xCE\xBC"
-				   "s \xC2\xB1 2500.5\xCE\xBC"
-				   "s";
-	struct oci_timesync_state s = {.offset_us = 1234, .roundtrip_us = 5001};
+				   "s \xC2\xB1 8.2ms";
+	static const char small[] = "40.0\xCE\xBC"
+				    "s \xC2\xB1 0.1ms";
+	struct oci_timesync_state s = {.offset_us = 1234, .roundtrip_us = 16400};
 	char got[OCI_TIMESYNC_FIGURES_SIZE];
 
 	CHECK(oci_timesync_figures(&s, got));
 	check_bytes("figures", (const uint8_t *)got, strlen(got), (const uint8_t *)want, sizeof(want) - 1);
+	s.offset_us = 40;
+	s.roundtrip_us = 200;
+	CHECK(oci_timesync_figures(&s, got));
+	check_bytes("small figures", (const uint8_t *)got, strlen(got), (const uint8_t *)small, sizeof(small) - 1);
 
 	/* The longest figures fit. */
 	s.offset_us = INT64_MAX;

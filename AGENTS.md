@@ -322,10 +322,13 @@ a breaking change (see [Versioning](#versioning)).
 - The plugin shows the clock in OBS's status bar, right after the FPS, as
   Parker asked (2026-12-08): how far Windows Time reckons the clock is off
   (`Computed Time Offset`), plus or minus half of its last round trip to its
-  time server (`NTP Roundtrip Delay`), as `1234.0us +/- 2500.5us`, with a
-  `μ` for each `u` and a plus-minus sign for the `+/-`
-  (`oci_timesync_figures()`). Half the round trip is as far as an uneven
-  network path can throw the offset off: variation in the delay "can cause
+  time server (`NTP Roundtrip Delay`), as `1234.0us +/- 8.2ms`, with a `μ`
+  for the `u` and a plus-minus sign for the `+/-`
+  (`oci_timesync_figures()`). The offset is in microseconds, and half the
+  round trip in milliseconds, the unit a round trip is measured in, as
+  `ping` gives it, as Parker asked (2026-12-08); both were in microseconds
+  at first. Half the round trip is as far as an uneven network path can
+  throw the offset off: variation in the delay "can cause
   noise as large as one half of the round trip time" (Microsoft Learn,
   "Time accuracy improvements for Windows Server 2016," Network
   considerations). No name goes before the figures, by Parker's format;
@@ -349,13 +352,15 @@ a breaking change (see [Versioning](#versioning)).
   time client keeps the clock, shows `Clock offset unknown`, gray. The words
   are in `data/locale/en-US.ini`.
 - The level is the worst case, so internet NTP easily reads red at 60 fps.
-  Parker's machine read `0.0us +/- 20851.0us`, its round trip to
+  Parker's machine read `0.0us +/- 20.9ms`, its round trip to
   `pool.ntp.org` 41.7 ms (2026-12-08), though public servers agreed within
   5 ms of each other (above). Microsoft Learn calls a round trip over 10 ms
   a network latency problem, which a closer time source fixes (the same
   table). Moved to `time.cloudflare.com` by regulad/dotfiles the same day,
-  it read `2458.0us +/- 8251.5us`, yellow, a 16.5 ms round trip with the
-  offset still settling from the pool's.
+  it read `2458.0us +/- 8.3ms`, yellow, a 16.5 ms round trip with the
+  offset still settling from the pool's, and once settled, polling every
+  64 s, `0.0us +/- 8.2ms`, green at 60 fps, just under half a frame's
+  8.3 ms.
 - `src/clock-status.c` reads the clock every second (`PERIOD_MS`), on a
   thread of its own rather than the check's task queue, which waits on
   Windows Time for up to 10 s at a time while OBS starts. It keeps Windows
