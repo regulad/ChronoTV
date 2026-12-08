@@ -1,12 +1,15 @@
-# run.ps1's setup, as SYSTEM in Windows Sandbox (Windows PowerShell 5.1).
-# Turns Smart App Control off, sets DO_NOT_TRACK, installs the Visual C++
-# runtime, OBS and ChronoTV's MSI, waits for the clock to pass the
-# plugin's check, and seeds OBS's settings for the sandbox's user: an SRT
-# stream to a local listener, x264, no wizard.
+# run.ps1's and screenshots.ps1's setup, as SYSTEM in Windows Sandbox
+# (Windows PowerShell 5.1). Turns Smart App Control off, sets DO_NOT_TRACK,
+# installs the Visual C++ runtime, OBS and ChronoTV's MSI, waits for the
+# clock to pass the plugin's check, and seeds OBS's settings for the
+# sandbox's user: an SRT stream to a local listener, x264, no wizard.
 param(
     # The file names of OBS's installer, in C:\dl, and of the MSI, in C:\msi.
     [Parameter(Mandatory)] [string] $Obs,
-    [Parameter(Mandatory)] [string] $Msi
+    [Parameter(Mandatory)] [string] $Msi,
+    # For screenshots.ps1: leaves the MSI and the clock to shots.ps1, which
+    # installs it through its pages as the sandbox's user.
+    [switch] $Interactive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,22 +37,24 @@ try {
     "OBS installer exit $($p.ExitCode)"
     $bin = 'C:\Program Files\obs-studio\bin\64bit'
     "obs64.exe $((Get-Item "$bin\obs64.exe").VersionInfo.ProductVersion)"
+    # obs-websocket listens on every interface, and Windows Firewall would
+    # ask over OBS whether to let the network in, in front of its windows.
+    # Without the question, its default, blocking, holds, as it did while the
+    # question went unanswered; the scripts reach OBS over loopback.
+    Set-NetFirewallProfile -All -NotifyOnListen False
 
-    $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\msi\$Msi`"", '/qn', '/l*v', "`"$out\msi.log`"" -Wait -PassThru
-    "msiexec exit $($p.ExitCode)"
-    if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
-    Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
-    Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\chronotv' | ForEach-Object { $_.FullName }
+    if (-not $Interactive) {
+        $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\msi\$Msi`"", '/qn', '/l*v', "`"$out\msi.log`"" -Wait -PassThru
+        "msiexec exit $($p.ExitCode)"
+        if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
+        Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
+        Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\chronotv' | ForEach-Object { $_.FullName }
 
-    # Until the clock passes, the plugin shows a modal warning as OBS starts.
-    $deadline = (Get-Date).AddMinutes(6)
-    do {
-        Start-Sleep -Seconds 10
-        $probe = & C:\probe\chronotv-timesync-probe.exe
-    } until (($probe -match '\(disciplined\)') -or (Get-Date) -gt $deadline)
-    $probe
-    if (-not ($probe -match '\(disciplined\)')) { throw 'the clock never passed the check' }
-    "clock passed at $((Get-Date).ToUniversalTime().ToString('o'))"
+        # Until the clock passes, the plugin shows a modal warning as OBS
+        # starts.
+        . C:\kit\guest.ps1
+        if (-not (Wait-Clock)) { throw 'the clock never passed the check' }
+    }
 
     $cfg = 'C:\Users\WDAGUtilityAccount\AppData\Roaming\obs-studio'
     New-Item -ItemType Directory -Force "$cfg\basic\profiles\ChronoTV" | Out-Null
@@ -70,7 +75,8 @@ try {
     Set-Content -Encoding ascii "$cfg\basic\profiles\ChronoTV\service.json" `
         '{"type":"rtmp_custom","settings":{"server":"srt://127.0.0.1:9000?mode=caller","key":"","use_auth":false,"bwtest":false}}'
     # obs-websocket, local and without a password, so that stream.ps1 can stop
-    # the stream before closing OBS, which otherwise asks "Exit OBS?".
+    # the stream before closing OBS, which otherwise asks "Exit OBS?", and
+    # shots.ps1 can add the clock source and open its properties.
     New-Item -ItemType Directory -Force "$cfg\plugin_config\obs-websocket" | Out-Null
     Set-Content -Encoding ascii "$cfg\plugin_config\obs-websocket\config.json" `
         '{"alerts_enabled":false,"auth_required":false,"first_load":false,"server_enabled":true,"server_password":"","server_port":4455}'

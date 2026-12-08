@@ -1,0 +1,238 @@
+# What the scripts in the sandbox share, in Windows PowerShell 5.1:
+# dot-sourced by stream.ps1 and shots.ps1, as the sandbox's signed-in user,
+# and by setup.ps1, as SYSTEM, for Wait-Clock.
+
+$ErrorActionPreference = 'Stop'
+$out = 'C:\out'
+$ObsBin = 'C:\Program Files\obs-studio\bin\64bit'
+# The profile setup.ps1 seeds.
+$ObsArgs = @('--profile', 'ChronoTV', '--disable-updater', '--disable-shutdown-check')
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Windows' own calls, for driving and capturing other processes' windows.
+# Windows PowerShell compiles it as C# 5.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Win {
+    public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    static extern IntPtr SendMessageText(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder lParam);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
+
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+
+    public static List<IntPtr> TopLevel() {
+        List<IntPtr> found = new List<IntPtr>();
+        EnumWindows(delegate (IntPtr h, IntPtr l) { found.Add(h); return true; }, IntPtr.Zero);
+        return found;
+    }
+
+    public static List<IntPtr> Children(IntPtr parent) {
+        List<IntPtr> found = new List<IntPtr>();
+        EnumChildWindows(parent, delegate (IntPtr h, IntPtr l) { found.Add(h); return true; }, IntPtr.Zero);
+        return found;
+    }
+
+    public static uint Pid(IntPtr hwnd) {
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return pid;
+    }
+
+    // Brings a window to the foreground, which Windows lets only the
+    // foreground's own input do, so this thread joins it for the call.
+    // Returns whether the window is in the foreground.
+    public static bool Activate(IntPtr hwnd) {
+        IntPtr foreground = GetForegroundWindow();
+        if (foreground == hwnd) return true;
+        uint pid;
+        uint theirs = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out pid);
+        uint mine = GetCurrentThreadId();
+        bool attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+        try {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        } finally {
+            if (attached) AttachThreadInput(mine, theirs, false);
+        }
+        return GetForegroundWindow() == hwnd;
+    }
+
+    // WM_GETTEXT, which reads a control's text in another process, where
+    // GetWindowText reads only a window's caption.
+    public static string Text(IntPtr hwnd) {
+        int length = SendMessage(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero).ToInt32();
+        StringBuilder text = new StringBuilder(length + 1);
+        SendMessageText(hwnd, 0x000D, new IntPtr(length + 1), text);
+        return text.ToString();
+    }
+
+    // The window as it's drawn, without the borders it resizes by
+    // (DWMWA_EXTENDED_FRAME_BOUNDS), in physical pixels.
+    public static RECT Frame(IntPtr hwnd) {
+        RECT r;
+        int hr = DwmGetWindowAttribute(hwnd, 9, out r, Marshal.SizeOf(typeof(RECT)));
+        if (hr != 0) throw new Win32Exception(hr);
+        return r;
+    }
+}
+'@
+# Physical pixels everywhere, as the frame's bounds are.
+[Win]::SetProcessDPIAware() | Out-Null
+
+function Save-Screen([string] $Name) {
+    $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+    $bmp.Save("$out\$Name.png", [Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+}
+
+# A window as it's drawn, brought to the front, with the pointer off it and
+# without keyboard cues (focus rectangles and underlined access keys), as
+# someone using a mouse sees it.
+function Save-Window([IntPtr] $Window, [string] $Name) {
+    if (-not [Win]::Activate($Window)) { "$Name isn't in the foreground, so it may be drawn inactive" }
+    [Win]::SetCursorPos(0, 0) | Out-Null
+    # UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL: WM_CHANGEUISTATE to the
+    # window, and WM_UPDATEUISTATE to each control, in case a dialog keeps the
+    # first from them. A control takes the state without drawing itself
+    # again, so all of them are drawn again (RDW_INVALIDATE | RDW_ERASE |
+    # RDW_ALLCHILDREN | RDW_UPDATENOW).
+    $hide = [IntPtr]0x30001
+    [Win]::SendMessage($Window, 0x0127, $hide, [IntPtr]::Zero) | Out-Null
+    foreach ($c in [Win]::Children($Window)) { [Win]::SendMessage($c, 0x0128, $hide, [IntPtr]::Zero) | Out-Null }
+    [Win]::RedrawWindow($Window, [IntPtr]::Zero, [IntPtr]::Zero, 0x0185) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $r = [Win]::Frame($Window)
+    $size = New-Object Drawing.Size ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+    $bmp = New-Object Drawing.Bitmap $size.Width, $size.Height
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $size)
+    $bmp.Save("$out\$Name.png", [Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    "$Name.png: $($size.Width) x $($size.Height)"
+}
+
+# A visible top-level window of a process whose title is like $Title, or
+# $null.
+function Find-Window([int] $ProcessId, [string] $Title) {
+    foreach ($w in [Win]::TopLevel()) {
+        if ([Win]::Pid($w) -eq $ProcessId -and [Win]::IsWindowVisible($w) -and [Win]::Text($w) -like $Title) { return $w }
+    }
+}
+
+# A control's text as it reads: without its access key's ampersand or the
+# style Windows Installer names in braces ({\ChronoTVUI_Title}).
+function Get-ControlText([IntPtr] $Control) {
+    ([Win]::Text($Control) -replace '^\{[\\&][^}]*\}', '') -replace '&', ''
+}
+
+# A visible control of $Window whose text is like $Text, or $null.
+function Find-Control([IntPtr] $Window, [string] $Text) {
+    foreach ($c in [Win]::Children($Window)) {
+        if ([Win]::IsWindowVisible($c) -and (Get-ControlText $c) -like $Text) { return $c }
+    }
+}
+
+# Presses a button as a click does: BN_CLICKED, in WM_COMMAND, to its
+# parent.
+function Push-Button([IntPtr] $Window, [string] $Text) {
+    $button = Find-Control $Window $Text
+    if ($null -eq $button) { throw "no $Text button" }
+    if (-not [Win]::IsWindowEnabled($button)) { throw "$Text is grayed out" }
+    [Win]::PostMessage([Win]::GetParent($button), 0x0111, [IntPtr][Win]::GetDlgCtrlID($button), $button) | Out-Null
+}
+
+# Waits up to $Minutes for the clock to pass the plugin's check, which the
+# probe reports as disciplined, and says whether it did.
+function Wait-Clock([int] $Minutes = 6) {
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    do {
+        Start-Sleep -Seconds 10
+        $probe = & C:\probe\chronotv-timesync-probe.exe
+    } until (($probe -match '\(disciplined\)') -or (Get-Date) -gt $deadline)
+    $probe | Out-Host
+    $passed = [bool]($probe -match '\(disciplined\)')
+    if ($passed) { "clock passed at $((Get-Date).ToUniversalTime().ToString('o'))" | Out-Host }
+    $passed
+}
+
+function Start-Obs([string[]] $Arguments = @()) {
+    Start-Process "$ObsBin\obs64.exe" -WorkingDirectory $ObsBin -PassThru -ArgumentList ($ObsArgs + $Arguments)
+}
+
+function Stop-Obs([Diagnostics.Process] $Obs, [string] $Name) {
+    $Obs.CloseMainWindow() | Out-Null
+    if (-not $Obs.WaitForExit(30000)) { "$Name did not exit; killing it"; Save-Screen "screen-$Name-stuck"; $Obs.Kill() }
+}
+
+# First start: OBS makes its default scene collection, then closes. It acts
+# on --startstreaming only when it loads one from a file (OBSBasic::LoadData).
+function Initialize-Obs {
+    $first = Start-Obs
+    $scenes = "$env:APPDATA\obs-studio\basic\scenes\Untitled.json"
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not (Test-Path $scenes) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+    Start-Sleep -Seconds 5
+    Save-Screen 'screen-first'
+    "scene collection made: $(Test-Path $scenes)"
+    Stop-Obs $first 'first'
+}
+
+# One obs-websocket 5 request, with no events subscribed. Returns the
+# response's JSON.
+function Invoke-Obs([string] $RequestType, [hashtable] $RequestData = @{}) {
+    $ct = [Threading.CancellationToken]::None
+    $ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $ws.ConnectAsync([Uri]'ws://127.0.0.1:4455', $ct).Wait()
+    $buf = New-Object byte[] 65536
+    $receive = {
+        $text = ''
+        do {
+            $r = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $ct).Result
+            $text += [Text.Encoding]::UTF8.GetString($buf, 0, $r.Count)
+        } until ($r.EndOfMessage)
+        $text
+    }
+    $send = {
+        param([string] $s)
+        $b = [Text.Encoding]::UTF8.GetBytes($s)
+        $ws.SendAsync([ArraySegment[byte]]::new($b), 'Text', $true, $ct).Wait()
+    }
+    & $receive | Out-Null
+    & $send '{"op":1,"d":{"rpcVersion":1,"eventSubscriptions":0}}'
+    & $receive | Out-Null
+    $request = @{ op = 6; d = @{ requestType = $RequestType; requestId = '1'; requestData = $RequestData } }
+    & $send (ConvertTo-Json $request -Compress -Depth 10)
+    $response = & $receive
+    $ws.CloseAsync('NormalClosure', '', $ct).Wait()
+    $response
+}

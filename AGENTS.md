@@ -734,6 +734,13 @@ a breaking change (see [Versioning](#versioning)).
   `sandbox/` is the release test (see [Scope](#scope)), started by hand
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
   OBS; `run.ps1` says how to run it and what it depends on.
+  `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
+  sandbox: the installer's pages, which it drives through Windows' own
+  messages, since Windows Installer's controls offer UI Automation nothing
+  to press, and the clock source in OBS. Both share `host.ps1` on the host
+  and `guest.ps1` in the sandbox. The sandbox runs everything elevated, a
+  scheduled task asked for a limited token included, so its setup shows no
+  UAC shield on Install (2026-12-08).
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
   at `3e7d7ac`. Changes from it:
