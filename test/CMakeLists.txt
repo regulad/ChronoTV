@@ -1,5 +1,5 @@
 add_executable(chronotv-unit unit.c)
-target_link_libraries(chronotv-unit PRIVATE chronotv-bitstream chronotv-timesync)
+target_link_libraries(chronotv-unit PRIVATE chronotv-bitstream chronotv-clock-format chronotv-timesync)
 add_test(NAME unit COMMAND chronotv-unit)
 
 # Reads this computer's clock settings, as the plugin does; passes when every

@@ -58,6 +58,12 @@ target_include_directories(chronotv-timesync PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(chronotv-timesync PUBLIC advapi32 pdh)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-timesync)
 
+# The clock source's format doesn't depend on libobs either, so the tests
+# build it too.
+add_library(chronotv-clock-format STATIC src/clock-format.c)
+target_include_directories(chronotv-clock-format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-clock-format)
+
 # sentry-native (third_party/sentry-native, MIT), Sentry's SDK for C, for the
 # diagnostics (AGENTS.md, "Diagnostics"). It's built as its own CMake project,
 # twice, as each DLL that links it is built: the plugin's with the C runtime's
@@ -169,7 +175,14 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-diagnostics)
 
 target_sources(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE src/clock.c src/clock-status.c src/dialog.c src/plugin-main.c src/status-bar.cpp src/timesync-warning.c
+  PRIVATE
+    src/clock.c
+    src/clock-source.c
+    src/clock-status.c
+    src/dialog.c
+    src/plugin-main.c
+    src/status-bar.cpp
+    src/timesync-warning.c
 )
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CHRONOTV_DSNS=${_chronotv_dsns})
 

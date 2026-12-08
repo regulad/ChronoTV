@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /* Unit tests of the bitstream and time code, against values worked out by
- * hand, and of the clock check's verdicts. check-ffmpeg.ps1 checks the same
- * bitstream code against FFmpeg's parsers. */
+ * hand, of the clock check's verdicts, and of the clock source's format.
+ * check-ffmpeg.ps1 checks the same bitstream code against FFmpeg's parsers. */
 
 #include "bitstream.h"
+#include "clock-format.h"
 #include "timestamp.h"
 #include "timesync.h"
 
@@ -613,6 +614,54 @@ static void test_timesync_redaction(void)
 	CHECK(!chronotv_timesync_ntp_server_redacted(L"x", small, 0));
 }
 
+/* 2026-12-08T21:04:05.117999999Z, a Tuesday: 1796763845 s after 1970-01-01. */
+#define CLOCK_INSTANT_NS (1796763845LL * 1000000000 + 117999999)
+
+static bool formats_to(const char *format, const char *want)
+{
+	char got[128];
+
+	if (!chronotv_clock_format(format, CLOCK_INSTANT_NS, got, sizeof(got))) {
+		fprintf(stderr, "clock format \"%s\": refused, want \"%s\"\n", format, want);
+		return false;
+	}
+	if (strcmp(got, want) != 0) {
+		fprintf(stderr, "clock format \"%s\": got \"%s\", want \"%s\"\n", format, got, want);
+		return false;
+	}
+	return true;
+}
+
+static void test_clock_format(void)
+{
+	char small[8];
+
+	CHECK(formats_to(CHRONOTV_CLOCK_DEFAULT_FORMAT, "2026-12-08 21:04:05.117Z"));
+	/* GNU date's %N: nanoseconds, truncated to a width, zeros past 9. */
+	CHECK(formats_to("%N", "117999999"));
+	CHECK(formats_to("%1N|%3N|%6N|%0N", "1|117|117999|117999999"));
+	CHECK(formats_to("%12N", "117999999000"));
+	CHECK(formats_to("%s", "1796763845"));
+	/* UTC, as `date -u` writes it, not the local zone. */
+	CHECK(formats_to("%z %:z %Z", "+0000 +00:00 UTC"));
+	/* The C runtime's directives, in the "C" locale, and its # flag. */
+	CHECK(formats_to("%a %b %#d %j", "Tue Dec 8 342"));
+	CHECK(formats_to("100%% at %H%%N", "100% at 21%N"));
+	/* UTF-8 text around the directives. */
+	CHECK(formats_to("Zeit \xc2\xb7 %H:%M \xe2\x8c\x9a", "Zeit \xc2\xb7 21:04 \xe2\x8c\x9a"));
+	CHECK(formats_to("", ""));
+
+	/* Refused, without ending the process: directives the C runtime doesn't
+	 * know, a width on one that takes none, and a % at the end. */
+	CHECK(!chronotv_clock_format("%Q", CLOCK_INSTANT_NS, small, sizeof(small)) && !small[0]);
+	CHECK(!chronotv_clock_format("%5d", CLOCK_INSTANT_NS, small, sizeof(small)));
+	CHECK(!chronotv_clock_format("%H%", CLOCK_INSTANT_NS, small, sizeof(small)));
+	/* What doesn't fit, and times before 1970. */
+	CHECK(!chronotv_clock_format("%Y-%m-%d", CLOCK_INSTANT_NS, small, sizeof(small)) && !small[0]);
+	CHECK(!chronotv_clock_format("%Y", -1, small, sizeof(small)));
+	CHECK(chronotv_clock_format("%Y", 0, small, sizeof(small)) && strcmp(small, "1970") == 0);
+}
+
 int main(void)
 {
 	test_st0604_payload();
@@ -631,6 +680,7 @@ int main(void)
 	test_timesync_server_replaceable();
 	test_timesync_server_offered();
 	test_timesync_redaction();
+	test_clock_format();
 
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);

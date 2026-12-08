@@ -12,6 +12,7 @@
  * "Diagnostics"). */
 
 #include "bitstream.h"
+#include "clock-source.h"
 #include "clock-status.h"
 #include "clock.h"
 #include "diagnostics.h"
@@ -400,6 +401,7 @@ static void start_diagnostics(void)
 static void load(void)
 {
 	start_diagnostics();
+	chronotv_clock_source_register();
 	obs_frontend_add_event_callback(on_frontend_event, NULL);
 	obs_log(LOG_INFO, "loaded (version %s); %s", PLUGIN_VERSION, chronotv_diagnostics_state(DSN));
 }

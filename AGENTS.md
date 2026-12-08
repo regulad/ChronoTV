@@ -477,6 +477,67 @@ a breaking change (see [Versioning](#versioning)).
   is wrong; don't copy it either.
 - Every SEI payload gets emulation-prevention bytes.
 
+## The clock source
+
+- **ChronoTV Clock** (`chronotv_clock`, `src/clock-source.c`) is a source
+  that shows each frame's time as text, in UTC: the instant that frame's
+  stamp carries, as Parker asked (2026-12-08). Its format defaults to
+  `%Y-%m-%d %H:%M:%S.%3NZ` (`CHRONOTV_CLOCK_DEFAULT_FORMAT`), the `Z`
+  marking UTC, by Parker's choice.
+- **It's OBS's own Text (GDI+) without its text and file options,** as
+  Parker chose (2026-12-08): obs-text's `text_gdiplus_v3`, as a private
+  child, which the clock gives its text. The GDI+ source takes its text only
+  as typed or from a file, so it has nothing a template could fill in. The
+  clock's properties are the format, then the GDI+ source's own, in a group,
+  from its own code, so that a newer OBS's options come with it, but for
+  those the clock sets itself (`TEXT_OWN`: `text`, `read_from_file`,
+  `file`, `chatlog` and `chatlog_lines`). Its defaults are the GDI+
+  source's, from `obs_get_source_defaults()`, but for its font's face,
+  Consolas in place of Arial (`DEFAULT_FACE`), monospace as Parker asked
+  (2026-12-08), and TrueType (below). Its settings are the GDI+
+  source's too, but for the format, and go to the child as they are. libobs
+  calls a property's callback with the topmost properties, and
+  `obs_properties_get()` searches groups, so the GDI+ source's callbacks
+  work in the group, and find nothing for the properties left out.
+- OBS builds obs-text only on Windows, all that ChronoTV runs on. Without
+  it, the clock draws nothing and logs a warning. `text_gdiplus_v3` is still
+  obs-text's newest version on OBS's `master` (2026-12-08).
+- **It's the frame's time, to the frame.** A tick callback
+  (`obs_add_tick_callback()`), which libobs runs before any source ticks
+  (`tick_sources()` in `libobs/obs-video.c`), sets the child's text from
+  `obs_get_video_frame_time()`, the frame's `cts` once it's encoded, through
+  the pairing of clocks that the stamps use (`chronotv_clock_offset()`, see
+  [What the time means](#what-the-time-means)), taken again for every frame.
+  libobs defers a video source's update to its own tick, later in the same
+  pass, so the child draws the text in that frame. The stamp's pairing is
+  taken again as the packet is stamped, so the two differ only across a step
+  of the system clock in between. A frame that OBS repeats when it falls
+  behind gets a later `cts` than the time drawn in it.
+- The child is updated only when the text changes: every frame for a format
+  with milliseconds, and once a second for one without. Each update has the
+  GDI+ source draw the text again and upload it, on OBS's graphics thread.
+- GDI+ draws only TrueType and OpenType fonts, and OBS's font dialog offers
+  Windows' raster fonts too, such as `Courier` (`COURE.FON`), unlike
+  `Courier New`. The GDI+ source falls back to Arial only where
+  `CreateFontIndirect()` fails (`TextSource::UpdateFont`), which it doesn't
+  for a raster font: GDI+ refuses the font, and every `MeasureString` and
+  `DrawString` fails with status 2, so the source draws nothing, and logs
+  four warnings for each update, every frame for the clock (Parker's OBS,
+  2026-12-08). .NET's `Font.FromHfont` on it says "Only TrueType fonts are
+  supported. This is not a TrueType font."
+- **The format** (`src/clock-format.c`) doesn't use libobs, so it builds as
+  a static library, `chronotv-clock-format`, which the tests link too. It's
+  `strftime`'s, through the C runtime's `_wcsftime_l` in the `C` locale, so
+  that names of days and months are English whatever Windows' locale, and
+  GNU `date`'s `%N`, the second's nanoseconds, or `%<width>N`, truncated to
+  that width, as gnulib's `lib/strftime.c` does. The C runtime gives `%z`
+  and `%Z` the local zone, so they're written out for UTC: `+0000`, with
+  `%:z` `+00:00`, as GNU's, and `UTC`. So is `%s`, which the C runtime
+  lacks. A directive the C runtime refuses reaches its invalid parameter
+  handler, which a thread-local one in its place turns into a failure
+  rather than ending OBS. Then, or when the text would be too long, the
+  clock shows the format as written, and logs that once.
+
 ## Diagnostics
 
 - **What and where:** crash reports and diagnostics go to Sentry, through
@@ -503,14 +564,15 @@ a breaking change (see [Versioning](#versioning)).
   `DO_NOT_TRACK`, which counts when set to anything but empty, `0` or
   `false`.
 - **Crashes only in ChronoTV's own code.** Each entry point (the
-  packet callback, the frontend's events, the module's load and unload, each
-  custom action) runs its body under
+  packet callback, the frontend's events, the module's load and unload, the
+  clock source's callbacks, each custom action) runs its body under
   `__try`/`__except (chronotv_diagnostics_crashed(...))`. The filter reports the
   crash through `sentry_handle_exception()` and returns
   `EXCEPTION_CONTINUE_SEARCH`, so OBS's own crash handler still runs. It
   skips breakpoints, single steps, C++ exceptions and stack overflows. The
   warnings' `MessageBoxW` (`src/dialog.c`) stays outside its guard: its
-  modal loop runs OBS's windows, whose crashes aren't ours. A crash is written to the SDK's
+  modal loop runs OBS's windows, whose crashes aren't ours, and so do the
+  clock source's calls into the GDI+ source. A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
   `ChronoTV-installer` in the installer's temporary folder) and sent
   at the next start.
@@ -616,7 +678,10 @@ a breaking change (see [Versioning](#versioning)).
   tests link. Neither does the clock check, `timesync.c`, which builds as
   `chronotv-timesync` for the plugin and the tests, nor do the
   diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
-  build as `chronotv-diagnostics`. `clock.c` pairs the clocks,
+  build as `chronotv-diagnostics`, nor the clock source's format,
+  `clock-format.c`, which builds as `chronotv-clock-format`.
+  `clock-source.c` is the clock source (see
+  [The clock source](#the-clock-source)). `clock.c` pairs the clocks,
   `timesync-warning.c` reports the check in OBS, `clock-status.c` reads
   the clock for the status bar and `status-bar.cpp` shows it there (see
   [The status bar](#the-status-bar)), `dialog.c` shows the plugin's
@@ -635,7 +700,8 @@ a breaking change (see [Versioning](#versioning)).
   `rustfmt.toml` and `deny.toml` stay beside its `Cargo.toml`, where
   `cargo fmt` and `cargo deny` find them.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock and
-  codec warnings, and the status bar's words and tooltips.
+  codec warnings, the status bar's words and tooltips, and the clock
+  source's name and properties.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the
@@ -643,7 +709,7 @@ a breaking change (see [Versioning](#versioning)).
   what's collected changes it in the same commit, with its effective date.
 - `test/` holds the tests. The ones CTest runs work without OBS. `unit.c`
   checks what is written against fixed bytes, the clock check's verdicts,
-  and the status bar's levels and figures.
+  the status bar's levels and figures, and the clock source's format.
   `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
   `stamp-file.c`, and reads every stamp back through FFmpeg's
   `trace_headers`, with `read-stamps.ps1`, which the release test's
@@ -669,8 +735,8 @@ a breaking change (see [Versioning](#versioning)).
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `chronotv-bitstream`, `chronotv-timesync` and
-    `chronotv-diagnostics` libraries, the two builds of sentry-native,
+    `chronotv-bitstream`, `chronotv-timesync`, `chronotv-clock-format`
+    and `chronotv-diagnostics` libraries, the two builds of sentry-native,
     the installer's custom actions (`chronotv-msi-ca`), and the
     `ENABLE_TESTS` and `CHRONOTV_DIAGNOSTICS` options (see [Building](#building)
     and [Diagnostics](#diagnostics));

@@ -2,9 +2,11 @@ anycast
 bitstream
 Celeron
 ChronoTV
+Consolas
 CTest
 eduroam
 gersemi
+gnulib
 GStreamer
 jsmn
 libavcodec
@@ -12,6 +14,7 @@ libcaption
 libobs
 MISB
 MISP
+monospace
 MPack
 OBUs
 OpenClockInject
@@ -19,6 +22,7 @@ regubot
 SEI
 timecode
 toolset
+TrueType
 unticked
 vMix
 VUI

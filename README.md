@@ -7,6 +7,8 @@ machines by time.
 
 - Made for OBS's SRT output. RTMP may work, but isn't supported.
 - H.264 and HEVC.
+- A source, ChronoTV Clock, shows each frame's stamp as text, in UTC: OBS's
+  Text (GDI+), with a date format in place of its text.
 
 It's in early development.
 
