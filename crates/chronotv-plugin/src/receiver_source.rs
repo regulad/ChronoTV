@@ -2,17 +2,20 @@
 
 //! The receiver source, an experiment (AGENTS.md, "Receiving"): **ChronoTV
 //! Receiver** (`chronotv_receiver`) takes a stamped stream in, and shows, in
-//! each frame OBS renders, the stream's frame a set number of frames before
-//! it on the frame grid, however long the stream took to come.
+//! each frame OBS renders, the stream's frame of the same place on the frame
+//! grid, by OBS's clock slid back by how late the stream comes (AGENTS.md,
+//! "The clock slide"). Its only setting is the stream's URL: the slide is
+//! the only control of how far behind real time it shows the stream, as
+//! Parker decided (2026-12-10).
 //!
 //! It's a synchronous source, which draws what it chooses for each frame:
 //! libobs shows an asynchronous source's frames from whenever the first one
 //! came. As libobs ticks it, `obs_get_video_frame_time()` is the `cts` of the
 //! frame about to be rendered, the instant that frame's stamp will carry if
 //! OBS streams it. Through the pairing of clocks that the stamps use
-//! (`chronotv_obs::clock`), that's a frame `n` of the grid, and the source
-//! shows the stream's frame `n - L`, where `L` is its latency in frames, or
-//! keeps the frame before where that one hasn't come.
+//! (`chronotv_obs::clock`), the slide included, that's a frame `n` of the
+//! grid, and the source shows the stream's frame `n`, or keeps the frame
+//! before where that one hasn't come.
 //!
 //! `chronotv-receive` reads and decodes the stream, with the FFmpeg that OBS
 //! ships, which `chronotv.dll` links, on two threads of its own. They run
@@ -22,41 +25,29 @@
 //! Its log lines name the stream's URL, which can hold an SRT passphrase:
 //! they stay in OBS's log, and none goes to the diagnostics.
 //!
-//! Where most of the stream's frames come after their turn, so that it can't
-//! show them in step with OBS's own, it warns over OBS's window, as Parker
-//! asked (2026-12-10), with the clock slide that would take them in
-//! (`chronotv_receive::late`, [`Judging`]). The warning names the source, not
-//! its URL.
+//! It warns over OBS's window, as Parker asked (2026-12-10), where the stream
+//! comes too late for OBS's frames, with the clock slide that would take it
+//! in; where it has no MISB ST 0604 stamps; and where its frames are off the
+//! frame grid by more than a line of their video (`chronotv_receive::judge`,
+//! [`Judging`]). The warnings name the source, not its URL.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
-use chronotv_core::grid;
-use chronotv_receive::late;
+use chronotv_core::{FrameRate, grid};
+use chronotv_receive::judge::{self, Judge, Recent, Warning};
 use chronotv_receive::{Counts, Picture, Receiver};
 
 use crate::{clock, diagnostics, dialog, obs, sys};
 
 const S_URL: &CStr = c"url";
-const S_LATENCY: &CStr = c"latency";
-
-/// The latency a new source starts with, in frames: none, since the clock
-/// slide is what holds a receiving OBS back from real time (AGENTS.md, "The
-/// clock slide"), and the latency only adds to it. It was 120 frames, Parker's
-/// example of a latency (AGENTS.md, "Scope"), until the slide came
-/// (2026-12-10).
-const DEFAULT_LATENCY: i64 = 0;
-
-/// The most latency the source's properties offer, in frames: 10 s at 60
-/// frames per second.
-const LATENCY_MAX: i32 = 600;
 
 /// How many frames of OBS's go between the source's lines in the log.
 const REPORT_FRAMES: u64 = 600;
 
-/// How many frames of OBS's go into each judgment of whether the stream
-/// comes in time ([`Judging`]): 2 s at 60 frames per second.
+/// How many frames of OBS's go into each judgment of the stream
+/// ([`Judging`]): 2 s at 60 frames per second.
 const JUDGE_FRAMES: u64 = 120;
 
 /// The stream's frame on the GPU: a texture, and the frame's size.
@@ -177,24 +168,21 @@ impl Tally {
     }
 }
 
-/// Whether the stream comes in time for OBS's frames, judged over a window of
-/// [`JUDGE_FRAMES`] at a time (`chronotv_receive::late`). A new clock slide or
-/// latency starts the window over, since the frames' turns move with them,
-/// and the source warns once under each: a slide that's still too little is
-/// warned of again.
+/// The stream, judged over a window of [`JUDGE_FRAMES`] of OBS's at a time
+/// (`chronotv_receive::judge`). A new clock slide starts the window over,
+/// since the frames' turns move with it, and lateness is warned of once under
+/// each slide: a slide that's still too little is warned of again.
 #[derive(Default)]
 struct Judging {
     /// OBS's frames in the window so far.
     frames: u64,
-    /// The clock slide, in nanoseconds, and the latency the window is under.
-    under: Option<(i64, i64)>,
-    warned: bool,
+    /// The clock slide the window is under, in nanoseconds.
+    slide_ns: Option<i64>,
+    judge: Judge,
 }
 
 struct Showing {
     url: String,
-    /// In frames.
-    latency: i64,
     receiver: Option<Receiver>,
     /// The clocks' last pairing, kept through a failed one.
     offset_ns: Option<i64>,
@@ -210,14 +198,16 @@ struct Source {
     texture: Texture,
 }
 
-/// Judges the window, once it's [`JUDGE_FRAMES`] long, and warns where the
-/// stream comes too late for it, with the clock slide that would take it in.
-fn judge(judging: &mut Judging, receiver: &Receiver, latency: i64, url: &str, source: *mut sys::obs_source_t) {
+/// Judges the window, once it's [`JUDGE_FRAMES`] long, and warns of what the
+/// judge finds.
+fn judge(judging: &mut Judging, receiver: &Receiver, rate: FrameRate, url: &str, source: *mut sys::obs_source_t) {
     let slide_ns = clock::slide_ns();
-    let under = Some((slide_ns, latency));
 
-    if judging.under != under {
-        *judging = Judging { under, ..Judging::default() };
+    if judging.slide_ns != Some(slide_ns) {
+        if judging.slide_ns.is_some() {
+            judging.judge.restart_late();
+        }
+        (judging.slide_ns, judging.frames) = (Some(slide_ns), 0);
         // Judged by the turns before the change.
         receiver.recent();
         return;
@@ -228,26 +218,57 @@ fn judge(judging: &mut Judging, receiver: &Receiver, latency: i64, url: &str, so
     }
     judging.frames = 0;
     let recent = receiver.recent();
-    let Some(behind_ns) = recent.behind_ns().filter(|_| !judging.warned) else { return };
-    judging.warned = true;
+    let span_ns =
+        i64::try_from(i128::from(JUDGE_FRAMES) * i128::from(rate.den()) * 1_000_000_000 / i128::from(rate.num()))
+            .unwrap_or(i64::MAX);
+    for warning in judging.judge.window(&recent, span_ns) {
+        warn(warning, &recent, slide_ns, url, source);
+    }
+}
 
-    let suggested_ns = late::slide_for(slide_ns, behind_ns, clock::SLIDE_MIN_NS);
-    let behind = format!("{:.2} s", behind_ns as f64 / 1e9);
-    // How far back, without its sign, which the text puts before it.
-    let back = format!("{:.1} s", -(suggested_ns as f64) / 1e9);
-    obs::warning(&format!(
-        "the receiver of {url} gets its stream too late: {} of its last {} frames came after their turn, the latest \
-         {behind} after it, under a clock slide of {:+.3} s and a latency of {latency} frames; a slide of {:+.1} s \
-         would take them in",
-        recent.late,
-        recent.stamped,
-        slide_ns as f64 / 1e9,
-        suggested_ns as f64 / 1e9,
-    ));
+/// Warns of what the judge found, in OBS's log, by the stream's URL, and over
+/// OBS's window, by the source's name.
+fn warn(warning: Warning, recent: &Recent, slide_ns: i64, url: &str, source: *mut sys::obs_source_t) {
     // SAFETY: libobs's source outlives this one's data, and its name is a
     // terminated string, copied before anything can rename it.
     let name = unsafe { obs::string(sys::obs_source_get_name(source)) }.unwrap_or_default();
-    dialog::warn(c"ReceiverSource.LateWarning", &[&name, &behind, &back]);
+
+    match warning {
+        Warning::Late { behind_ns } => {
+            let suggested_ns = judge::slide_for(slide_ns, behind_ns, clock::SLIDE_MIN_NS);
+            let behind = format!("{:.2} s", behind_ns as f64 / 1e9);
+            // How far back, without its sign, which the text puts before it.
+            let back = format!("{:.1} s", -(suggested_ns as f64) / 1e9);
+            obs::warning(&format!(
+                "the receiver of {url} gets its stream too late: {} of its last {} frames came after their turn, the \
+                 latest {behind} after it, under a clock slide of {:+.3} s; a slide of {:+.1} s would take them in",
+                recent.late,
+                recent.stamped,
+                slide_ns as f64 / 1e9,
+                suggested_ns as f64 / 1e9,
+            ));
+            dialog::warn(c"ReceiverSource.LateWarning", &[&name, &behind, &back]);
+        }
+        Warning::Unstamped => {
+            obs::warning(&format!(
+                "the receiver of {url} gets frames without MISB ST 0604 stamps, which have no place on the grid: {} of \
+                 its last {}",
+                recent.unstamped,
+                recent.unstamped + recent.stamped,
+            ));
+            dialog::warn(c"ReceiverSource.UnstampedWarning", &[&name]);
+        }
+        Warning::OffGrid { farthest_ns } => {
+            let farthest = format!("{:.3} ms", farthest_ns as f64 / 1e6);
+            obs::warning(&format!(
+                "the receiver of {url} gets frames off ST 2059-1's frame grid: most of them, for {} s straight, were \
+                 rendered more than a line of their video from their alignment points, by their stamps, up to \
+                 {farthest}",
+                judge::OFF_GRID_NS / 1_000_000_000,
+            ));
+            dialog::warn(c"ReceiverSource.OffGridWarning", &[&name, &farthest]);
+        }
+    }
 }
 
 /// A line for the log: how the source's frames came.
@@ -265,10 +286,16 @@ fn report(showing: &Showing, counts: Counts) -> String {
     });
 
     format!(
-        "the receiver of {} asked for {asked} frames, each {} behind the grid's: it showed {shown}{behind}, and held \
-         the frame before for {held} since its first; the stream opened {} times, and had {} packets, {} frames with \
-         a stamp and {} without, {} of them too late{margin}",
-        showing.url, showing.latency, counts.connections, counts.packets, counts.stamped, counts.unstamped, counts.late,
+        "the receiver of {} asked for {asked} frames, under a clock slide of {:+.3} s: it showed {shown}{behind}, and \
+         held the frame before for {held} since its first; the stream opened {} times, and had {} packets, {} frames \
+         with a stamp and {} without, {} of them too late{margin}",
+        showing.url,
+        clock::slide_ns() as f64 / 1e9,
+        counts.connections,
+        counts.packets,
+        counts.stamped,
+        counts.unstamped,
+        counts.late,
     )
 }
 
@@ -281,20 +308,18 @@ fn receive(url: &str) -> Option<Receiver> {
     Some(Receiver::start(url, Box::new(|line| obs::info(&format!("receiver: {line}")))))
 }
 
-/// A source's URL and latency, from its settings.
+/// A source's URL, from its settings. A latency that a scene saved from an
+/// earlier build gives it is left alone, and does nothing.
 ///
 /// # Safety
 ///
 /// `settings` must be a source's settings.
-unsafe fn settings_of(settings: *mut sys::obs_data_t) -> (String, i64) {
-    // SAFETY: the names are terminated, and libobs returns a terminated
-    // string, which is copied before the settings change.
-    unsafe {
-        let url = obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())).unwrap_or_default();
-        let latency = sys::obs_data_get_int(settings, S_LATENCY.as_ptr());
+unsafe fn url_of(settings: *mut sys::obs_data_t) -> String {
+    // SAFETY: the name is terminated, and libobs returns a terminated string,
+    // which is copied before the settings change.
+    let url = unsafe { obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())) };
 
-        (url.trim().to_owned(), latency.clamp(0, LATENCY_MAX.into()))
-    }
+    url.unwrap_or_default().trim().to_owned()
 }
 
 /// Asks the stream for the frame that belongs to the frame OBS is about to
@@ -314,7 +339,7 @@ fn take(source: &Source) -> Option<Arc<Picture>> {
     // SAFETY: it takes no arguments, and reads the frame's time.
     let utc_ns = unsafe { sys::obs_get_video_frame_time() }.cast_signed().wrapping_add(offset_ns);
     let ptp_ns = grid::ptp_ns_from_utc(utc_ns);
-    let want = grid::index(rate, ptp_ns).saturating_sub(showing.latency);
+    let want = grid::index(rate, ptp_ns);
 
     showing.tally.asked += 1;
     let picture = receiver.take(rate, want);
@@ -330,7 +355,7 @@ fn take(source: &Source) -> Option<Arc<Picture>> {
     if showing.tally.asked.is_multiple_of(REPORT_FRAMES) {
         obs::info(&report(showing, receiver.counts()));
     }
-    judge(&mut showing.judging, receiver, showing.latency, &showing.url, source.source);
+    judge(&mut showing.judging, receiver, rate, &showing.url, source.source);
     picture
 }
 
@@ -356,10 +381,9 @@ unsafe extern "C" fn name(_type_data: *mut c_void) -> *const c_char {
 unsafe extern "C" fn create(settings: *mut sys::obs_data_t, source: *mut sys::obs_source_t) -> *mut c_void {
     diagnostics::guard(ptr::null_mut(), || {
         // SAFETY: libobs passes the new source's settings.
-        let (url, latency) = unsafe { settings_of(settings) };
+        let url = unsafe { url_of(settings) };
         let receiver = receive(&url);
-        let showing =
-            Showing { url, latency, receiver, offset_ns: None, tally: Tally::default(), judging: Judging::default() };
+        let showing = Showing { url, receiver, offset_ns: None, tally: Tally::default(), judging: Judging::default() };
 
         Box::into_raw(Box::new(Source { source, showing: Mutex::new(showing), texture: Texture::new() })).cast()
     })
@@ -393,10 +417,9 @@ unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
 
     diagnostics::guard((), || {
         // SAFETY: libobs passes the source's settings.
-        let (url, latency) = unsafe { settings_of(settings) };
+        let url = unsafe { url_of(settings) };
         let mut showing = obs::lock(&source.showing);
 
-        showing.latency = latency;
         if url != showing.url {
             // The old stream's threads end before the new one's start, so a
             // port is free to listen on again.
@@ -410,12 +433,9 @@ unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
 }
 
 unsafe extern "C" fn defaults(settings: *mut sys::obs_data_t) {
-    // SAFETY: libobs passes the settings to fill in, and the names and the
+    // SAFETY: libobs passes the settings to fill in, and the name and the
     // string are terminated.
-    unsafe {
-        sys::obs_data_set_default_string(settings, S_URL.as_ptr(), c"".as_ptr());
-        sys::obs_data_set_default_int(settings, S_LATENCY.as_ptr(), DEFAULT_LATENCY);
-    }
+    unsafe { sys::obs_data_set_default_string(settings, S_URL.as_ptr(), c"".as_ptr()) };
 }
 
 unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_t {
@@ -430,17 +450,8 @@ unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_
                 obs::text_ptr(c"ReceiverSource.Url"),
                 sys::OBS_TEXT_DEFAULT,
             );
-            let latency = sys::obs_properties_add_int(
-                properties,
-                S_LATENCY.as_ptr(),
-                obs::text_ptr(c"ReceiverSource.Latency"),
-                0,
-                LATENCY_MAX,
-                1,
-            );
 
             sys::obs_property_set_long_description(url, obs::text_ptr(c"ReceiverSource.UrlHelp"));
-            sys::obs_property_set_long_description(latency, obs::text_ptr(c"ReceiverSource.LatencyHelp"));
             properties
         }
     })

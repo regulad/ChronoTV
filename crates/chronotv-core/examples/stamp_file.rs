@@ -14,16 +14,21 @@
 //!
 //! with the `time_code` fields only for HEVC.
 //!
-//! Usage: `chronotv-stamp-file h264|hevc IN OUT FPS_NUM FPS_DEN START_UTC_NS DISCONTINUITY_INDEX`
+//! `START_UTC_NS` as `grid:START_UTC_NS` starts at the first alignment point
+//! of the frame grid after it instead, and stamps every access unit at its
+//! own, as a sender on the grid renders them (AGENTS.md, "The frame grid"):
+//! for the release test's receiving OBS (`test/sandbox/receive.ps1`).
+//!
+//! Usage: `chronotv-stamp-file h264|hevc IN OUT FPS_NUM FPS_DEN [grid:]START_UTC_NS DISCONTINUITY_INDEX`
 
 use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::{env, fs};
 
-use chronotv_core::FrameRate;
 use chronotv_core::bitstream::{Codec, Stamp, stamp_access_unit};
 use chronotv_core::timestamp::{misp_us, status, time_code};
+use chronotv_core::{FrameRate, grid};
 
 const fn is_aud(codec: Codec, header: u8) -> bool {
     match codec {
@@ -52,7 +57,18 @@ fn run(args: &[String]) -> Result<(), String> {
     let codec = if codec == "hevc" { Codec::Hevc } else { Codec::H264 };
     let rate = FrameRate::new(number(fps_num, "FPS_NUM")?, number(fps_den, "FPS_DEN")?)
         .ok_or("the frame rate has a zero in it")?;
-    let start_ns: i64 = number(start_ns, "START_UTC_NS")?;
+    // UTC is PTP time less this (TAI - UTC).
+    let ptp_minus_utc_ns = grid::ptp_ns_from_utc(0);
+    let at: Box<dyn Fn(i64) -> i64> = match start_ns.strip_prefix("grid:") {
+        Some(start_ns) => {
+            let first = grid::next_index(rate, grid::ptp_ns_from_utc(number(start_ns, "START_UTC_NS")?));
+            Box::new(move |k| grid::alignment_ns(rate, first + k) - ptp_minus_utc_ns)
+        }
+        None => {
+            let start_ns: i64 = number(start_ns, "START_UTC_NS")?;
+            Box::new(move |k| start_ns + k * i64::from(rate.den()) * 1_000_000_000 / i64::from(rate.num()))
+        }
+    };
     let discontinuity_index: i64 = number(discontinuity_index, "DISCONTINUITY_INDEX")?;
 
     let data = fs::read(input).map_err(|error| format!("can't read {input}: {error}"))?;
@@ -69,7 +85,7 @@ fn run(args: &[String]) -> Result<(), String> {
         // Skip this AUD's own start code before looking for the next.
         let end = next_aud(codec, &data, begin + 4);
         let discontinuity = k == discontinuity_index;
-        let utc_ns = start_ns + k * i64::from(rate.den()) * 1_000_000_000 / i64::from(rate.num());
+        let utc_ns = at(k);
         let stamp = Stamp {
             status: status::NORMAL | if discontinuity { status::DISCONTINUITY | status::REVERSE } else { 0 },
             misp_us: misp_us(utc_ns),
@@ -111,7 +127,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(usage) if usage.is_empty() => {
             eprintln!(
-                "usage: {} h264|hevc IN OUT FPS_NUM FPS_DEN START_UTC_NS DISCONTINUITY_INDEX",
+                "usage: {} h264|hevc IN OUT FPS_NUM FPS_DEN [grid:]START_UTC_NS DISCONTINUITY_INDEX",
                 args.first().map_or("chronotv-stamp-file", String::as_str)
             );
             ExitCode::from(2)

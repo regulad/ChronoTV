@@ -68,7 +68,7 @@ fn list(url: &str, rate: FrameRate) -> Result<(), String> {
         // Split borrows: one closure counts the stamps, the other the
         // pictures, each frame's place being its number.
         let Listed { stamps, unstamped, pictures, size } = &mut listed;
-        let place = |stamp: Option<&Stamp>| match stamp {
+        let place = |stamp: Option<&Stamp>, _size: (u32, u32)| match stamp {
             Some(stamp) => {
                 stamps.push(*stamp);
                 Some(stamps.len() as i64)

@@ -5,10 +5,11 @@
 //! decodes, and hands a compositor the frame that belongs to each frame of
 //! the compositor's own grid.
 //!
-//! A compositor shows, in its frame `n`, a stream's frame `n - L`, where `L`
-//! is its target latency in frames (AGENTS.md, "The frame grid"). So it asks
-//! a [`Receiver`] for one frame of the grid at a time, by its index
-//! ([`Receiver::take`]), and gets that frame or nothing: never a neighbor.
+//! A compositor shows, in its frame `n`, a stream's frame `n`, by a clock it
+//! slid back by how late its streams arrive (AGENTS.md, "The frame grid" and
+//! "The clock slide"). So it asks a [`Receiver`] for one frame of the grid at
+//! a time, by its index ([`Receiver::take`]), and gets that frame or nothing:
+//! never a neighbor.
 //!
 //! FFmpeg is the one OBS ships, which the plugin links as OBS's own plugins
 //! do, through `ffmpeg-next`, as Koala links its FFmpeg. Nothing here uses
@@ -16,14 +17,15 @@
 //!
 //! # Decoding just in time
 //!
-//! A stream's frames arrive `L` frames before they're shown, less the time
-//! they took to come, and a decoded frame is large: 8 MB at 1080p. So frames
+//! A stream's frames arrive as far ahead of their turn as the clock slide,
+//! less the time they took to come, and a decoded frame is large: 8 MB at
+//! 1080p. So frames
 //! wait as packets, as they came, and are decoded only a few frames ahead of
 //! the one asked for ([`AHEAD`]). One thread reads the stream, so that
 //! nothing backs up into the network, and another decodes.
 
 mod decode;
-pub mod late;
+pub mod judge;
 mod shelf;
 
 use std::collections::VecDeque;
@@ -166,8 +168,8 @@ impl Receiver {
     }
 
     /// What has come of the stream since this was last called, or since it
-    /// started: a window to judge whether it comes in time ([`late`]).
-    pub fn recent(&self) -> late::Recent {
+    /// started: a window to judge it by ([`judge`]).
+    pub fn recent(&self) -> judge::Recent {
         std::mem::take(&mut self.shared.state().shelf.recent)
     }
 }
@@ -282,7 +284,7 @@ fn frames(shared: &Shared, decoder: &mut Decoder, packet: &Packet, arrived: Inst
         packet,
         // Only a frame that's still to be shown is converted: one whose turn
         // has passed is counted, and left.
-        |stamp| shared.state().shelf.place(stamp, arrived),
+        |stamp, size| shared.state().shelf.place(stamp, size, arrived),
         |picture| shared.state().shelf.put(picture.index(), Arc::new(picture)),
     )
 }

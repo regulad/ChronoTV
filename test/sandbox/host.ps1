@@ -179,7 +179,9 @@ function Enter-HiddenDesktop([string] $Script, [Collections.IDictionary] $Bound)
 # The MSI and the clock probe the sandbox takes: -Msi, or the newest from
 # `cargo run -p chronotv-msi`, and the probe, an example of the clock check's
 # crate, which cargo builds here, as CTest's timesync-read does. Returns both
-# as full paths.
+# as full paths. Beside the probe, in the folder the sandbox takes, cargo
+# builds chronotv-stamp-file too, an example of chronotv-core, which stamps
+# the stream receive.ps1 sends.
 function Resolve-Kit([string] $Msi) {
     if (-not $Msi) {
         $Msi = (Get-ChildItem (Join-Path $repo 'target\msi') -Filter 'ChronoTV-*-x64.msi' |
@@ -189,6 +191,8 @@ function Resolve-Kit([string] $Msi) {
     $name = 'chronotv-timesync-probe'
     cargo build --locked --manifest-path (Join-Path $repo 'Cargo.toml') --package chronotv-timesync --example $name | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'The clock probe failed to build.' }
+    cargo build --locked --manifest-path (Join-Path $repo 'Cargo.toml') --package chronotv-core --example chronotv-stamp-file | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'chronotv-stamp-file failed to build.' }
     $probe = Join-Path $repo "target\debug\examples\$name.exe"
     Get-Command wsb -CommandType Application | Out-Null
     [pscustomobject]@{ Msi = (Resolve-Path $Msi).Path; Probe = $probe }

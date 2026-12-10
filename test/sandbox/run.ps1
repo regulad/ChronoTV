@@ -5,7 +5,7 @@
 # 7:
 #
 #   pwsh test/sandbox/run.ps1 [-Obs 33.0.0,latest] [-Msi <path>] [-From <path>]
-#       [-Seconds 30] [-Receive [-Latency 120]]
+#       [-Seconds 30] [-Receive [-Slide 8]]
 #
 # It runs out of sight: it starts itself again on a desktop that nothing
 # shows, where Windows Sandbox's window opens too (host.ps1), and stops what
@@ -28,17 +28,19 @@
 # "The frame grid"). The disciplined clock takes up to half a minute to lock
 # at 30 fps, so where the grid matters, give the stream longer: -Seconds 120.
 #
-# With -Receive, OBS takes its own stream in instead (AGENTS.md,
-# "Receiving"): loopback.ps1 puts the clock source and the receiver source in
-# its scene and streams to that source, and analyze-loopback.ps1 goes by the
-# source's own account of its frames, in OBS's log. Nothing is captured, so
-# no stamp is read back. Give it a minute or more: -Seconds 60.
+# With -Receive, OBS takes a stream in instead (AGENTS.md, "Receiving"):
+# receive.ps1 slides OBS's clock back -Slide seconds, puts the clock source
+# and the receiver source in its scene, and has FFmpeg send that source a
+# stream stamped on the frame grid. analyze-receive.ps1 goes by the source's
+# own account of its frames, in OBS's log, and fails where it warned of the
+# stream. Nothing is captured, so no stamp is read back. Give it a minute or
+# more: -Seconds 60.
 #
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);
 # - FFmpeg on PATH. Its folder is mapped into the sandbox, so a build that
 #   needs DLLs must have them beside it;
-# - cargo, which builds the clock probe (host.ps1);
+# - cargo, which builds the clock probe and chronotv-stamp-file (host.ps1);
 # - the MSI, from `cargo run -p chronotv-msi`, unless -Msi names another,
 #   such as a release's.
 param(
@@ -47,19 +49,20 @@ param(
     [string] $Msi,
     # An older release's MSI, to upgrade from.
     [string] $From,
-    # How long OBS streams, after its first 15 s.
+    # How long OBS streams, or FFmpeg sends with -Receive, after its first
+    # 15 s.
     [int] $Seconds = 30,
-    # OBS takes its own stream in, with the receiver source.
+    # OBS takes a stream in from FFmpeg, with the receiver source.
     [switch] $Receive,
-    # The receiver source's latency, in frames.
-    [int] $Latency = 120,
-    # How many times OBS starts, streams and closes, in one sandbox
-    # (loopback.ps1, stream.ps1).
+    # With -Receive: how far OBS's clock is slid back, in seconds.
+    [int] $Slide = 8,
+    # How many times OBS starts, streams or takes a stream in, and closes, in
+    # one sandbox (receive.ps1, stream.ps1).
     [int] $Cycles = 1,
     # Without -Receive: the clock source in OBS's scene too (stream.ps1).
     [switch] $Clock,
     # With -Receive: for how many seconds of each stream obs-websocket renders
-    # the scene again and again (loopback.ps1).
+    # the scene again and again (receive.ps1).
     [int] $Stress = 0
 )
 
@@ -77,15 +80,17 @@ $kit = Resolve-Kit $Msi
 function Test-Obs($installer, [string] $out) {
     New-Item -ItemType Directory $out | Out-Null
     $id = Start-ChronoTVSandbox -Installer $installer -Kit $kit -Dl $dl -Out $out -FFmpeg $ffmpeg -From $older
-    $name, $arguments = $Receive ? ('loopback', "-Seconds $Seconds -Latency $Latency -Cycles $Cycles -Stress $Stress") : ('stream', "-Seconds $Seconds -Cycles $Cycles$($Clock ? ' -Clock' : '')")
+    $name, $arguments = $Receive ? ('receive', "-Seconds $Seconds -Slide $Slide -Cycles $Cycles -Stress $Stress") : ('stream', "-Seconds $Seconds -Cycles $Cycles$($Clock ? ' -Clock' : '')")
     # A cycle after the first takes OBS's start, its stream and its close.
     $minutes = [math]::Ceiling($Seconds / 60) + 6 + ($Cycles - 1) * [math]::Ceiling(($Seconds + 60) / 60)
-    if ($Receive) { $minutes += $Cycles * [math]::Ceiling($Stress / 60) }
+    # Encoding the stream, and in each cycle, the slide twice over: before its
+    # first frame shows, and after its last is sent.
+    if ($Receive) { $minutes += 2 + $Cycles * ([math]::Ceiling($Stress / 60) + [math]::Ceiling((2 * $Slide + 20) / 60)) }
     try {
         wsb exec --id $id -r ExistingLogin -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\$name.ps1 $arguments" | Out-Null
         if (-not (Wait-File "$out\$name.done" $minutes)) { throw 'The stream never finished.' }
         Get-Content "$out\$name.txt" |
-            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|loopback-|cycle |stress:|\.dmp |no dump|(stream|loopback) finished|FAILED' |
+            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|receive-|sending|cycle |stress:|\.dmp |no dump|(stream|receive) finished|FAILED' |
             Out-Host
         # The plugin's lines, and libobs's own if it couldn't load it, as where
         # OBS's FFmpeg isn't the one it links.
@@ -95,7 +100,7 @@ function Test-Obs($installer, [string] $out) {
         Stop-Sandbox $id
     }
     $(if ($Receive) {
-            & (Join-Path $PSScriptRoot 'analyze-loopback.ps1') -Out $out -Seconds $Seconds -Latency $Latency
+            & (Join-Path $PSScriptRoot 'analyze-receive.ps1') -Out $out -Seconds $Seconds -Slide $Slide
         } else {
             & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out
         }) | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host

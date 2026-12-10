@@ -11,7 +11,7 @@ use chronotv_core::bitstream::Stamp;
 use chronotv_core::grid;
 
 use crate::AHEAD;
-use crate::late::Recent;
+use crate::judge::{self, Recent};
 
 /// What has come of a stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,16 +99,17 @@ impl<T> Shelf<T> {
         }
     }
 
-    /// Where a frame that arrived at `arrived` goes, by its stamp: the frame
-    /// of the grid it belongs to, or `None` for a frame without a stamp, and
-    /// for one whose turn has passed.
-    pub fn place(&mut self, stamp: Option<&Stamp>, arrived: Instant) -> Option<i64> {
+    /// Where a frame of `size` that arrived at `arrived` goes, by its stamp:
+    /// the frame of the grid it belongs to, or `None` for a frame without a
+    /// stamp, and for one whose turn has passed.
+    pub fn place(&mut self, stamp: Option<&Stamp>, (width, height): (u32, u32), arrived: Instant) -> Option<i64> {
         let (Some(rate), Some((asked, asked_at))) = (self.rate, self.asked) else { return None };
         let Some(ptp_ns) = stamp.and_then(|stamp| grid::ptp_ns_from_misp(stamp.misp_us)) else {
             self.counts.unstamped += 1;
+            self.recent.count_unstamped();
             return None;
         };
-        let index = grid::index(rate, ptp_ns);
+        let grid::Position { index, phase_ns } = grid::position(rate, ptp_ns);
         self.counts.stamped += 1;
         self.newest = Some(self.newest.map_or(index, |newest| newest.max(index)));
 
@@ -121,7 +122,7 @@ impl<T> Shelf<T> {
             Some(self.counts.margin_ns.map_or((margin, margin), |(least, most)| (least.min(margin), most.max(margin))));
 
         let late = index <= asked;
-        self.recent.count(late, margin.saturating_neg());
+        self.recent.count(late, margin.saturating_neg(), phase_ns, judge::line_ns(width, height, rate));
         if late {
             self.counts.late += 1;
             return None;
@@ -165,12 +166,15 @@ mod tests {
 
     const FIRST: i64 = 53_000_000_000;
 
+    /// A stream's frame size.
+    const SIZE: (u32, u32) = (640, 360);
+
     #[test]
     fn nothing_is_decoded_until_a_frame_is_asked_for() {
         let mut shelf = Shelf::<u8>::default();
         let now = Instant::now();
         assert!(!shelf.wants_more());
-        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), SIZE, now), None);
         assert_eq!(shelf.counts, Counts::default());
 
         assert_eq!(shelf.ask(rate(), FIRST, now), None);
@@ -185,7 +189,7 @@ mod tests {
 
         // Frames up to a third of a frame off the grid, either way.
         for (k, off_us) in [(1, 0), (2, 11_000), (3, -11_000)] {
-            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), start).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), SIZE, start).unwrap();
             assert_eq!(index, FIRST + k);
             shelf.put(index, k);
         }
@@ -206,7 +210,7 @@ mod tests {
         shelf.ask(rate(), FIRST, now);
         for k in 1..=AHEAD {
             assert!(shelf.wants_more(), "before frame {k}");
-            let index = shelf.place(Some(&stamp(FIRST + k, 0)), now).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, 0)), SIZE, now).unwrap();
             shelf.put(index, ());
         }
         assert!(!shelf.wants_more());
@@ -219,9 +223,9 @@ mod tests {
         let mut shelf = Shelf::<()>::default();
         let now = Instant::now();
         shelf.ask(rate(), FIRST, now);
-        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), now), None);
-        assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), now), None);
-        assert_eq!(shelf.place(None, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), SIZE, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), SIZE, now), None);
+        assert_eq!(shelf.place(None, SIZE, now), None);
         assert_eq!((shelf.counts.late, shelf.counts.unstamped, shelf.counts.stamped), (2, 1, 2));
         // The window counts them too, by how late they came.
         assert_eq!((shelf.recent.stamped, shelf.recent.late, shelf.recent.latest_ns), (2, 2, Some(5 * 33_333_333)));
@@ -234,9 +238,9 @@ mod tests {
         shelf.ask(rate(), FIRST, asked_at);
         // Three frames ahead, arrived 10 ms after the last frame was asked
         // for: 100 ms to its turn, less those 10.
-        shelf.place(Some(&stamp(FIRST + 3, 0)), asked_at + Duration::from_millis(10));
+        shelf.place(Some(&stamp(FIRST + 3, 0)), SIZE, asked_at + Duration::from_millis(10));
         // Two frames behind, arrived then too.
-        shelf.place(Some(&stamp(FIRST - 2, 0)), asked_at + Duration::from_millis(10));
+        shelf.place(Some(&stamp(FIRST - 2, 0)), SIZE, asked_at + Duration::from_millis(10));
         let (least, most) = shelf.counts.margin_ns.unwrap();
         assert_eq!(most, 3 * 33_333_333 - 10_000_000);
         assert_eq!(least, -2 * 33_333_333 - 10_000_000);
@@ -247,7 +251,7 @@ mod tests {
         let mut shelf = Shelf::default();
         let now = Instant::now();
         shelf.ask(rate(), FIRST, now);
-        let index = shelf.place(Some(&stamp(FIRST + 1, 0)), now).unwrap();
+        let index = shelf.place(Some(&stamp(FIRST + 1, 0)), SIZE, now).unwrap();
         shelf.put(index, ());
         assert_eq!(shelf.ask(FrameRate::new(60, 1).unwrap(), FIRST + 1, now), None);
         assert!(shelf.wants_more());

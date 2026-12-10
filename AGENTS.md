@@ -33,8 +33,8 @@ stamps to line up streams from separate OBS machines.
 ## Scope
 
 - **Publishing and receiving: OBS only,** as Parker decided (2026-12-09).
-  Each compositing node lines the streams up itself, a target latency
-  behind real time (120 frames, for example), by their stamps and
+  Each compositing node lines the streams up itself, behind real time by
+  its [clock slide](#the-clock-slide), by their stamps and
   [the frame grid](#the-frame-grid). Until then only the relay did, and it
   failed in production on two counts: the receivers that pulled its streams
   didn't start them at the same moment, and each stream came over a UDP
@@ -561,8 +561,9 @@ a breaking change (see [Versioning](#versioning)).
     receiver can count any stream's frames from its stamps, with nothing new
     in the bitstream, before any publisher renders on the grid.
 - **It's every node's grid, publishing or compositing.** An OBS that
-  composites shows, in its frame `n`, each stream's frame `n - L`, where
-  `L` is its target latency in frames (see [Scope](#scope)).
+  composites shows, in its frame `n`, each stream's frame `n`, by its own
+  clock slid back by how late the streams arrive (see
+  [The clock slide](#the-clock-slide)).
 - **OBS doesn't render on it, and has no API that would make it** (libobs
   31.0.0; `master` at `d6101e1`, 2026-12-03, is the same, and so are
   33.0.0's render loop and its calls to QPC):
@@ -719,7 +720,7 @@ however well their stamps agree, and what such a source has to go by:
   libobs ticks it, `obs_get_video_frame_time()` is the `cts` of the frame
   about to be rendered, which the clock source goes by already (see
   [The clock source](#the-clock-source)), so such a source can show each
-  stream's frame `n - L` in frame `n` (see
+  stream's frame `n` in frame `n` (see
   [The frame grid](#the-frame-grid)). `test/test-input/sync-pair-vid.c`, in
   OBS's sources, picks what it draws that way.
 - **FFmpeg is there for a plugin to link,** in obs-deps, the package that
@@ -762,33 +763,49 @@ however well their stamps agree, and what such a source has to go by:
   sends nothing of its own, and its log lines, which name the stream's URL,
   stay in OBS's log, since an SRT URL can hold a passphrase.
 - **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
-  plugin's crate) is a synchronous source, with a URL and a latency in
-  frames, which adds to the [clock slide](#the-clock-slide): 0 unless set,
-  and 120 until the slide came (2026-12-10). As libobs ticks it, it takes
-  the `cts` of the
-  frame about to be rendered to UTC through the pairing of clocks that the
-  stamps use, counts it on [the frame grid](#the-frame-grid) as frame `n`,
-  and asks for the stream's frame `n - L`. It draws that frame, or keeps the
-  one before where that one hasn't come; it never draws a neighbor in its
-  place.
-- **A stream that comes too late gets a warning,** as Parker asked
-  (2026-12-10). The source judges a window of 120 of OBS's frames at a time
-  (`JUDGE_FRAMES`). Where most of the stream's frames in it came after their
-  turn, it warns over OBS's window, naming itself, and suggests a clock slide
-  that would take them in (`late.rs` in `crates/chronotv-receive`):
-  - the slide moves back by as much as the latest frame came late, and
-    0.1 s more for jitter that a window doesn't see, rounded back to 0.1 s;
-  - a window needs 10 stamped frames to judge;
-  - a new slide or latency moves the frames' turns, so it starts the window
-    over, and the source warns once under each, again where a new slide is
-    still too little;
-  - a stream late now and then, in half a window's frames or fewer, shows
-    only in the log's count of frames too late.
+  plugin's crate) is a synchronous source, whose only setting is the
+  stream's URL. As libobs ticks it, it takes the `cts` of the frame about to
+  be rendered to UTC through the pairing of clocks that the stamps use, the
+  [clock slide](#the-clock-slide) included, counts it on
+  [the frame grid](#the-frame-grid) as frame `n`, and asks for the stream's
+  frame `n`. It draws that frame, or keeps the one before where that one
+  hasn't come; it never draws a neighbor in its place.
+  - **The clock slide is the only control** of how far behind real time it
+    shows a stream, as Parker decided (2026-12-10). The source had a latency
+    in frames too, by which it asked for frame `n - L`: 120 at first, then 0
+    unless set, once the slide came, the same day. A scene saved with one
+    keeps it in its settings, where it does nothing.
+- **It warns of a stream it can't show as it should,** as Parker asked
+  (2026-12-10), over OBS's window, naming itself, not the URL (`judge.rs` in
+  `crates/chronotv-receive`). It judges a window of 120 of OBS's frames at a
+  time (`JUDGE_FRAMES`), which needs 10 frames of the stream to judge by,
+  and warns of three things, each where most of a window's frames have it:
+  - **Late:** they came after their turn. It suggests a clock slide that
+    would take them in: back by as much as the latest came late, and 0.1 s
+    more for jitter that a window doesn't see, rounded back to 0.1 s. A new
+    slide moves the frames' turns, so it starts the window over, and the
+    source warns once under each, again where a new slide is still too
+    little. A stream late now and then, in half a window's frames or fewer,
+    shows only in the log's count of frames too late.
+  - **Unstamped:** they had no MISB ST 0604 stamp, so no place on the grid,
+    and the source shows none of them. Once for the stream.
+  - **Off the grid:** they were rendered more than a line of their own video
+    off the grid, by their stamps, by GTF at their size and OBS's frame
+    rate, as the status bar's line is (see [The status bar](#the-status-bar)),
+    for 90 s straight (`OFF_GRID_NS`). That's a sender that isn't on the
+    grid, as ChronoTV before the disciplined clock wasn't, or one at another
+    frame rate. A window with too few frames to judge doesn't break the 90 s,
+    which is longer than a ChronoTV sender takes to lock from half a frame
+    off, 33 s at 30 fps at 500 ppm, and to settle. Once for the stream.
+
+  A sender whose clock is wrong renders on the grid by that clock, so its
+  frames are on the grid: its error shows as frames that come late or
+  early, by the error, and only lateness is warned of.
 - **`crates/chronotv-receive` reads and decodes the stream,** with no libobs
   in it. One thread reads, so that nothing backs up into the network, and
   queues the video's packets; another decodes them, only 8 frames past the
-  one last asked for (`AHEAD`), since a stream's frames come up to `L`
-  frames before their turn, and a decoded 1080p frame is 8 MB. Each decoded
+  one last asked for (`AHEAD`), since a stream's frames come as much as the
+  clock slide before their turn, and a decoded 1080p frame is 8 MB. Each decoded
   frame goes on a shelf under the grid's frame that its stamp is nearest to
   (`shelf.rs`). It decodes on the CPU, on one thread, and makes each frame
   BGRA with swscale, by the stream's own matrix and range.
@@ -1318,8 +1335,9 @@ however well their stamps agree, and what such a source has to go by:
   - `test/check-receive.ps1` has FFmpeg send a stamped stream over SRT, at
     the pace of its stamps, to `chronotv-receive-probe`, an example of the
     receiver's crate. The probe asks for one frame of the grid in each frame
-    of its own, a latency behind, as the receiver source does in OBS, and
-    the check passes when it got the frame it asked for, every time. It
+    of its own, a set number of frames behind, as the receiver source does
+    in OBS under a clock slide. The check passes when it got the frame it
+    asked for, every time. It
     counts its frames on from the grid's frame as it starts, as OBS counts
     its own: while it read the clock for each, a wake-up a frame late asked
     for one frame twice and skipped the next, which failed a run with 2 of
@@ -1341,8 +1359,15 @@ however well their stamps agree, and what such a source has to go by:
   report whatever the answer, so it should be there while the dialog waits,
   though no run has shown that yet. Its `analyze.ps1` also says where the
   stamps fell on [the frame grid](#the-frame-grid), as a receiver would
-  count them. With `-Receive`, OBS takes its own stream in instead
-  (`loopback.ps1`, `analyze-loopback.ps1`; see [Receiving](#receiving)), and
+  count them. With `-Receive`, OBS takes a stream in instead
+  (`receive.ps1`, `analyze-receive.ps1`; see [Receiving](#receiving)), with
+  its clock slid back 8 s (`-Slide`), from FFmpeg: x264's, stamped on the
+  grid by `chronotv-stamp-file` (its `grid:` start), and sent at the pace of
+  its stamps, as `check-receive.ps1` sends one. It passes where the source
+  showed nearly every frame, each within a frame of its turn, and warned of
+  nothing. OBS took its own stream in there until the receiver's latency
+  went (2026-12-10): a clock slide moves OBS's own stamps as far as its
+  frames, so they'd always come as late as the stream takes. And
   with `-Stress`, `obs-websocket` renders the scene on a thread of its own
   again and again, which is how the receiver's deadlock was found (see
   [Receiving](#receiving)). `-Cycles` starts, streams with and closes OBS
