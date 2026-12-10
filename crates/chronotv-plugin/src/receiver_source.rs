@@ -24,7 +24,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chronotv_core::grid;
 use chronotv_receive::{Counts, Picture, Receiver};
@@ -45,55 +45,95 @@ const LATENCY_MAX: i32 = 600;
 /// How many frames of OBS's go between the source's lines in the log.
 const REPORT_FRAMES: u64 = 600;
 
-/// The texture the stream's frame is drawn from, and that frame's size.
-struct Texture {
+/// The stream's frame on the GPU: a texture, and the frame's size.
+struct Drawn {
     texture: *mut sys::gs_texture_t,
     width: u32,
     height: u32,
 }
 
+/// The texture the stream's frame is drawn from.
+///
+/// It's made, filled and destroyed inside the graphics context, and drawn
+/// from in `render()`, which libobs calls inside it, on whichever thread
+/// renders the source: OBS's graphics thread, or one that enters the context
+/// to render the source itself, as obs-websocket's `GetSourceScreenshot` and
+/// `SaveSourceScreenshot` do (`TakeSourceScreenshot`, in its
+/// `RequestHandler_Sources.cpp`). So the context comes first, then this
+/// texture's lock, and nothing enters the context holding the source's other
+/// state (`Source::showing`), which `render()` used to lock inside it.
+/// libobs ticks a source outside the context (`obs_graphics_thread_loop` in
+/// `libobs/obs-video.c`), and a tick that held that state while it waited for
+/// the context, as a screenshot's thread held the context and waited in
+/// `render()` for that state, stopped OBS's graphics thread for good: its
+/// preview and its stream froze, while its window still answered (OBS 33.0.3,
+/// Windows Sandbox, 2026-12-09).
+struct Texture(Mutex<Drawn>);
+
 impl Texture {
-    const fn none() -> Self {
-        Self { texture: ptr::null_mut(), width: 0, height: 0 }
+    const fn new() -> Self {
+        Self(Mutex::new(Drawn { texture: ptr::null_mut(), width: 0, height: 0 }))
     }
 
     /// Puts a picture in the texture, which is made again for a picture of
     /// another size.
-    fn show(&mut self, picture: &Picture) {
+    fn show(&self, picture: &Picture) {
         let Ok(stride) = u32::try_from(picture.stride()) else { return };
         let (width, height) = (picture.width(), picture.height());
 
         // SAFETY: between entering and leaving the graphics context, which a
-        // tick doesn't hold. The texture is null or one made here, and
-        // libobs copies `height` rows of `stride` bytes from the picture,
-        // which has them (`Picture::data`).
+        // tick doesn't hold, and with its lock taken inside it (see the type's
+        // docs). The texture is null or one made here, and libobs copies
+        // `height` rows of `stride` bytes from the picture, which has them
+        // (`Picture::data`).
         unsafe {
             sys::obs_enter_graphics();
-            if self.texture.is_null() || (self.width, self.height) != (width, height) {
-                if !self.texture.is_null() {
-                    sys::gs_texture_destroy(self.texture);
+            let mut drawn = obs::lock(&self.0);
+
+            if drawn.texture.is_null() || (drawn.width, drawn.height) != (width, height) {
+                if !drawn.texture.is_null() {
+                    sys::gs_texture_destroy(drawn.texture);
                 }
-                self.texture = sys::gs_texture_create(width, height, sys::GS_BGRA, 1, ptr::null_mut(), sys::GS_DYNAMIC);
-                (self.width, self.height) = (width, height);
+                drawn.texture =
+                    sys::gs_texture_create(width, height, sys::GS_BGRA, 1, ptr::null_mut(), sys::GS_DYNAMIC);
+                (drawn.width, drawn.height) = (width, height);
             }
-            if !self.texture.is_null() {
-                sys::gs_texture_set_image(self.texture, picture.data().as_ptr(), stride, false);
+            if !drawn.texture.is_null() {
+                sys::gs_texture_set_image(drawn.texture, picture.data().as_ptr(), stride, false);
             }
+            drop(drawn);
             sys::obs_leave_graphics();
         }
     }
 
-    fn free(&mut self) {
-        if self.texture.is_null() {
+    /// The texture, for a thread inside the graphics context, where it stays
+    /// as it is until that thread leaves.
+    fn texture(&self) -> *mut sys::gs_texture_t {
+        obs::lock(&self.0).texture
+    }
+
+    /// The frame's size, which any thread may ask for, inside the graphics
+    /// context or not: the lock is let go before anything else is waited for.
+    fn size(&self) -> (u32, u32) {
+        let drawn = obs::lock(&self.0);
+
+        (drawn.width, drawn.height)
+    }
+
+    fn free(&self) {
+        if self.texture().is_null() {
             return;
         }
         // SAFETY: as in show(); nothing draws from a source being destroyed.
         unsafe {
             sys::obs_enter_graphics();
-            sys::gs_texture_destroy(self.texture);
+            let mut drawn = obs::lock(&self.0);
+
+            sys::gs_texture_destroy(drawn.texture);
+            *drawn = Drawn { texture: ptr::null_mut(), width: 0, height: 0 };
+            drop(drawn);
             sys::obs_leave_graphics();
         }
-        *self = Self::none();
     }
 }
 
@@ -128,14 +168,15 @@ struct Showing {
     /// In frames.
     latency: i64,
     receiver: Option<Receiver>,
-    texture: Texture,
     /// The clocks' last pairing, kept through a failed one.
     offset_ns: Option<i64>,
     tally: Tally,
 }
 
 struct Source {
+    /// Never held while the graphics context is entered (see [`Texture`]).
     showing: Mutex<Showing>,
+    texture: Texture,
 }
 
 /// A line for the log: how the source's frames came.
@@ -185,7 +226,9 @@ unsafe fn settings_of(settings: *mut sys::obs_data_t) -> (String, i64) {
     }
 }
 
-fn tick(source: &Source) {
+/// Asks the stream for the frame that belongs to the frame OBS is about to
+/// render, and counts what it got.
+fn take(source: &Source) -> Option<Arc<Picture>> {
     let mut showing = obs::lock(&source.showing);
     let showing = &mut *showing;
 
@@ -195,7 +238,7 @@ fn tick(source: &Source) {
     }
     let (Some(offset_ns), Some(rate), Some(receiver)) = (showing.offset_ns, obs::frame_rate(), &showing.receiver)
     else {
-        return;
+        return None;
     };
     // SAFETY: it takes no arguments, and reads the frame's time.
     let utc_ns = unsafe { sys::obs_get_video_frame_time() }.cast_signed().wrapping_add(offset_ns);
@@ -203,18 +246,27 @@ fn tick(source: &Source) {
     let want = grid::index(rate, ptp_ns).saturating_sub(showing.latency);
 
     showing.tally.asked += 1;
-    match receiver.take(rate, want) {
+    let picture = receiver.take(rate, want);
+    match &picture {
         Some(picture) => {
             let stamped = grid::ptp_ns_from_misp(picture.stamp().misp_us);
 
             showing.tally.show(stamped.map(|stamped| ptp_ns.saturating_sub(stamped)));
-            showing.texture.show(&picture);
         }
         None if showing.tally.shown > 0 => showing.tally.held += 1,
         None => {}
     }
     if showing.tally.asked.is_multiple_of(REPORT_FRAMES) {
         obs::info(&report(showing, receiver.counts()));
+    }
+    picture
+}
+
+fn tick(source: &Source) {
+    // The source's state is let go first: showing the picture enters the
+    // graphics context (see Texture).
+    if let Some(picture) = take(source) {
+        source.texture.show(&picture);
     }
 }
 
@@ -234,10 +286,9 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, _source: *mut sys::o
         // SAFETY: libobs passes the new source's settings.
         let (url, latency) = unsafe { settings_of(settings) };
         let receiver = receive(&url);
-        let showing =
-            Showing { url, latency, receiver, texture: Texture::none(), offset_ns: None, tally: Tally::default() };
+        let showing = Showing { url, latency, receiver, offset_ns: None, tally: Tally::default() };
 
-        Box::into_raw(Box::new(Source { showing: Mutex::new(showing) })).cast()
+        Box::into_raw(Box::new(Source { showing: Mutex::new(showing), texture: Texture::new() })).cast()
     })
 }
 
@@ -246,14 +297,19 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
         // SAFETY: data is the source create() made, which nothing uses after
         // this.
         let source = unsafe { Box::from_raw(data.cast::<Source>()) };
-        let mut showing = obs::lock(&source.showing);
+        let receiver = {
+            let mut showing = obs::lock(&source.showing);
+            let receiver = showing.receiver.take();
 
-        if let Some(receiver) = showing.receiver.take() {
-            obs::info(&report(&showing, receiver.counts()));
-            // Its threads end here.
-            drop(receiver);
-        }
-        showing.texture.free();
+            if let Some(receiver) = &receiver {
+                obs::info(&report(&showing, receiver.counts()));
+            }
+            receiver
+        };
+
+        // Its threads end here.
+        drop(receiver);
+        source.texture.free();
     });
 }
 
@@ -323,11 +379,12 @@ unsafe extern "C" fn render(data: *mut c_void, _effect: *mut sys::gs_effect_t) {
     let source = unsafe { &*data.cast::<Source>() };
 
     diagnostics::guard((), || {
-        let texture = obs::lock(&source.showing).texture.texture;
+        let texture = source.texture.texture();
 
         if !texture.is_null() {
-            // SAFETY: the texture is the one show() filled, on this thread;
-            // zeros for the size draw it at its own.
+            // SAFETY: the texture is one show() filled, which can't destroy
+            // it while this thread is inside the graphics context; zeros for
+            // the size draw it at its own.
             unsafe { sys::obs_source_draw(texture, 0, 0, 0, 0, false) };
         }
     });
@@ -337,14 +394,14 @@ unsafe extern "C" fn width(data: *mut c_void) -> u32 {
     // SAFETY: data is the source create() made, alive until destroy().
     let source = unsafe { &*data.cast::<Source>() };
 
-    diagnostics::guard(0, || obs::lock(&source.showing).texture.width)
+    diagnostics::guard(0, || source.texture.size().0)
 }
 
 unsafe extern "C" fn height(data: *mut c_void) -> u32 {
     // SAFETY: as in width().
     let source = unsafe { &*data.cast::<Source>() };
 
-    diagnostics::guard(0, || obs::lock(&source.showing).texture.height)
+    diagnostics::guard(0, || source.texture.size().1)
 }
 
 /// Registers the source with libobs, as the module loads.

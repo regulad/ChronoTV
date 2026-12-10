@@ -788,6 +788,23 @@ however well their stamps agree, and what such a source has to go by:
   half, which is what the disciplined clock is for; a receiver could also
   keep to the count a stream is on until its frames are clearly nearer the
   neighbor's.
+- **Its locks are ordered against the graphics context's.** libobs ticks a
+  source outside the graphics context, and renders it, and asks its size,
+  inside, on whichever thread renders: OBS's graphics thread, or one that
+  enters the context to render a source itself, as `obs-websocket`'s
+  `GetSourceScreenshot` and `SaveSourceScreenshot` do
+  (`TakeSourceScreenshot` in its `RequestHandler_Sources.cpp`). The source
+  locked its state as it ticked, then entered the context to fill its
+  texture, and locked that state again inside the context to draw and size
+  itself. So a screenshot's thread, holding the context, waited for that
+  state while a tick held it and waited for the context: OBS's graphics
+  thread stopped for good, its preview and stream frozen while its window
+  still answered (OBS 33.0.3, Windows Sandbox, 2026-12-09, a full dump's
+  stacks). The texture now has a lock of its own, which is taken only inside
+  the context or alone, and the state is let go before the context is
+  entered (`Texture` in `receiver_source.rs`). With that, 54,233
+  screenshots over two 240 s streams didn't stop it. Nothing else in the
+  plugin takes a lock both outside and inside the context.
 - **Left out, as an experiment:** the stream's audio; decoding on the GPU;
   any color but 8-bit SDR; the diagnostics' crash filter around its two
   threads; and what happens when the source isn't shown, which it decodes
