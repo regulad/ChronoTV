@@ -61,7 +61,12 @@
 //! recommended)" ticked (`RESETCLOCK=1`) resets Windows Time's settings.
 //!
 //! Started by hand, it shows its own pages ([`ui`]); silent installs,
-//! winget's among them, show none.
+//! winget's among them, show none. After an install or upgrade, its Done
+//! page offers to open OBS, ticked (`Open OBS Studio`, [`LAUNCH_OBS`]): its
+//! Finish starts `obs64.exe` from OBS's `bin\64bit` ([`LAUNCH`]), as OBS's
+//! own updater starts it (`LaunchOBS` in `frontend/updater/updater.cpp`),
+//! without waiting for it. It runs as setup's pages do: as the user who
+//! started setup, elevated only where setup was started elevated.
 
 mod license;
 mod notices;
@@ -119,8 +124,25 @@ const OBS_FLOOR: &str = "32.65535.65535.65535";
 /// Set by AppSearch when OBS is installed at [`OBS_MIN`] or later: `obs.dll`
 /// in `bin\64bit` under the folder its installer records in
 /// `HKLM\SOFTWARE\OBS Studio` (OBS 32.0.1's, 2026-12-04).
-const OBS_FOUND: &str = "OBSFOUND";
+pub const OBS_FOUND: &str = "OBSFOUND";
 const OBS_PACKAGE: &str = "OBSProject.OBSStudio";
+/// Set by AppSearch to OBS's `bin\64bit`, where `obs64.exe` is; and the
+/// Directory entry of that name, which [`LAUNCH`] runs OBS from.
+const OBS_BIN: &str = "OBSBIN";
+
+/// Done's "Open OBS Studio", ticked by default.
+pub const LAUNCH_OBS: &str = "LAUNCHOBS";
+/// The custom action that opens OBS, which Done's Finish runs.
+pub const LAUNCH: &str = "LaunchObs";
+/// Custom action type 34, `msidbCustomActionTypeExe` +
+/// `msidbCustomActionTypeDirectory`: an EXE run with a Directory entry as its
+/// working directory (Microsoft Learn, "Custom Action Type 34"), for which
+/// fe-msi-kit has no constant.
+const CA_EXE_IN_DIRECTORY: i32 = 34;
+/// `msidbCustomActionTypeAsync`: with [`CA_CONTINUE`], an EXE that setup
+/// doesn't wait for, which runs on after setup ends (Microsoft Learn,
+/// "Custom Action Return Processing Options").
+const CA_ASYNC: i32 = 128;
 
 /// Set by `CheckProcessor` when this is an x86-64 PC, not an Arm PC running
 /// setup under emulation.
@@ -246,6 +268,7 @@ fn tables(
         ("ARPURLINFOABOUT", REPOSITORY),
         (FIX_CLOCK, "1"),
         (USE_CLOUDFLARE, "1"),
+        (LAUNCH_OBS, "1"),
         ("SecureCustomProperties", &secure),
     ] {
         property.row(vec![s(k), s(v)]);
@@ -278,6 +301,10 @@ fn tables(
         directory.row(vec![s(dir), s(parent), s(name)]);
     }
     directory.row(vec![s("TARGETDIR"), None, s("SourceDir")]);
+    // OBS's `bin\64bit`, for LAUNCH to run OBS from: AppSearch sets the
+    // property of its name before CostFinalize, which takes that as its path.
+    // No component is in it, so nothing is installed or created there.
+    directory.row(vec![s(OBS_BIN), s("TARGETDIR"), s(".")]);
     all.push(directory);
 
     let mut component = schema::component();
@@ -316,6 +343,13 @@ fn tables(
     for action in [FINISHED, FAILED, CANCELLED] {
         custom_action.row(vec![s(action), n(CA_DLL | CA_CONTINUE), s(CUSTOM_ACTIONS), s(action), None]);
     }
+    custom_action.row(vec![
+        s(LAUNCH),
+        n(CA_EXE_IN_DIRECTORY | CA_CONTINUE | CA_ASYNC),
+        s(OBS_BIN),
+        s(&format!("\"[{OBS_BIN}]obs64.exe\"")),
+        None,
+    ]);
     all.push(custom_action);
 
     let mut upgrade = schema::upgrade();
@@ -347,6 +381,10 @@ fn tables(
         r"bin\64bit",
         &[OBS_FOUND],
     );
+    // And that folder itself: a DrLocator signature with no Signature row is
+    // a folder (Microsoft Learn, "DrLocator Table").
+    search.dr_locator.row(vec![s("SigObsBin"), s("SigObsFolder"), s(r"bin\64bit"), n(0)]);
+    search.app_search.row(vec![s(OBS_BIN), s("SigObsBin")]);
     all.extend(search.into_tables());
 
     let (runtime_found, runtime_missing) = runtime.launch_condition("ChronoTV");
@@ -741,6 +779,29 @@ mod tests {
         assert_eq!(dr[1..3], [s("SigObsFolder"), s(r"bin\64bit")]);
         let launch = rows(&all, "LaunchCondition");
         assert!(launch.iter().any(|r| r[0] == Some(format!("Installed OR {OBS_FOUND}"))));
+    }
+
+    /// Done opens OBS, ticked by default: `obs64.exe` from the `bin\64bit`
+    /// that AppSearch finds as a folder, through a Directory entry of its
+    /// property's name, without waiting for it.
+    #[test]
+    fn done_opens_obs_from_its_folder() {
+        let all = all();
+        assert!(rows(&all, "Property").iter().any(|r| r[0] == s(LAUNCH_OBS) && r[1] == s("1")));
+        let search = rows(&all, "AppSearch").iter().find(|r| r[0] == s(OBS_BIN)).unwrap();
+        let folder = rows(&all, "DrLocator").iter().find(|r| r[0] == search[1]).unwrap();
+        assert_eq!(folder[1..4], [s("SigObsFolder"), s(r"bin\64bit"), n(0)]);
+        // A folder, not a file.
+        assert!(!rows(&all, "Signature").iter().any(|r| r[0] == search[1]));
+        let directory = rows(&all, "Directory").iter().find(|r| r[0] == s(OBS_BIN)).unwrap();
+        assert_eq!(directory[1..3], [s("TARGETDIR"), s(".")]);
+        assert!(!rows(&all, "Component").iter().any(|r| r[2] == s(OBS_BIN)));
+        let action = rows(&all, "CustomAction").iter().find(|r| r[0] == s(LAUNCH)).unwrap();
+        assert_eq!(action[1..4], [n(226), s(OBS_BIN), s("\"[OBSBIN]obs64.exe\"")]);
+        // Only Done's Finish runs it, in neither sequence.
+        for name in ["InstallUISequence", "InstallExecuteSequence"] {
+            assert!(!rows(&all, name).iter().any(|r| r[0] == s(LAUNCH)), "{name}");
+        }
     }
 
     /// The processor is checked before the launch conditions, in both

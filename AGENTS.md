@@ -1263,7 +1263,12 @@ however well their stamps agree, and what such a source has to go by:
 - `installer/` builds the MSI: a Rust crate on `regulad/fe-msi-kit`, as
   Warlock's and Koala's installers are. Its module docs
   (`installer/src/main.rs`) say how to run it, what it installs where, and
-  what it requires; `installer/src/ui.rs` holds its pages.
+  what it requires; `installer/src/ui.rs` holds its pages. Its Done page
+  offers to open OBS after an installation or upgrade, as Parker asked
+  (2026-12-10): `Open OBS Studio` (`LAUNCHOBS`), ticked. It starts
+  `obs64.exe` from its `bin\64bit` as OBS's own updater does, through
+  Windows Installer's own action for an EXE (type 34), not the custom
+  actions' DLL, so it sends nothing to Sentry.
 - **The Rust is one Cargo workspace,** the root's `Cargo.toml`: the crates
   in `crates/`, and the installer's builder in `installer/`. So one
   `Cargo.lock`, one `rustfmt.toml` and one `deny.toml` hold for all of it,

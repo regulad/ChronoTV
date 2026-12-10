@@ -27,11 +27,18 @@
 //! - Progress, then Done, Cancelled or Failed, whose Finish reports how setup
 //!   ended to the diagnostics; a confirmation before cancelling; the error
 //!   dialog Windows Installer reports through.
+//! - Done, after an install or upgrade, has "Open OBS Studio", ticked, as
+//!   Parker asked (2026-12-10), whose Finish opens OBS (`main.rs`). Not after
+//!   a repair, which the plugin's clock warning sends people to from an OBS
+//!   that's running.
 
 use fe_msi_kit::ui::{Ends, Step, Ui, VISIBLE};
 use fe_msi_kit::{n, s};
 
-use crate::{CANCELLED, CLOCK_OK, CLOCK_POLICY, CLOUDFLARE_OFFER, FAILED, FIX_CLOCK, RESET_CLOCK, USE_CLOUDFLARE};
+use crate::{
+    CANCELLED, CLOCK_OK, CLOCK_POLICY, CLOUDFLARE_OFFER, FAILED, FIX_CLOCK, LAUNCH, LAUNCH_OBS, OBS_FOUND, RESET_CLOCK,
+    USE_CLOUDFLARE,
+};
 
 /// The first page of an install.
 pub const FIRST: &str = "LicenseDlg";
@@ -56,6 +63,12 @@ fn warning() -> String {
 /// Where the checkbox is grayed out: setup changes nothing there.
 fn grayed() -> String {
     format!("{CLOCK_POLICY} OR {CLOCK_OK}")
+}
+
+/// Where Done offers to open OBS: after an install or upgrade, where the
+/// launch conditions found OBS.
+fn offers_obs() -> String {
+    format!("NOT Installed AND {OBS_FOUND}")
 }
 
 /// Shows `control` only while `condition` holds, starting hidden, as
@@ -106,15 +119,20 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     maintenance(&mut ui);
     ui.progress_page();
     // The Cancelled and Failed pages' Finish reports how setup ended, for the
-    // diagnostics (`crates/chronotv-msi-ca`), then ends it.
+    // diagnostics (`crates/chronotv-msi-ca`), then ends it. Done's opens OBS
+    // first where it's ticked.
+    let launch = format!("{LAUNCH_OBS} AND {}", offers_obs());
     ui.ends(&Ends {
         installed: "ChronoTV is installed. OBS loads it the next time it starts, and from then on stamps \
                     every frame it streams with this computer's time.",
         removed: "ChronoTV is removed.",
-        finish: &[],
+        finish: &[("DoAction", LAUNCH, &launch), ("EndDialog", "Return", "1")],
         cancelled: Some(CANCELLED),
         failed: Some(FAILED),
     });
+    ui.check_box("ExitDlg", "Launch", (20, 126, 330, 14), LAUNCH_OBS, "&Open OBS Studio", None);
+    ui.tab_after("ExitDlg", "Finish", "Launch");
+    show_only_if(&mut ui, "ExitDlg", "Launch", &offers_obs());
     ui.cancel_dialog();
     ui.error_dialog();
 
@@ -318,6 +336,39 @@ mod tests {
         let attributes: i32 = control[7].as_deref().unwrap().parse().unwrap();
         assert_eq!(attributes & VISIBLE, 0);
         assert_eq!(control[8].as_deref(), Some(USE_CLOUDFLARE));
+    }
+
+    /// Done's "Open OBS Studio" starts hidden, shows after an install or
+    /// upgrade, and sets its property; Finish opens OBS where it's ticked
+    /// there, then ends setup.
+    #[test]
+    fn done_offers_to_open_obs() {
+        let tables = tables();
+        let control = rows(&tables, "Control")
+            .iter()
+            .find(|r| r[0].as_deref() == Some("ExitDlg") && r[1].as_deref() == Some("Launch"))
+            .unwrap();
+        let attributes: i32 = control[7].as_deref().unwrap().parse().unwrap();
+        assert_eq!(attributes & VISIBLE, 0);
+        assert_eq!(control[8].as_deref(), Some(LAUNCH_OBS));
+        let show = rows(&tables, "ControlCondition")
+            .iter()
+            .find(|r| r[0].as_deref() == Some("ExitDlg") && r[1].as_deref() == Some("Launch") && r[2] == s("Show"))
+            .unwrap();
+        assert_eq!(show[3], Some(format!("NOT Installed AND {OBS_FOUND}")));
+        let finish: Vec<_> = rows(&tables, "ControlEvent")
+            .iter()
+            .filter(|r| r[0].as_deref() == Some("ExitDlg") && r[1].as_deref() == Some("Finish"))
+            .map(|r| (r[2].clone().unwrap(), r[3].clone().unwrap(), r[4].clone().unwrap(), r[5].clone().unwrap()))
+            .collect();
+        let launch = format!("{LAUNCH_OBS} AND NOT Installed AND {OBS_FOUND}");
+        assert_eq!(
+            finish,
+            [
+                ("DoAction".into(), LAUNCH.into(), launch, "1".into()),
+                ("EndDialog".into(), "Return".into(), "1".into(), "2".into())
+            ]
+        );
     }
 
     /// Both pages gray the checkbox out where the clock passes or Group

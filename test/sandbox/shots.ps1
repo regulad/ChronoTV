@@ -62,15 +62,27 @@ function Assert-Keep([IntPtr] $Page, [bool] $Grayed) {
     if (-not $Grayed -and -not $enabled) { throw 'the checkbox is grayed out' }
 }
 
-# Install, then Done, then Finish, which ends setup.
+# Install, then Done, then Finish, which ends setup. Done's "Open OBS
+# Studio" is ticked, and unticked before Finish: this script starts OBS
+# itself, with guest.ps1's arguments (Start-Obs).
 function Complete-Setup([Diagnostics.Process] $Setup, [IntPtr] $Clock, [string] $Done) {
     Push-Button $Clock 'Install'
     $page = Wait-Page $Setup 'Done' 600
     if ($null -eq (Find-Control $page 'ChronoTV is installed.*')) { throw "the Done page doesn't say ChronoTV is installed" }
+    $open = Find-Control $page 'Open OBS Studio'
+    if ($null -eq $open) { throw 'the Done page has no Open OBS Studio' }
+    # BM_GETCHECK, which is 1 where it's ticked.
+    if ([Win]::SendMessage($open, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -ne 1) { throw 'Open OBS Studio is unticked' }
     if ($Done) { Save-Window $page $Done }
+    # BM_CLICK, as a click on it.
+    [Win]::SendMessage($open, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 500
+    if ([Win]::SendMessage($open, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -ne 0) { throw "Open OBS Studio didn't untick" }
     Push-Button $page 'Finish'
     if (-not $Setup.WaitForExit(60000)) { throw "setup didn't end" }
     if ($Setup.ExitCode -ne 0) { throw "setup ended with $($Setup.ExitCode)" }
+    Start-Sleep -Seconds 3
+    if (Get-Process obs64 -ErrorAction SilentlyContinue) { throw 'OBS started, though Open OBS Studio was unticked' }
 }
 
 try {
