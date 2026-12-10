@@ -53,15 +53,15 @@ use windows_sys::w;
 
 use crate::{clock, diagnostics, obs, sys};
 
-/// How near its alignment point a frame is while the clock counts as locked:
-/// 100 us, 0.6% of a frame at 60 fps, which is what the discipline's own tests
-/// call locked.
-const LOCKED_NS: i64 = 100_000;
+// The clock counts as locked once a frame is on the grid, within a line of its
+// raster's active video of its alignment point (`obs::Video::line_ns()`), as
+// the status bar's figure goes green: 11.122 us at 3840x1080 and 59.94 fps.
+// It loses its lock when a frame falls more than twice that from it, so that a
+// frame at the edge doesn't say so twice.
 
-/// How far a frame has to fall from its alignment point for a locked clock to
-/// count as having lost its lock: twice [`LOCKED_NS`], so that a frame at the
-/// edge doesn't say so twice.
-const LOST_NS: i64 = 2 * LOCKED_NS;
+/// How many lines a frame has to fall from its alignment point for a locked
+/// clock to count as having lost its lock.
+const LOST_LINES: u64 = 2;
 
 /// How often the log says how far off a clock that isn't locked is, in frames
 /// steered.
@@ -188,8 +188,9 @@ fn ppm(steering: Steering) -> f64 {
 }
 
 /// Tells the log when the clock locks and when it loses its lock, and now and
-/// then how far off it is until it locks.
-fn note(progress: &mut Progress, steering: Steering) {
+/// then how far off it is until it locks. `line_ns` is a line of the video's
+/// active pixels.
+fn note(progress: &mut Progress, steering: Steering, line_ns: u64) {
     let phase_ns = steering.phase_ns;
 
     progress.frames += 1;
@@ -197,7 +198,7 @@ fn note(progress: &mut Progress, steering: Steering) {
     if progress.locked {
         progress.locked_min_ns = progress.locked_min_ns.min(phase_ns);
         progress.locked_max_ns = progress.locked_max_ns.max(phase_ns);
-        if phase_ns.abs() > LOST_NS {
+        if phase_ns.unsigned_abs() > LOST_LINES * line_ns {
             progress.locked = false;
             obs::warning(&format!(
                 "the disciplined clock lost its lock: a frame fell {:+.3} ms from its alignment point, after {} frames",
@@ -205,15 +206,16 @@ fn note(progress: &mut Progress, steering: Steering) {
                 progress.frames
             ));
         }
-    } else if phase_ns.abs() <= LOCKED_NS {
+    } else if phase_ns.unsigned_abs() <= line_ns {
         progress.locked = true;
         progress.locked_min_ns = phase_ns;
         progress.locked_max_ns = phase_ns;
         obs::info(&format!(
-            "the disciplined clock locked: after {} frames, a frame fell {:+.3} ms from its alignment point, with OBS's \
-             clock run {:+.1} ppm against QPC",
+            "the disciplined clock locked: after {} frames, a frame fell {:+.3} ms from its alignment point, within a \
+             line of {:.3} us, with OBS's clock run {:+.1} ppm against QPC",
             progress.frames,
             ms(phase_ns),
+            line_ns as f64 / 1e3,
             ppm(steering)
         ));
     } else if progress.frames % PROGRESS_FRAMES == 1 {
@@ -232,7 +234,7 @@ fn tick() {
     // SAFETY: it takes no arguments, and returns the time of the frame being
     // rendered, on the clock libobs is shown: the frame's `cts`.
     let cts = unsafe { sys::obs_get_video_frame_time() };
-    let Some(frame_rate) = obs::frame_rate() else {
+    let Some(video) = obs::video() else {
         return;
     };
     let mut progress = obs::lock(&PROGRESS);
@@ -245,9 +247,9 @@ fn tick() {
         return;
     };
     let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
-    let steering = progress.discipline.get_or_insert_with(Discipline::new).frame(&STEERED, frame_rate, utc_ns, raw);
+    let steering = progress.discipline.get_or_insert_with(Discipline::new).frame(&STEERED, video.rate, utc_ns, raw);
 
-    note(&mut progress, steering);
+    note(&mut progress, steering, video.line_ns());
 }
 
 /// libobs's tick callback, which it runs before any source ticks: an entry

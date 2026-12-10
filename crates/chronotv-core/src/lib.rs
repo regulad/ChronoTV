@@ -7,6 +7,8 @@
 //! - [`bitstream`]: the SEI NAL unit that carries a stamp, and where it goes
 //!   in an Annex B access unit;
 //! - [`grid`]: SMPTE ST 2059-1's frame grid, which says when frames occur;
+//! - [`gtf`]: a raster's timing under VESA's GTF, for how long a line of it
+//!   takes, which is how near the grid a frame counts as on it;
 //! - [`discipline`]: a counter steered so that OBS renders its frames on that
 //!   grid, and what steers it.
 //!
@@ -19,6 +21,7 @@
 pub mod bitstream;
 pub mod discipline;
 pub mod grid;
+pub mod gtf;
 pub mod timestamp;
 
 mod rate;

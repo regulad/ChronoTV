@@ -12,8 +12,8 @@ machines by time.
   shows `PENDING` in blue until Windows Time first syncs, and `AUX. CLOCK`
   in blue where another time client keeps the clock. To its left go the time
   of the frame OBS is rendering, in UTC, and how far that frame falls from
-  its place on the frame grid (below), in milliseconds: green on it, red off
-  it.
+  its place on the frame grid (below), in milliseconds: green on it, within
+  one line of the output's video by VESA's GTF timing, and red off it.
 - A source, ChronoTV Clock, shows each frame's stamp as text, in UTC: OBS's
   Text (GDI+), with a date format in place of its text.
 

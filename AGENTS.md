@@ -376,10 +376,27 @@ a breaking change (see [Versioning](#versioning)).
     alignment point, in milliseconds to two places, as Parker asked: `+`
     after it and `-` before, and `+/-0.00ms`, with a plus-minus sign for the
     `+/-`, within 5 us either way (`phase_figure()` in `grid.rs`). It's
-    green at `+/-0.00ms` and red otherwise, as he asked: it's there to watch
-    the disciplined clock, and to steer by when genlock comes. So it reads
-    red most of the time, since the disciplined clock held OBS's frames
-    within -148 to +3 us once locked (see [The frame grid](#the-frame-grid)).
+    there to watch the disciplined clock, and to steer by when genlock
+    comes.
+  - **It's green on the grid, within one line of the video's active pixels,
+    and red off it,** as Parker asked (2026-12-09): how long the output's
+    width takes at the pixel clock that VESA's Generalized Timing Formula
+    (GTF) gives its raster at its frame rate, with GTF's blanking
+    (`line_ns()` in `chronotv-obs`, `gtf.rs` in `crates/chronotv-core`).
+    That's 11.122 us at 3840x1080 and 59.94 fps, Parker's figure, and
+    11.111 us at 1920x1080 and 60. Its tooltip gives the line's length. It
+    was green only at `+/-0.00ms` at first, the same day, which the
+    proportional servo, holding frames within -148 to +3 us, seldom showed.
+    The log calls the disciplined clock locked by the same line, and the lock
+    lost past two (see [The frame grid](#the-frame-grid)).
+  - The line is the output's, `obs_video_info`'s `output_width` and
+    `output_height`, which the stream and the recording are encoded at, not
+    the canvas's. GTF's steps are the spreadsheet's, `GTF_V1R1.xls`, checked
+    against the X server's `gtf` tool (`vert_refresh()` in
+    `hw/xfree86/utils/gtf/gtf.c`); the crates looked at for it are in
+    `gtf.rs`'s docs. The servo doesn't stop at the line: it steers on toward
+    zero, since a band it left alone would leave the frames wandering within
+    it.
   - The frame's time is in UTC, in the clock source's default format (see
     [The clock source](#the-clock-source)), in the theme's own text color,
     never a level's, as Parker asked.
@@ -1122,7 +1139,8 @@ however well their stamps agree, and what such a source has to go by:
     and no Windows in it, for the receivers to build on too: the SEI and
     where it goes (`bitstream.rs`), MISP time, the status byte and the
     `time_code` (`timestamp.rs`), and [the frame grid](#the-frame-grid)
-    (`grid.rs`, `discipline.rs`);
+    (`grid.rs`, `discipline.rs`), and how long a line of a raster takes
+    under VESA's GTF (`gtf.rs`);
   - `chronotv-timesync` is the clock check, and what the status bar shows
     of it (see [Keeping the clock accurate](#keeping-the-clock-accurate));
   - `chronotv-clock-format` is the clock source's format;
@@ -1146,8 +1164,8 @@ however well their stamps agree, and what such a source has to go by:
     programs that run libobs themselves (crates.io, 2026-12-09);
   - `chronotv-obs` is what both modules need of OBS: its log, under the
     module's own name, the module's text and version, strings to and from
-    C, the video's frame rate, and the pairing of clocks that the stamps
-    use (`clock.rs`). It declares `obs_log()` and the version from
+    C, the video's frame rate and output size, and with them a line's length
+    by GTF, and the pairing of clocks that the stamps use (`clock.rs`). It declares `obs_log()` and the version from
     `src/plugin-support.h`, with `bindgen`. Each module links its own
     `plugin-support.c`, so the crate serves whichever one it's linked into;
   - `chronotv-plugin` is the plugin, a static library that CMake links into

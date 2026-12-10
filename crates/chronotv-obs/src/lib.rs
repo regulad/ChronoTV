@@ -23,7 +23,7 @@ pub mod clock;
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chronotv_core::FrameRate;
+use chronotv_core::{FrameRate, gtf};
 use chronotv_obs_sys as sys;
 
 /// The module's `plugin-support.c`, as bindgen reads it from its header
@@ -108,10 +108,42 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The frame rate OBS renders at.
-pub fn frame_rate() -> Option<FrameRate> {
+/// The video OBS renders: its frame rate, and the size it's scaled to for
+/// its outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Video {
+    pub rate: FrameRate,
+    pub output_width: u32,
+    pub output_height: u32,
+}
+
+impl Video {
+    /// How near its alignment point a frame of this video has to be to be on
+    /// the frame grid, in nanoseconds: one line of its active pixels, at the
+    /// pixel clock VESA's GTF gives its output's raster at its frame rate, as
+    /// Parker asked (2026-12-09): 11,122 ns at 3840x1080 and 59.94 fps. 0
+    /// for a raster GTF has no timing for.
+    pub fn line_ns(&self) -> u64 {
+        gtf::timing(self.output_width, self.output_height, self.rate).map_or(0, |timing| timing.active_line_ns())
+    }
+}
+
+/// The video OBS renders.
+pub fn video() -> Option<Video> {
     let mut video = sys::obs_video_info::default();
 
     // SAFETY: video is a local of the type the function fills in.
-    unsafe { sys::obs_get_video_info(&mut video) }.then(|| FrameRate::new(video.fps_num, video.fps_den)).flatten()
+    if !unsafe { sys::obs_get_video_info(&mut video) } {
+        return None;
+    }
+    Some(Video {
+        rate: FrameRate::new(video.fps_num, video.fps_den)?,
+        output_width: video.output_width,
+        output_height: video.output_height,
+    })
+}
+
+/// The frame rate OBS renders at.
+pub fn frame_rate() -> Option<FrameRate> {
+    video().map(|video| video.rate)
 }

@@ -24,7 +24,11 @@ use crate::{clock, diagnostics, obs, shell, sys};
 /// A frame's figures, from the graphics thread to the UI thread.
 struct Reading {
     genlock: CString,
+    /// Within a line of its raster's active video of its alignment point
+    /// (`obs::Video::line_ns()`).
     on_grid: bool,
+    /// The genlock figure's tooltip, which says how long that line is.
+    genlock_tooltip: CString,
     time: CString,
 }
 
@@ -47,7 +51,7 @@ fn show_reading(reading: &Reading) {
             shell::CHRONOTV_STATUS_BAR_GENLOCK,
             level,
             reading.genlock.as_ptr(),
-            obs::text_ptr(c"GenlockStatus.Tooltip"),
+            reading.genlock_tooltip.as_ptr(),
         );
         shell::chronotv_status_bar_set(
             shell::CHRONOTV_STATUS_BAR_TIME,
@@ -75,17 +79,26 @@ fn tick() {
     // SAFETY: it takes no arguments, and returns the time of the frame being
     // rendered: the frame's `cts`.
     let cts = unsafe { sys::obs_get_video_frame_time() };
-    // Without a pairing or a frame rate, the last frame's figures stay.
-    let (Some(offset_ns), Some(rate)) = (clock::offset(), obs::frame_rate()) else {
+    // Without a pairing or the video's settings, the last frame's figures
+    // stay.
+    let (Some(offset_ns), Some(video)) = (clock::offset(), obs::video()) else {
         return;
     };
     let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
     let Some(time) = clock_format::format(clock_format::DEFAULT_FORMAT, utc_ns) else {
         return;
     };
-    let (genlock, on_grid) = grid::phase_figure(grid::position(rate, grid::ptp_ns_from_utc(utc_ns)).phase_ns);
+    let phase_ns = grid::position(video.rate, grid::ptp_ns_from_utc(utc_ns)).phase_ns;
+    let line_ns = video.line_ns();
+    // U+03BC GREEK SMALL LETTER MU.
+    let line = format!("{:.3}\u{3bc}s", line_ns as f64 / 1e3);
 
-    *obs::lock(&LATEST) = Some(Reading { genlock: obs::c_string(&genlock), on_grid, time: obs::c_string(&time) });
+    *obs::lock(&LATEST) = Some(Reading {
+        genlock: obs::c_string(&grid::phase_figure(phase_ns)),
+        on_grid: phase_ns.unsigned_abs() <= line_ns,
+        genlock_tooltip: obs::c_string(&obs::text(c"GenlockStatus.Tooltip").replace("%1", &line)),
+        time: obs::c_string(&time),
+    });
     if !QUEUED.swap(true, Ordering::SeqCst) {
         // SAFETY: show() takes nothing from its param.
         unsafe { sys::obs_queue_task(sys::OBS_TASK_UI, Some(show), ptr::null_mut(), false) };

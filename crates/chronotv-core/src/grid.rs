@@ -81,22 +81,23 @@ pub fn next_index(rate: FrameRate, ptp_ns: i64) -> i64 {
     saturate((i128::from(ptp_ns) * num).div_euclid(NS_PER_S * den) + 1)
 }
 
-/// A phase as OBS's status bar shows it (AGENTS.md, "The status bar"), and
-/// whether that's on the grid: in milliseconds to two places, as Parker
-/// asked (2026-12-09), signed, `+` after the alignment point and `-` before,
-/// and `±0.00ms`, on the grid, within 5 us of it either way.
-pub fn phase_figure(phase_ns: i64) -> (String, bool) {
+/// A phase as OBS's status bar shows it (AGENTS.md, "The status bar"): in
+/// milliseconds to two places, as Parker asked (2026-12-09), signed, `+`
+/// after the alignment point and `-` before, and `±0.00ms` within 5 us of it
+/// either way. Whether a frame is on the grid goes by the lines of its
+/// raster, not by this figure (see [`crate::gtf`]).
+pub fn phase_figure(phase_ns: i64) -> String {
     // Hundredths of a millisecond, 10 us each, the nearest, with half of one
     // away from zero.
     let hundredths = (phase_ns.unsigned_abs() + 5_000) / 10_000;
 
     if hundredths == 0 {
         // U+00B1 PLUS-MINUS SIGN.
-        return ("\u{b1}0.00ms".to_owned(), true);
+        return "\u{b1}0.00ms".to_owned();
     }
     let sign = if phase_ns < 0 { '-' } else { '+' };
 
-    (format!("{sign}{}.{:02}ms", hundredths / 100, hundredths % 100), false)
+    format!("{sign}{}.{:02}ms", hundredths / 100, hundredths % 100)
 }
 
 /// One frame of a stream: when it was rendered, on the clock that paces
@@ -392,26 +393,23 @@ mod tests {
 
     #[test]
     fn a_phase_is_shown_in_hundredths_of_a_millisecond() {
-        let on = |text: &str| (text.to_owned(), true);
-        let off = |text: &str| (text.to_owned(), false);
-
-        // On the grid: within 5 us either way.
-        assert_eq!(phase_figure(0), on("\u{b1}0.00ms"));
-        assert_eq!(phase_figure(4_999), on("\u{b1}0.00ms"));
-        assert_eq!(phase_figure(-4_999), on("\u{b1}0.00ms"));
-        // Off it from 5 us, which rounds away from zero.
-        assert_eq!(phase_figure(5_000), off("+0.01ms"));
-        assert_eq!(phase_figure(-5_000), off("-0.01ms"));
-        // The disciplined clock's bounds once locked, in OBS (AGENTS.md, "The
+        // Zero within 5 us either way.
+        assert_eq!(phase_figure(0), "\u{b1}0.00ms");
+        assert_eq!(phase_figure(4_999), "\u{b1}0.00ms");
+        assert_eq!(phase_figure(-4_999), "\u{b1}0.00ms");
+        // From 5 us, which rounds away from zero.
+        assert_eq!(phase_figure(5_000), "+0.01ms");
+        assert_eq!(phase_figure(-5_000), "-0.01ms");
+        // The proportional servo's bounds once locked, in OBS (AGENTS.md, "The
         // frame grid"), and where its first frame there fell.
-        assert_eq!(phase_figure(-148_000), off("-0.15ms"));
-        assert_eq!(phase_figure(3_000), on("\u{b1}0.00ms"));
-        assert_eq!(phase_figure(-10_378_000), off("-10.38ms"));
+        assert_eq!(phase_figure(-148_000), "-0.15ms");
+        assert_eq!(phase_figure(3_000), "\u{b1}0.00ms");
+        assert_eq!(phase_figure(-10_378_000), "-10.38ms");
         // Half a 30 fps frame.
-        assert_eq!(phase_figure(16_666_667), off("+16.67ms"));
+        assert_eq!(phase_figure(16_666_667), "+16.67ms");
         // Nothing out of range panics.
-        assert_eq!(phase_figure(i64::MIN), off("-9223372036854.78ms"));
-        assert_eq!(phase_figure(i64::MAX), off("+9223372036854.78ms"));
+        assert_eq!(phase_figure(i64::MIN), "-9223372036854.78ms");
+        assert_eq!(phase_figure(i64::MAX), "+9223372036854.78ms");
     }
 
     #[test]
