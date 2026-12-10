@@ -1379,7 +1379,10 @@ however well their stamps agree, and what such a source has to go by:
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
   sandbox: the installer's pages, which it drives through Windows' own
   messages, since Windows Installer's controls offer UI Automation nothing
-  to press, and the clock source in OBS. Both share `host.ps1` on the host
+  to press, and the clock source in OBS. It takes OBS's picture once OBS's
+  log says the disciplined clock has held its lock for 5 s, so that the
+  status bar shows the frame's place on the grid in green (`Wait-Locked` in
+  `shots.ps1`). Both share `host.ps1` on the host
   and `guest.ps1` in the sandbox. The sandbox runs everything elevated, a
   scheduled task asked for a limited token included, so its setup shows no
   UAC shield on Install (2026-12-08).

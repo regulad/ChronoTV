@@ -62,6 +62,28 @@ function Assert-Keep([IntPtr] $Page, [bool] $Grayed) {
     if (-not $Grayed -and -not $enabled) { throw 'the checkbox is grayed out' }
 }
 
+# Waits up to $Seconds for the disciplined clock to lock, by OBS's log, and
+# to hold its lock for 5 s, so that the status bar shows the frame's place on
+# the grid in green (AGENTS.md, "The status bar"): at 30 fps, it can take
+# half a minute. Says whether it did.
+function Wait-Locked([int] $Seconds = 120) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $since = $null
+    while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
+        $log = Get-ChildItem "$env:APPDATA\obs-studio\logs" -Filter '*.txt' | Sort-Object LastWriteTime | Select-Object -Last 1
+        $last = $null
+        if ($log) { $last = Select-String -LiteralPath $log.FullName -Pattern 'the disciplined clock (locked|lost its lock)' | Select-Object -Last 1 }
+        if ($last -and $last.Matches[0].Groups[1].Value -eq 'locked') {
+            if ($null -eq $since) { $since = $sw.Elapsed.TotalSeconds }
+            if ($sw.Elapsed.TotalSeconds - $since -ge 5) { return $true }
+        } else {
+            $since = $null
+        }
+        Start-Sleep -Seconds 1
+    }
+    $false
+}
+
 # Install, then Done, then Finish, which ends setup. Done's "Open OBS
 # Studio" is ticked, and unticked before Finish: this script starts OBS
 # itself, with guest.ps1's arguments (Start-Obs).
@@ -141,6 +163,7 @@ try {
     # SW_MAXIMIZE, for a preview as big as the screen allows.
     [Win]::ShowWindow($main, 3) | Out-Null
     Start-Sleep -Seconds 5
+    if (-not (Wait-Locked)) { throw 'the disciplined clock never held its lock' }
     Save-Window $main 'obs-clock'
 
     Send-Obs 'OpenInputPropertiesDialog' @{ inputName = 'ChronoTV Clock' } | Out-Null
