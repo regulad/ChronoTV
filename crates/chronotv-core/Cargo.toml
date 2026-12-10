@@ -7,6 +7,9 @@ license.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[dependencies]
+pidgeon.workspace = true
+
 # Stamps a file as the plugin stamps OBS's packets, for test/check-ffmpeg.ps1.
 [[example]]
 name = "chronotv-stamp-file"

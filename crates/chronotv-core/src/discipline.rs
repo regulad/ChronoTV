@@ -12,9 +12,10 @@
 //! them against the grid, and slide along it as fast as the system clock is
 //! steered against QPC, which nothing disciplines.
 //!
-//! The prototype shows OBS a counter of ChronoTV's in QPC's place, and steers
-//! it until the frames' `cts` values fall on the grid's alignment points in
-//! PTP time, and stay there. This module is that counter and what steers it.
+//! The disciplined clock shows OBS a counter of ChronoTV's in QPC's place,
+//! and steers it until the frames' `cts` values fall on the grid's alignment
+//! points in PTP time, and stay there. This module is that counter and what
+//! steers it.
 //! It calls nothing of Windows or of libobs, so that a simulation of OBS's
 //! render loop can prove it, as the tests here do: the plugin supplies the raw
 //! counter and each frame's time.
@@ -22,13 +23,14 @@
 //! Standing in for QPC is what's left to a plugin: OBS has no API that paces
 //! its frames on a clock of the plugin's choosing. Parker asked OBS for one on
 //! its ideas board, a genlock API for plugins (2026-12-09), which would take
-//! the prototype's place:
+//! the counter's place:
 //! <https://ideas.obsproject.com/posts/3447/genlock-api-for-plugins>.
 //!
 //! - [`Steered`] is the counter OBS is shown: the raw counter, run faster or
 //!   slower by a [`Rate`]. Any thread reads it, and one steers it.
 //! - [`Discipline`] steers it, once a frame, by how far that frame fell from
-//!   its alignment point.
+//!   its alignment point, and keeps what it has learned of the rate the
+//!   counter has to keep.
 //!
 //! # What steering does to the frames
 //!
@@ -49,20 +51,40 @@
 //!
 //! # Prior art
 //!
-//! [`Discipline`] is a proportional servo, the simplest of its kind. Its
-//! references, which no code here is taken from: linuxptp's PI servo
-//! (`pi_sample()` in `pi.c`, GPL-2.0-or-later), which adds an integral term to
-//! the same proportional one, and chrony's generic clock driver
-//! (`update_slew()` in `sys_generic.c`, GPL-2.0-only), which also takes an
-//! offset out by running the clock fast or slow, no faster than a limit.
-//! [`TIME_CONSTANT`] says why there's no integral term here.
+//! [`Discipline`] is a PI servo: `pidgeon`'s PID controller (`pid_compute()`,
+//! MIT OR Apache-2.0), with no derivative term. Its gains follow rtime-core's
+//! PI servo (`PiServo` in `servo.rs`, rTime 0.17.0, MIT), which steers a clock
+//! by `freq = theta / Tp + I`, with `dI/dt = theta / Ti^2` and `Ti = 2 Tp` (see
+//! [`TIME_CONSTANT`] and [`INTEGRAL_TIME`]). Until 2026-12-09 it was
+//! proportional alone, which left the frames the rate the counter has to keep,
+//! times the time constant, off the grid: 25 us at 25 ppm.
+//!
+//! Crates looked at for the servo, and not used (crates.io, 2026-12-09):
+//!
+//! - `pid` 4.1.0 and `discrete_pid` 0.3.0 bound the integral only by clamping
+//!   it, so a slew at [`MAX_RATE`], which lasts up to 17 s, winds it up, and
+//!   the frames overshoot the grid by as much again. So does rtime-core's own
+//!   `PiServo`, which comes with a time daemon's core.
+//! - `gnssdo` 0.1.0's PLL corrects phase by stepping, which OBS's clock can't
+//!   take.
+//! - statime's filters are made for its own clock types.
+//!
+//! `pidgeon` (1.0.1) stops the integral instead, while the output is at a
+//! limit and integrating would push it further (its `Conditional`
+//! anti-windup). The references for the kind, which no code here is taken
+//! from: linuxptp's PI servo (`pi_sample()` in `pi.c`, GPL-2.0-or-later), and
+//! chrony's generic clock driver (`update_slew()` in `sys_generic.c`,
+//! GPL-2.0-only), which also takes an offset out by running the clock fast or
+//! slow, no faster than a limit.
 
 use std::hint;
 use std::ops::Neg;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
+
+use pidgeon::{AntiWindupMode, ControllerConfig, PidState, pid_compute};
 
 use crate::FrameRate;
 use crate::grid::{position, ptp_ns_from_utc, saturate};
@@ -307,21 +329,33 @@ impl Default for Steered {
     }
 }
 
-/// How long [`Discipline`] takes to steer out all but 1/e of how far a frame
-/// is from its alignment point, while that is under what [`MAX_RATE`] allows:
-/// the rate it sets is that distance over this.
+/// The servo's proportional term: the rate it sets for a frame is, first, the
+/// frame's distance from its alignment point over this.
 ///
-/// - Each frame, the distance shrinks to `1 - T / TIME_CONSTANT` of itself,
-///   where `T` is a frame's period: to 0.983 of it at 60 fps. That's stable
-///   for any period under twice the constant, so for any frame rate above
-///   0.5 fps.
-/// - A counter that must run faster or slower than the raw one by some rate
-///   to keep up with the grid settles that rate times the constant from it:
-///   25 us at 25 ppm, which QPC was off the system clock on one PC (AGENTS.md,
-///   "The frame grid"), and 0.15% of a frame at 60 fps. An integral term
-///   would take that out, at the cost of a state to wind up and a second gain
-///   to choose, so there's none.
+/// Alone, it would shrink the distance each frame to `1 - T / TIME_CONSTANT`
+/// of itself, where `T` is a frame's period: to 0.983 of it at 60 fps. And a
+/// counter that must run faster or slower than the raw one by some rate to
+/// keep up with the grid would settle that rate times the constant from it:
+/// 25 us at 25 ppm, which QPC was off the system clock on one PC (AGENTS.md,
+/// "The frame grid"). The integral term takes that out ([`INTEGRAL_TIME`]).
 pub const TIME_CONSTANT: Duration = Duration::from_secs(1);
+
+/// The servo's integral term: each second, the integral gains the frame's
+/// distance from its alignment point over the square of this, and the rate
+/// is the proportional term plus the integral.
+///
+/// The integral settles at the rate the counter has to keep against the raw
+/// one, so the frames settle on their alignment points. With both terms, a
+/// frame's distance `theta` follows `theta'' = -theta' / Tp - theta / Ti^2`,
+/// whose damping is `Ti / (2 Tp)`. So, at twice [`TIME_CONSTANT`], the loop is
+/// critically damped: it settles as fast as it can without ringing. From half
+/// a frame off, at 60 and 59.94 fps on a raw counter 25 ppm off UTC, the
+/// frames came within 100 us of the grid 16.1 to 17.8 s on, overshot it by
+/// 53 to 81 us, came within 11 us 25.7 to 26.6 s on and within 1 us 31.6 to
+/// 32.7 s on (this module's tests' simulation, 2026-12-09). That's
+/// rtime-core's choice too (the module's "Prior art"). Updated once a frame,
+/// the loop is stable at any frame rate over 0.5 fps.
+pub const INTEGRAL_TIME: Duration = Duration::from_secs(2);
 
 /// [`TIME_CONSTANT`] in nanoseconds.
 const TIME_CONSTANT_NS: i128 = TIME_CONSTANT.as_nanos().cast_signed();
@@ -333,17 +367,36 @@ const TIME_CONSTANT_NS: i128 = TIME_CONSTANT.as_nanos().cast_signed();
 /// slew rate of typical Unix kernels as 0.5 ms/s. At it, half a frame at
 /// 60 fps, 8.3 ms, the furthest a frame can be from the grid, is 16.7 s'
 /// worth. The rate eases off under half a millisecond, so on a raw counter
-/// 25 ppm off UTC, such a frame is within 100 us of the grid 16.3 to 18.3 s
-/// on (this module's tests), by when OBS has rendered half a frame more or
+/// 25 ppm off UTC, such a frame is within 100 us of the grid 16.1 to 17.8 s
+/// on (see [`INTEGRAL_TIME`]), by when OBS has rendered half a frame more or
 /// fewer than it would have.
 pub const MAX_RATE: Rate = Rate::from_ppb(500_000);
 
-/// The rate for a frame `phase_ns` nanoseconds after its alignment point, or
-/// before it if negative: that distance over [`TIME_CONSTANT`], no further
-/// from zero than [`MAX_RATE`]. A late frame runs the counter faster, so that
-/// the next comes sooner.
-fn proportional(phase_ns: i64) -> Rate {
-    Rate::from_ratio(i128::from(phase_ns), TIME_CONSTANT_NS).clamp(-MAX_RATE, MAX_RATE)
+/// The servo, `pidgeon`'s PID controller without a derivative term. Its
+/// reading is a frame's distance from its alignment point, in nanoseconds,
+/// negated: it steers toward its setpoint, 0, and a late frame needs the
+/// counter faster. Its output is the rate, in parts per billion:
+///
+/// - proportional, 1 ppb a nanosecond at a [`TIME_CONSTANT`] of 1 s;
+/// - integral, 0.25 ppb a nanosecond a second at an [`INTEGRAL_TIME`] of 2 s;
+/// - within [`MAX_RATE`] either way, with its `Conditional` anti-windup, so
+///   that a slew at the limit leaves the integral where it was.
+fn servo() -> &'static ControllerConfig {
+    static SERVO: OnceLock<ControllerConfig> = OnceLock::new();
+
+    SERVO.get_or_init(|| {
+        let max_ppb = MAX_RATE.ppb() as f64;
+        let integral_s = INTEGRAL_TIME.as_secs_f64();
+
+        ControllerConfig::builder()
+            .with_kp(BILLION as f64 / TIME_CONSTANT_NS as f64)
+            .with_ki(1.0 / (integral_s * integral_s))
+            .with_kd(0.0)
+            .with_output_limits(-max_ppb, max_ppb)
+            .with_anti_windup_mode(AntiWindupMode::Conditional)
+            .build()
+            .expect("the servo's gains and limits are finite, and its limits apart")
+    })
 }
 
 /// What [`Discipline::frame`] made of a frame.
@@ -357,40 +410,68 @@ pub struct Steering {
 }
 
 /// Steers a [`Steered`] counter so that the frames OBS paces on it fall on
-/// their rate's grid: a proportional servo (see [`TIME_CONSTANT`] and
+/// their rate's grid: a PI servo (see [`TIME_CONSTANT`], [`INTEGRAL_TIME`] and
 /// [`MAX_RATE`], and the module's "Prior art").
 ///
-/// It keeps nothing from one frame to the next but the counter's rate, so a
-/// frame that is missed, repeated or far off costs nothing.
-#[derive(Clone, Copy, Debug)]
-pub struct Discipline<'a> {
-    steered: &'a Steered,
+/// What it keeps from one frame to the next is the servo's state, its
+/// integral above all. A frame that is missed, repeated or far off costs
+/// nothing more than a frame's worth of it. A step of the frames' phase, from
+/// `obs_reset_video()` or a step of the system clock, leaves the integral
+/// where it was: the rate the counter has to keep is the same after it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Discipline {
+    servo: PidState,
 }
 
-impl<'a> Discipline<'a> {
-    /// A discipline that steers `steered`.
-    pub const fn new(steered: &'a Steered) -> Self {
-        Self { steered }
+impl Discipline {
+    /// A discipline that has steered nothing yet.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Steers by one frame, at `frame_rate`, whose `cts` is the UTC time
-    /// `utc_ns`, in nanoseconds since 1970-01-01, by the plugin's pairing of
-    /// the clock OBS is shown with the system clock. The new rate holds from a
-    /// reading of the raw counter that `raw` takes (see
+    /// Steers `steered` by one frame, at `frame_rate`, whose `cts` is the UTC
+    /// time `utc_ns`, in nanoseconds since 1970-01-01, by the plugin's pairing
+    /// of the clock OBS is shown with the system clock. The new rate holds from
+    /// a reading of the raw counter that `raw` takes (see
     /// [`Steered::set_rate`]).
-    pub fn frame(&self, frame_rate: FrameRate, utc_ns: i64, raw: impl FnOnce() -> i64) -> Steering {
+    pub fn frame(
+        &mut self,
+        steered: &Steered,
+        frame_rate: FrameRate,
+        utc_ns: i64,
+        raw: impl FnOnce() -> i64,
+    ) -> Steering {
         let phase_ns = position(frame_rate, ptp_ns_from_utc(utc_ns)).phase_ns;
-        let rate = proportional(phase_ns);
+        // A frame's period, in seconds, which the integral is taken over.
+        let period_s = f64::from(frame_rate.den()) / f64::from(frame_rate.num());
+        let rate = match pid_compute(servo(), &self.servo, -(phase_ns as f64), period_s) {
+            Ok((ppb, servo)) => {
+                self.servo = servo;
+                Rate::from_ppb(ppb.round() as i64).clamp(-MAX_RATE, MAX_RATE)
+            }
+            // It refuses only a reading that isn't finite and a period that
+            // isn't more than zero, neither of which a frame has. The rate
+            // holds.
+            Err(_) => steered.rate(),
+        };
 
-        self.steered.set_rate(rate, raw);
+        steered.set_rate(rate, raw);
         Steering { phase_ns, rate }
     }
 
-    /// Stops steering, from a reading of the raw counter that `raw` takes:
-    /// the counter runs at the raw counter's rate from there, and keeps what
-    /// it has gained or lost on it, so it doesn't jump.
-    pub fn stop(&self, raw: impl FnOnce() -> i64) {
-        self.steered.set_rate(Rate::ZERO, raw);
+    /// The servo's integral: the rate it has found the counter has to keep
+    /// against the raw one.
+    pub fn integral(&self) -> Rate {
+        Rate::from_ppb(self.servo.integral_contribution.round() as i64)
+    }
+
+    /// Stops steering `steered`, from a reading of the raw counter that `raw`
+    /// takes: the counter runs at the raw counter's rate from there, and keeps
+    /// what it has gained or lost on it, so it doesn't jump. The servo starts
+    /// over.
+    pub fn stop(&mut self, steered: &Steered, raw: impl FnOnce() -> i64) {
+        steered.set_rate(Rate::ZERO, raw);
+        *self = Self::default();
     }
 }
 
@@ -450,6 +531,7 @@ mod tests {
     /// readings around it.
     struct Simulation {
         steered: Steered,
+        discipline: Discipline,
         frame_rate: FrameRate,
         /// OBS's interval between frames, in nanoseconds of its clock, cut to
         /// a whole number as `util_mul_div64(1000000000, fps_den, fps_num)`
@@ -479,6 +561,7 @@ mod tests {
 
             Self {
                 steered: Steered::new(),
+                discipline: Discipline::new(),
                 frame_rate,
                 interval_ns: NS_PER_S * den / num,
                 drift_ppm,
@@ -498,16 +581,16 @@ mod tests {
             self.utc_start_ns + i64::try_from(elapsed_ns).unwrap()
         }
 
-        /// The phase the frames settle at: the rate the counter has to keep,
-        /// times [`TIME_CONSTANT`]. That rate is what UTC gains on the raw
+        /// The rate the counter has to keep against the raw one, in parts per
+        /// billion, which the integral settles at: what UTC gains on the raw
         /// counter, less what OBS's whole-nanosecond interval is short of the
-        /// period: `(1 + drift) x interval / period - 1`.
-        fn settled_ns(&self) -> i64 {
+        /// period, `(1 + drift) x interval / period - 1`.
+        fn kept_ppb(&self) -> i64 {
             let (num, den) = (i128::from(self.frame_rate.num()), i128::from(self.frame_rate.den()));
             let a_million_periods = 1_000_000 * i128::from(NS_PER_S) * den;
             let gained = i128::from(1_000_000 + self.drift_ppm) * i128::from(self.interval_ns) * num;
 
-            i64::try_from((TIME_CONSTANT_NS * (gained - a_million_periods)).div_euclid(a_million_periods)).unwrap()
+            i64::try_from((BILLION * (gained - a_million_periods)).div_euclid(a_million_periods)).unwrap()
         }
 
         /// The shown counter at `raw`, which is now or later: never less than
@@ -563,7 +646,7 @@ mod tests {
             // Then it steers, a few microseconds on.
             let steered_at = paired + 30;
             let before = self.read(steered_at);
-            let steering = Discipline::new(&self.steered).frame(self.frame_rate, utc_ns, || steered_at);
+            let steering = self.discipline.frame(&self.steered, self.frame_rate, utc_ns, || steered_at);
             assert_eq!(self.read(steered_at), before, "the counter jumped as its rate was set");
             assert!((-MAX_RATE..=MAX_RATE).contains(&steering.rate), "{steering:?}");
             assert_eq!(self.steered.rate(), steering.rate);
@@ -609,20 +692,15 @@ mod tests {
         last_off.map_or(0, |frame| (frame.raw - from) * NS_PER_COUNT)
     }
 
-    /// How long the servo should take to bring frames from `phase_ns` off the
-    /// grid to within [`LOCKED_NS`] of it, in nanoseconds, where they settle
-    /// `settled_ns` off: at [`MAX_RATE`] down to the half a millisecond from
-    /// which the rate eases off, then along the exponential that
-    /// [`TIME_CONSTANT`] gives. What the frames settle at counts against it
-    /// when it's on the side they start from.
-    fn lock_estimate_ns(phase_ns: i64, settled_ns: i64) -> i64 {
-        let time_constant = TIME_CONSTANT_NS as f64;
-        let (off, against) = (phase_ns.abs() as f64, (settled_ns * phase_ns.signum()) as f64);
-        let eases_at = MAX_RATE.ppb() as f64 * time_constant / 1e9;
+    /// The least time the servo can take to bring frames from `phase_ns` off
+    /// the grid to within [`LOCKED_NS`] of it, in nanoseconds: at [`MAX_RATE`],
+    /// against the raw counter's drift at its most, down to the half a
+    /// millisecond from which the rate eases off.
+    fn at_the_limit_ns(phase_ns: i64, drift_ppm: i64) -> i64 {
+        let eases_at_ns = i128::from(MAX_RATE.ppb()) * TIME_CONSTANT_NS / BILLION;
+        let fastest_ppb = i128::from(MAX_RATE.ppb() + drift_ppm.abs() * 1_000);
 
-        let at_the_limit = (off - eases_at) / (eases_at - against);
-        let easing_off = ((eases_at - against) / (LOCKED_NS as f64 - against)).ln();
-        ((at_the_limit + easing_off) * time_constant) as i64
+        i64::try_from((i128::from(phase_ns.abs()) - eases_at_ns) * BILLION / fastest_ppb).unwrap()
     }
 
     #[test]
@@ -704,30 +782,43 @@ mod tests {
         }
     }
 
+    /// A servo's first frame at 60 fps, `phase_ns` from its alignment point:
+    /// at 60 fps, UTC's whole seconds are on the grid.
+    fn first_frame(phase_ns: i64) -> (Steering, Discipline) {
+        let mut discipline = Discipline::new();
+        let steering = discipline.frame(&Steered::new(), frame_rate(60, 1), DAY_2026_12_09_NS + phase_ns, || 0);
+
+        (steering, discipline)
+    }
+
     #[test]
     fn a_late_frame_speeds_the_counter_up_and_an_early_one_slows_it() {
-        assert_eq!(proportional(0), Rate::ZERO);
-        // 25 us is 25 ppm of a second.
-        assert_eq!((proportional(25_000).ppb(), proportional(-25_000).ppb()), (25_000, -25_000));
-        assert_eq!(proportional(-25_000), -proportional(25_000));
-        assert!(proportional(1) > Rate::ZERO && proportional(-1) < Rate::ZERO);
+        assert_eq!(first_frame(0).0, Steering { phase_ns: 0, rate: Rate::ZERO });
 
-        // No faster than the limit, which half a millisecond reaches.
-        assert!(proportional(499_999) < MAX_RATE);
-        assert_eq!(proportional(500_000), MAX_RATE);
-        assert_eq!(proportional(8_333_333), MAX_RATE);
-        assert_eq!(proportional(-8_333_334), -MAX_RATE);
-        assert_eq!((proportional(i64::MAX), proportional(i64::MIN)), (MAX_RATE, -MAX_RATE));
+        // 100 us over a second is 100 ppm, and a 60th of a second's worth of
+        // the integral, 100 us over 4 s squared, is 0.42 ppm more.
+        let (late, discipline) = first_frame(100_000);
+        assert_eq!(late, Steering { phase_ns: 100_000, rate: Rate::from_ppb(100_417) });
+        assert_eq!(discipline.integral(), Rate::from_ppb(417));
+        let (early, discipline) = first_frame(-100_000);
+        assert_eq!(early, Steering { phase_ns: -100_000, rate: Rate::from_ppb(-100_417) });
+        assert_eq!(discipline.integral(), Rate::from_ppb(-417));
+        assert!(first_frame(1).0.rate > Rate::ZERO && first_frame(-1).0.rate < Rate::ZERO);
 
-        // By the frame's own grid: at 60 fps, UTC's whole seconds are on it.
+        // No faster than the limit, which half a millisecond reaches; and at
+        // the limit, the integral is left where it was.
+        assert!(first_frame(490_000).0.rate < MAX_RATE);
+        // Half a frame at 60 fps is 8333333.33 ns either way.
+        for (phase_ns, limit) in [(500_000, MAX_RATE), (8_333_333, MAX_RATE), (-8_333_333, -MAX_RATE)] {
+            let (steering, discipline) = first_frame(phase_ns);
+            assert_eq!(steering.rate, limit, "{phase_ns} ns");
+            assert_eq!(discipline.integral(), Rate::ZERO, "{phase_ns} ns");
+        }
+
+        // By the frame's own grid: at 59.94, that instant is 7.55 ms before a
+        // frame (`grid`'s tests).
         let steered = Steered::new();
-        let discipline = Discipline::new(&steered);
-        let late = discipline.frame(frame_rate(60, 1), DAY_2026_12_09_NS + 100_000, || 0);
-        assert_eq!(late, Steering { phase_ns: 100_000, rate: Rate::from_ppb(100_000) });
-        let early = discipline.frame(frame_rate(60, 1), DAY_2026_12_09_NS - 100_000, || 0);
-        assert_eq!(early, Steering { phase_ns: -100_000, rate: Rate::from_ppb(-100_000) });
-        // At 59.94, that instant is 7.55 ms before a frame (`grid`'s tests).
-        let early = discipline.frame(frame_rate(60000, 1001), DAY_2026_12_09_NS, || 0);
+        let early = Discipline::new().frame(&steered, frame_rate(60000, 1001), DAY_2026_12_09_NS, || 0);
         assert_eq!(early, Steering { phase_ns: -7_550_000, rate: -MAX_RATE });
         assert_eq!(steered.rate(), -MAX_RATE);
     }
@@ -758,29 +849,22 @@ mod tests {
                     let expected = 600 * i64::from(frame_rate.num()) / i64::from(frame_rate.den());
                     assert!((-1..=3).contains(&(frames.len() as i64 - expected)), "{case}: {} frames", frames.len());
 
-                    // They settle at the drift times the time constant: 25 us
-                    // less 40 ns at 60 fps, whose interval is two thirds of a
-                    // nanosecond short, and 25 us less 20 ns at 59.94, a third
-                    // short.
-                    let settled_ns = obs.settled_ns();
-                    assert!((settled_ns.abs() - 25_000).abs() <= 41, "{case}: settles at {settled_ns} ns");
-
-                    // Locked within 20 s, for good: 18.3 s where the raw
-                    // counter's drift is against the way in, and 16.3 s where
-                    // it's with it.
+                    // Locked within 20 s, for good, and no sooner than the
+                    // limit allows.
                     let locked_ns = locked_after_ns(&frames, RAW_START);
-                    let estimate_ns = lock_estimate_ns(phase_ns, settled_ns);
                     assert!(locked_ns <= 20 * NS_PER_S, "{case}: locked after {locked_ns} ns");
-                    assert!(
-                        (locked_ns - estimate_ns).abs() < NS_PER_S / 10,
-                        "{case}: {locked_ns} ns, not {estimate_ns}"
-                    );
+                    assert!(locked_ns >= at_the_limit_ns(phase_ns, drift_ppm), "{case}: locked after {locked_ns} ns");
 
-                    // Settled a minute in.
+                    // Settled on the grid a minute in, with the integral at
+                    // the rate the counter has to keep: the drift, less 0.04
+                    // ppm at 60 fps, whose interval is two thirds of a
+                    // nanosecond short, and 0.02 ppm at 59.94, a third short.
                     for frame in frames.iter().filter(|frame| frame.raw >= RAW_START + 60 * NS_PER_S / NS_PER_COUNT) {
-                        let off_ns = frame.phase_ns - settled_ns;
-                        assert!(off_ns.abs() <= SETTLED_WITHIN_NS, "{case}: {frame:?}, to settle at {settled_ns}");
+                        assert!(frame.phase_ns.abs() <= SETTLED_WITHIN_NS, "{case}: {frame:?}");
                     }
+                    let kept_ppb = obs.kept_ppb();
+                    assert!((kept_ppb.abs() - 25_000).abs() <= 41, "{case}: keeps {kept_ppb} ppb");
+                    assert!((obs.discipline.integral().ppb() - kept_ppb).abs() <= 2, "{case}: {:?}", obs.discipline);
                 }
             }
         }
@@ -791,26 +875,26 @@ mod tests {
         for drift_ppm in [25, -25] {
             let frame_rate = frame_rate(60000, 1001);
             let mut obs = Simulation::new(frame_rate, drift_ppm, 0);
-            let settled_ns = obs.settled_ns();
 
-            let frames = obs.run(30);
+            // Started on the grid, it stays within a lock of it while the
+            // integral learns the drift, and settles on it.
+            let frames = obs.run(60);
             assert_eq!(locked_after_ns(&frames, RAW_START), 0, "it started on the grid");
-            assert!((frames.last().unwrap().phase_ns - settled_ns).abs() <= SETTLED_WITHIN_NS);
+            assert!(frames.last().unwrap().phase_ns.abs() <= SETTLED_WITHIN_NS);
+            let integral = obs.discipline.integral();
 
             // Half an interval on: as far off the grid as it can start.
             let restarted = obs.raw;
             obs.restart(obs.interval_ns / 2);
-            let frames = obs.run(30);
+            let frames = obs.run(60);
             assert!(frames[0].phase_ns.abs() > half_period_ns(frame_rate) - 100_000, "{:?}", frames[0]);
 
             let locked_ns = locked_after_ns(&frames, restarted);
-            let estimate_ns = lock_estimate_ns(frames[0].phase_ns, settled_ns);
             assert!(locked_ns <= 20 * NS_PER_S, "{drift_ppm} ppm: locked after {locked_ns} ns");
-            assert!(
-                (locked_ns - estimate_ns).abs() < NS_PER_S / 10,
-                "{drift_ppm} ppm: {locked_ns} ns, not {estimate_ns}"
-            );
-            assert!((frames.last().unwrap().phase_ns - settled_ns).abs() <= SETTLED_WITHIN_NS);
+            assert!(locked_ns >= at_the_limit_ns(frames[0].phase_ns, drift_ppm), "{drift_ppm} ppm: {locked_ns} ns");
+            assert!(frames.last().unwrap().phase_ns.abs() <= SETTLED_WITHIN_NS);
+            // The rate the counter has to keep didn't change.
+            assert!((obs.discipline.integral().ppb() - integral.ppb()).abs() <= 2, "{:?}", obs.discipline);
         }
     }
 
@@ -825,25 +909,24 @@ mod tests {
 
         for drift_ppm in [25, -25] {
             let mut obs = Simulation::new(frame_rate, drift_ppm, 0);
-            let settled_ns = obs.settled_ns();
-            obs.run(30);
+            obs.run(60);
 
             for step_ns in steps_ns {
                 let stepped = obs.raw;
                 obs.step_utc(step_ns);
-                let frames = obs.run(30);
+                let frames = obs.run(60);
 
                 // The frames are off by what the step is past a whole number
                 // of them.
                 let moved_ns = position(frame_rate, step_ns).phase_ns;
                 let (half_ns, period_ns) = (half_period_ns(frame_rate), 2 * half_period_ns(frame_rate));
-                let off_ns = (frames[0].phase_ns - settled_ns - moved_ns + half_ns).rem_euclid(period_ns) - half_ns;
+                let off_ns = (frames[0].phase_ns - moved_ns + half_ns).rem_euclid(period_ns) - half_ns;
                 assert!(off_ns.abs() <= SETTLED_WITHIN_NS + 2, "{drift_ppm} ppm, {step_ns} ns: {off_ns} ns off");
 
                 let locked_ns = locked_after_ns(&frames, stepped);
                 assert!(locked_ns <= 20 * NS_PER_S, "{drift_ppm} ppm, {step_ns} ns: locked after {locked_ns} ns");
                 assert_eq!(locked_ns == 0, step_ns == 200_000_000, "{drift_ppm} ppm, {step_ns} ns: {locked_ns} ns");
-                assert!((frames.last().unwrap().phase_ns - settled_ns).abs() <= SETTLED_WITHIN_NS);
+                assert!(frames.last().unwrap().phase_ns.abs() <= SETTLED_WITHIN_NS);
             }
         }
     }
@@ -851,16 +934,16 @@ mod tests {
     #[test]
     fn stopping_keeps_what_the_counter_gained_and_steers_no_more() {
         let steered = Steered::new();
-        let discipline = Discipline::new(&steered);
+        let mut discipline = Discipline::new();
 
         // A frame 5 ms late at 60 fps: as fast as it goes, from a tenth of a
         // second after the raw counter's zero.
-        let steering = discipline.frame(frame_rate(60, 1), DAY_2026_12_09_NS + 5_000_000, || 1_000_000);
+        let steering = discipline.frame(&steered, frame_rate(60, 1), DAY_2026_12_09_NS + 5_000_000, || 1_000_000);
         assert_eq!(steering, Steering { phase_ns: 5_000_000, rate: MAX_RATE });
         // A second later, 10 million counts, it's 500 ppm of them ahead.
         assert_eq!(steered.read(|| 11_000_000), 11_005_000);
 
-        discipline.stop(|| 11_000_000);
+        discipline.stop(&steered, || 11_000_000);
         assert_eq!(steered.rate(), Rate::ZERO);
         // Where it was, and as far ahead from there on.
         assert_eq!(steered.read(|| 11_000_000), 11_005_000);

@@ -549,14 +549,28 @@ a breaking change (see [Versioning](#versioning)).
     OBS started, and then, the same day, a compile-time flag of the DLL,
     CMake's `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for. The
     measurements below were made with one or the other.
-  - Its arithmetic is `discipline.rs`, in `crates/chronotv-core`, a
-    proportional servo: the rate is the frame's distance from its alignment
-    point over a time constant of 1 s (`TIME_CONSTANT`), at most 500 ppm
-    (`MAX_RATE`).
-  - Its tests run it against a simulation of OBS's render loop (2026-12-09):
-    from half a frame off, it locks in 16.3 to 18.3 s; locked, it holds within
-    the clocks' drift times the time constant, 25 us at 25 ppm; and it locks
-    again after `obs_reset_video()` and after a step of UTC. Late frames and
+  - Its arithmetic is `discipline.rs`, in `crates/chronotv-core`, a PI
+    servo, as Parker asked (2026-12-09): the rate is the frame's distance
+    from its alignment point over a time constant of 1 s (`TIME_CONSTANT`),
+    plus an integral, which gains that distance over (2 s)^2 a second
+    (`INTEGRAL_TIME`), at most 500 ppm either way (`MAX_RATE`). Twice the
+    time constant damps the loop critically, as `rtime-core`'s NTP and PTP
+    servo does (`PiServo`, rTime 0.17.0). The integral settles at the rate
+    the counter has to keep against QPC, so the frames settle on the grid.
+  - The servo is `pidgeon`'s PID controller (1.0.1, MIT OR Apache-2.0)
+    without its derivative. Its `Conditional` anti-windup stops the integral
+    while the rate is at the limit and integrating would push it further, so
+    a slew at the limit, up to 17 s long, doesn't wind it up. The crates
+    passed over, and why, are in `discipline.rs`'s docs.
+  - Up to 2026-12-09 it was proportional alone, which left the frames the
+    rate the counter had to keep, times the time constant, off the grid:
+    25 us at 25 ppm, and the measurements below in OBS.
+  - Its tests run it against a simulation of OBS's render loop (2026-12-09).
+    From half a frame off, at 60 and 59.94 fps on a raw counter 25 ppm off
+    UTC, the frames came within 100 us of the grid 16.1 to 17.8 s on, and
+    overshot it by 53 to 81 us. They came within 11 us 25.7 to 26.6 s on, and
+    within 1 us 31.6 to 32.7 s on. It locks again after `obs_reset_video()`
+    and after a step of UTC, with the integral where it was. Late frames and
     the pairing's noise aren't in the simulation.
   - `disciplined_clock.rs`, in the plugin's crate, puts the counter in the
     slot of `obs.dll`'s import address table that libobs calls QPC through
@@ -584,9 +598,13 @@ a breaking change (see [Versioning](#versioning)).
     locked from 1.378 ms after in 90 frames, 3 s, and the 3,859 frames of a
     129 s stream, which started before the lock, were within -141 to
     +212 us.
+  - At 59.94 fps, on Parker's machine (33.0.3, 3840x1080, 2026-12-09), the
+    proportional servo locked from 4.515 ms after in 529 frames, 8.8 s, and
+    held every frame of the 40,108 after, 11 minutes, within -39 to +100 us,
+    pairing the clocks for every one.
   - Not tried: audio from a device, whose samples come at the device's own
-    rate while OBS's audio clock is steered; 59.94 and 60 fps; a render loop
-    that falls behind; and a run of hours.
+    rate while OBS's audio clock is steered; 60 fps; a render loop that falls
+    behind; a run of hours; and the PI servo in OBS.
   - The slot is found by reading the module's own headers. DbgHelp's
     `ImageDirectoryEntryToDataEx()` finds an import directory, but "All
     DbgHelp functions, such as this one, are single threaded" (Microsoft
@@ -1022,7 +1040,7 @@ however well their stamps agree, and what such a source has to go by:
   `THIRD-PARTY-NOTICES.txt`:
   - the crates linked into the plugin and the custom actions, and into the
     receiver's module where it's packed, as cargo-about 0.9.3 reads their
-    licenses: `bitflags`, `windows-link` and `windows-sys`, and
+    licenses: `bitflags`, `pidgeon`, `windows-link` and `windows-sys`, and
     `ffmpeg-next`, `ffmpeg-sys-next` and `libc` with the receiver's
     (`cargo tree`, 2026-12-09). FFmpeg's own DLLs are OBS's;
   - sentry-native's license, and those of the vendored code its Windows

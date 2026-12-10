@@ -42,7 +42,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use chronotv_core::discipline::{Discipline, Steered, Steering};
+use chronotv_core::discipline::{Discipline, Rate, Steered, Steering};
 use chronotv_imports::Slot;
 use windows_sys::Win32::Foundation::{HMODULE, TRUE};
 use windows_sys::Win32::System::LibraryLoader::{
@@ -94,10 +94,19 @@ struct Progress {
     locked_min_ns: i64,
     locked_max_ns: i64,
     last: Option<Steering>,
+    /// The servo, and what it has learned, from the first frame steered.
+    discipline: Option<Discipline>,
 }
 
-static PROGRESS: Mutex<Progress> =
-    Mutex::new(Progress { frames: 0, unpaired: 0, locked: false, locked_min_ns: 0, locked_max_ns: 0, last: None });
+static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
+    frames: 0,
+    unpaired: 0,
+    locked: false,
+    locked_min_ns: 0,
+    locked_max_ns: 0,
+    last: None,
+    discipline: None,
+});
 
 /// The raw counter.
 fn raw() -> i64 {
@@ -170,8 +179,12 @@ fn ms(ns: i64) -> f64 {
     ns as f64 / 1e6
 }
 
+fn ppm_of(rate: Rate) -> f64 {
+    rate.ppb() as f64 / 1e3
+}
+
 fn ppm(steering: Steering) -> f64 {
-    steering.rate.ppb() as f64 / 1e3
+    ppm_of(steering.rate)
 }
 
 /// Tells the log when the clock locks and when it loses its lock, and now and
@@ -231,7 +244,8 @@ fn tick() {
         progress.unpaired += 1;
         return;
     };
-    let steering = Discipline::new(&STEERED).frame(frame_rate, cts.cast_signed().wrapping_add(offset_ns), raw);
+    let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
+    let steering = progress.discipline.get_or_insert_with(Discipline::new).frame(&STEERED, frame_rate, utc_ns, raw);
 
     note(&mut progress, steering);
 }
@@ -269,9 +283,13 @@ pub fn stop() {
     //
     // SAFETY: the callback and param it was added with.
     unsafe { sys::obs_remove_tick_callback(Some(on_tick), ptr::null_mut()) };
-    Discipline::new(&STEERED).stop(raw);
 
-    let progress = obs::lock(&PROGRESS);
+    let mut progress = obs::lock(&PROGRESS);
+    let mut discipline = progress.discipline.take().unwrap_or_default();
+    // What the servo found OBS's clock had to run at against QPC.
+    let integral = ppm_of(discipline.integral());
+
+    discipline.stop(&STEERED, raw);
     let locked = if progress.locked {
         format!(
             "locked, its frames within {:+.3} to {:+.3} ms of their alignment points since",
@@ -286,7 +304,8 @@ pub fn stop() {
     };
 
     obs::info(&format!(
-        "the disciplined clock stopped steering after {} frames, and {} it couldn't pair the clocks for: {locked}",
+        "the disciplined clock stopped steering after {} frames, and {} it couldn't pair the clocks for: {locked}; \
+         its servo had OBS's clock run {integral:+.3} ppm against QPC",
         progress.frames, progress.unpaired
     ));
 }

@@ -42,6 +42,7 @@ PTP
 QSS
 RBSP
 regubot
+rTime
 rustfmt
 SEI
 SMPTE
