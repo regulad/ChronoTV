@@ -13,7 +13,9 @@
 # as expected, it copies those into screenshots/, and prints their paths;
 # otherwise it exits 1, and copies nothing. The run's MSI and OBS logs, and
 # full screens, stay in a temporary folder, whose path it prints. It needs
-# what run.ps1 needs, but for FFmpeg.
+# what run.ps1 needs, but for FFmpeg, and runs out of sight as run.ps1 does:
+# the pages are the sandbox's own screen's, which it draws whether or not
+# anything shows its window.
 param(
     # A version of OBS: a release's tag, or `latest`.
     [string] $Obs = 'latest',
@@ -21,6 +23,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'host.ps1')
+Enter-HiddenDesktop $PSCommandPath $PSBoundParameters
 $kit = Resolve-Kit $Msi
 
 $work = [IO.Directory]::CreateTempSubdirectory('chronotv-screenshots-').FullName
@@ -40,7 +43,7 @@ try {
             Select-String -Pattern '\.png|foreground|installed|removed|offers|clock passed|scene collection|killing|finished|FAILED' |
             Out-Host
     } finally {
-        wsb stop --id $id | Out-Null
+        Stop-Sandbox $id
     }
 } finally {
     # OBS's installer is 170 MB or more, and is downloaded again.

@@ -970,6 +970,48 @@ a breaking change (see [Versioning](#versioning)).
   and `guest.ps1` in the sandbox. The sandbox runs everything elevated, a
   scheduled task asked for a limited token included, so its setup shows no
   UAC shield on Install (2026-12-08).
+- **The sandbox runs out of sight,** as Parker asked (2026-12-09), after
+  its window covered his screen: on a Win32 desktop that nothing shows
+  (`hidden-desktop.ps1`), where `run.ps1` and `screenshots.ps1` start
+  themselves again (`Enter-HiddenDesktop` in `host.ps1`). What it rests on
+  was found with Windows Sandbox 0.8.114.0, on Windows 11 build 26300
+  (2026-12-09):
+  - A sandbox's user gets a desktop session only from its window, which
+    `wsb connect` opens. `wsb` starts the window's program
+    (`WindowsSandboxRemoteSession.exe`), and the first `wsb` command the
+    server (`WindowsSandboxServer.exe`), as processes with no desktop
+    named, which land on the desktop of what starts them
+    (`RemoteSessionHandler` in `wsb.dll` and `GrpcServer.Start` in
+    `SandboxCommon.dll`, read from their .NET metadata). Started from the
+    hidden desktop, the window opened there, its user was signed in 12 to
+    20 s later, and the sandbox drew its screen all the same: a screenshot
+    taken in it showed its desktop.
+  - Both are packaged apps, whose processes follow a run to its desktop but
+    leave its job: ending the job doesn't end them. So a run records the
+    sandboxes it starts (`target/sandbox-run.txt`), and what stops it stops
+    those, by their IDs (`Stop-HiddenRun`).
+  - A server ended while a sandbox runs leaves the sandbox's virtual machine
+    running (`vmwp.exe` and `vmmemWindowsSandbox`): a new server doesn't
+    list it, and `hcsdiag` ends it only for an administrator. One left so
+    was gone 12 minutes later; what ended it wasn't found. So a sandbox is
+    stopped through its server (`wsb stop`, which returned in 1.3 s, the
+    machine gone), and the server is ended only once it lists none.
+  - The server stays for minutes after its last sandbox, one for more than
+    8, and the desktop lasts as long as it does. A run ends it, 7 ms after
+    which the desktop was gone. A window's program stays when its sandbox
+    stops, so it's ended too.
+  - A run refuses to start while Windows Sandbox runs, since it couldn't
+    tell that server from its own afterward, and over what an earlier run
+    left, which `stop.ps1` stops. It ends by checking that the desktop is
+    gone, which says that nothing is left on it, as a list of processes
+    can't.
+  - One window of three never signed its user in, in 120 s, so
+    `Connect-Sandbox` closes one that hasn't after a minute, and opens
+    another.
+  - One sandbox of six couldn't copy its screen: its first screenshot
+    failed, `The handle is invalid`, and with it the run (2026-12-09). A
+    screenshot of the whole screen is only for whoever reads a run
+    afterward, so `Save-Screen` reports a failure and goes on.
 - `screenshots/` holds the screenshots that `test/sandbox/screenshots.ps1`
   takes, committed at its root as Parker asked (2026-12-08): the README
   shows `obs-clock.png`, and pages elsewhere, such as the dl30rock post on

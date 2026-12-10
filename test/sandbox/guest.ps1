@@ -106,13 +106,21 @@ public static class Win {
 # Physical pixels everywhere, as the frame's bounds are.
 [Win]::SetProcessDPIAware() | Out-Null
 
+# The whole screen, for whoever reads a run afterward. It isn't what a run
+# tests, so a failure is only reported: one run in six, with the sandbox's
+# window out of sight, failed here at its first screenshot, `The handle is
+# invalid` (2026-12-09), which is what a session with no screen to copy gives.
 function Save-Screen([string] $Name) {
-    $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-    $bmp.Save("$out\$Name.png", [Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
+    try {
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+        $g = [Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+        $bmp.Save("$out\$Name.png", [Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+    } catch {
+        "no screenshot ${Name}: $_"
+    }
 }
 
 # A window as it's drawn, brought to the front, with the pointer off it and

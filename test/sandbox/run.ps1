@@ -4,8 +4,13 @@
 # buildspec.json pins and the newest release. Run on the host, in PowerShell
 # 7:
 #
-#   pwsh test/sandbox/run.ps1 [-Obs 33.0.0, latest] [-Msi <path>] [-From <path>]
+#   pwsh test/sandbox/run.ps1 [-Obs 33.0.0,latest] [-Msi <path>] [-From <path>]
 #       [-Seconds 30]
+#
+# It runs out of sight: it starts itself again on a desktop that nothing
+# shows, where Windows Sandbox's window opens too (host.ps1), and stops what
+# it started there however it ends. If it's ended before it can, stop.ps1
+# does. It refuses to start while Windows Sandbox runs.
 #
 # In each sandbox, setup.ps1 installs the Visual C++ runtime, OBS and the MSI
 # as SYSTEM, and seeds OBS's settings; stream.ps1 streams over SRT to FFmpeg
@@ -42,6 +47,9 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'host.ps1')
+Enter-HiddenDesktop $PSCommandPath $PSBoundParameters
+# `pwsh -File` passes a list as one word.
+$Obs = @($Obs -split ',' | ForEach-Object Trim | Where-Object { $_ })
 if (-not $Obs) {
     $pinned = (Get-Content (Join-Path $repo 'buildspec.json') -Raw | ConvertFrom-Json).dependencies.'obs-studio'.version
     $Obs = @($pinned, 'latest')
@@ -61,7 +69,7 @@ function Test-Obs($installer, [string] $out) {
         Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern '\[chronotv\]|==== Streaming (Start|Stop)' |
             ForEach-Object { "$($_.Filename): $($_.Line)" } | Out-Host
     } finally {
-        wsb stop --id $id | Out-Null
+        Stop-Sandbox $id
     }
     & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host
     $LASTEXITCODE -eq 0
