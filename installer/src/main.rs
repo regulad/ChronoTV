@@ -29,8 +29,11 @@
 //! - the license, `LICENSE.md`;
 //! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
 //!   winget's manifests link as of the release's tag;
-//! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written from
-//!   `third_party/sentry-native` as it packages ([`notices`]).
+//! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written as it
+//!   packages ([`notices`]): the licenses of the crates linked into the
+//!   plugin, the custom actions and the receiver's module where it's packed,
+//!   which `cargo-about` reads, so it has to be on `PATH`, and those of
+//!   `third_party/sentry-native`.
 //!
 //! Up to 0.2.0 the DLL went in `bin\64bit` under that folder, the only
 //! layout OBS 31 and 32 load, which OBS 33.0 calls legacy and loads second
@@ -539,7 +542,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let version = version_of(&plugin)?;
     let notices = target(root).join(notices::FILE);
     std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
-    std::fs::write(&notices, notices::generate(root)?)?;
+    std::fs::write(&notices, notices::generate(root, receiver.is_some())?)?;
     // The File key, the component, the `short|long` name, the source, and
     // whether it's vital.
     let mut payload = vec![

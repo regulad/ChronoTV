@@ -190,10 +190,18 @@ jobs:
     needs: sign-binaries
     runs-on: windows-2025
     timeout-minutes: 20
+    env:
+      # The cargo-about that the builder writes the third-party notices with,
+      # as check.yml pins it, whose cache this reads: its
+      # x86_64-pc-windows-msvc archive's SHA-256, GitHub's digest of the
+      # asset for 0.9.3, read through its API on 2026-12-09.
+      ABOUT_VERSION: 0.9.3
+      ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
     steps:
       # The license, the privacy policy and the plugin's text (data/locale),
-      # and sentry-native's licenses, which the third-party notices are
-      # written from (installer/src/notices.rs); the package builder itself
+      # and what the third-party notices are written from
+      # (installer/src/notices.rs): the workspace's manifests and Cargo.lock,
+      # about.toml, and sentry-native's licenses. The package builder itself
       # is built here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -216,6 +224,28 @@ jobs:
         with:
           name: signed-binaries
           path: build_x64/RelWithDebInfo
+      # Check's cargo-about, as master's last run saved it (check.yml, whose
+      # key this is), or its release, where no run has.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\cargo-about
+          key: cargo-about-${{ runner.os }}-${{ env.ABOUT_SHA256 }}
+      - name: cargo-about
+        shell: pwsh
+        run: |
+          $tools = "$env:RUNNER_TEMP\cargo-about"
+          $about = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
+          if (-not (Test-Path "$tools\$about\cargo-about.exe")) {
+            New-Item -ItemType Directory -Force $tools | Out-Null
+            $url = "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$about.tar.gz"
+            $file = Join-Path $tools "$about.tar.gz"
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $env:ABOUT_SHA256) { throw "$url has SHA-256 $hash, not the pinned $env:ABOUT_SHA256" }
+            tar -xf $file -C $tools
+            Remove-Item $file
+          }
+          "$tools\$about" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Package
         run: cargo run --locked -p chronotv-msi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

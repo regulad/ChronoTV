@@ -19,6 +19,7 @@
 !.gitignore
 !.gitmodules
 !.pre-commit-config.yaml
+!/about.toml
 !AGENTS.md
 !buildspec.json
 !Cargo.lock

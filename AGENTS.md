@@ -975,11 +975,34 @@ however well their stamps agree, and what such a source has to go by:
     refusal by the launch conditions, which ends with the status
     `failed_precondition` and no error, as Parker decided (2026-12-06): it
     told the user what's missing, as it should.
-- **Third-party notices:** sentry-native's license, and those of the
-  vendored code its Windows build compiles in, MPack and jsmn, written from
-  the submodule's files as the package is built (`installer/src/notices.rs`)
-  and installed as `THIRD-PARTY-NOTICES.txt`. Updating sentry-native means
-  reading its `CMakeLists.txt` again for what it compiles in.
+- **Third-party notices:** the licenses of what's built into the DLLs the
+  package installs, written as the package is built, by the `notices` of
+  `regulad/fe-msi-kit` (`installer/src/notices.rs`), and installed as
+  `THIRD-PARTY-NOTICES.txt`:
+  - the crates linked into the plugin and the custom actions, and into the
+    receiver's module where it's packed, as cargo-about 0.9.3 reads their
+    licenses: `bitflags`, `windows-link` and `windows-sys`, and
+    `ffmpeg-next`, `ffmpeg-sys-next` and `libc` with the receiver's
+    (`cargo tree`, 2026-12-09). FFmpeg's own DLLs are OBS's;
+  - sentry-native's license, and those of the vendored code its Windows
+    build compiles in, MPack and jsmn, from the submodule's files. Updating
+    sentry-native means reading its `CMakeLists.txt` again for what it
+    compiles in.
+
+  `about.toml` configures cargo-about. Its `accepted` is
+  `deny.toml`'s `allow`, MIT first, which a test holds equal. The kit
+  refuses a text that names nobody: a template nobody filled in, or the
+  SPDX list's own text, which cargo-about writes, without failing, where it
+  finds no license file (`EmbarkStudios/cargo-about#334`). `windows-sys`
+  and `windows-link` name theirs `license-mit`, which cargo-about doesn't
+  take for one
+  (`EmbarkStudios/cargo-about#330` and `#206`), so `about.toml` names it
+  (`clarify`). `ffmpeg-sys-next` 8.1.0 has none, in the crate or its
+  repository, so the WTFPL's SPDX text is its, and the installer names it
+  to the kit as such (`RECEIVER_WITHOUT_FILES`); the WTFPL asks for no
+  notice to be kept. `cargo run -p chronotv-msi` and `cargo test -p
+  chronotv-msi` need `cargo-about` on `PATH`, which `check.yml` and
+  `build.yml`'s Package job download, pinned by SHA-256.
 - **Dependabot proposes its releases,** two weeks after each: its
   `gitsubmodule` ecosystem moves a submodule to the newest SemVer tag on its
   branch, sentry-native's `master`, where its releases are tagged
@@ -1262,7 +1285,9 @@ however well their stamps agree, and what such a source has to go by:
   `installer/` share only the root); `rustfmt.toml` (rustfmt searches upward
   from each file, as the formatters above do); `deny.toml` (beside
   `Cargo.toml`, where `cargo deny` looks for it, as it is in Koala and
-  Warlock); `.cargo/config.toml` (Cargo reads it from the folder it runs in
+  Warlock); `about.toml` (where cargo-about looks for it, beside the
+  manifest, and beside `deny.toml`, whose `allow` its `accepted` repeats);
+  `.cargo/config.toml` (Cargo reads it from the folder it runs in
   and those above it; it names the folder of obs-deps for
   `ffmpeg-sys-next`, as Koala's names its FFmpeg, see
   [Building](#building)); and
@@ -1357,7 +1382,8 @@ however well their stamps agree, and what such a source has to go by:
   2026-12-09). A plugin copied into OBS by hand isn't checked.
 - The MSI, after the CMake build: `cargo run -p chronotv-msi`, which writes
   `target/msi/ChronoTV-<version>-x64.msi`. `cargo test -p chronotv-msi`
-  checks its tables and pages.
+  checks its tables and pages, and the notices. Both need `cargo-about` on `PATH`
+  (see [Diagnostics](#diagnostics)).
 - The plugin links the Visual C++ runtime's DLL, so the MSI requires the
   runtime of the toolset that built it, 14.50 for Visual Studio 2026, and
   refuses to install without it, saying what to install. An operator's PC
@@ -1420,7 +1446,7 @@ however well their stamps agree, and what such a source has to go by:
   2026 (actions/runner-images#14016), as the presets' generator needs.
 - Only Check on `master` saves the caches; pull requests and Build read
   them: `.deps`, Cargo's (rust-cache), the hooks' environments, and
-  cargo-deny and FFmpeg. `.deps` is 1.1 GB compressed, 3 GB on disk, half of
+  cargo-deny, cargo-about and FFmpeg. `.deps` is 1.1 GB compressed, 3 GB on disk, half of
   it the second copy of obs-deps and Qt that OBS's own configure downloads
   into its sources. It saves little: the template's bootstrap configures
   OBS and builds libobs and `obs-frontend-api` again on every fresh

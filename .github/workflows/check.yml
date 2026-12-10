@@ -40,6 +40,13 @@ jobs:
       # for 0.20.2. Not CARGO_*: rust-cache's key takes those.
       DENY_VERSION: 0.20.2
       DENY_SHA256: 975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc
+      # The cargo-about that the installer's builder writes the third-party
+      # notices with (installer/src/notices.rs), in its tests and as it
+      # packages: its x86_64-pc-windows-msvc archive's SHA-256, GitHub's
+      # digest of the asset for 0.9.3, read through its API on 2026-12-09.
+      # build.yml's Package job pins the same.
+      ABOUT_VERSION: 0.9.3
+      ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
       # An FFmpeg with libx264 and libx265, for the FFmpeg check, and SRT,
       # which it sends the receiver's check a stream over: BtbN's
       # win64 GPL shared build of 9.1 from November 2026's last autobuild,
@@ -77,6 +84,14 @@ jobs:
         with:
           path: ${{ runner.temp }}\tools
           key: tools-${{ runner.os }}-${{ env.DENY_SHA256 }}-${{ env.FFMPEG_SHA256 }}
+      # cargo-about, as pinned above, in a cache of its own: build.yml's
+      # Package job takes it without the rest.
+      - name: Restore cargo-about
+        id: about
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\cargo-about
+          key: cargo-about-${{ runner.os }}-${{ env.ABOUT_SHA256 }}
       # The hooks' environments, which pre-commit builds from the revisions
       # .pre-commit-config.yaml pins, and pip's downloads of pre-commit and
       # of the hooks' packages.
@@ -107,17 +122,23 @@ jobs:
         run: |
           $tools = "$env:RUNNER_TEMP\tools"
           New-Item -ItemType Directory -Force $tools | Out-Null
-          function Get-Pinned([string] $url, [string] $sha256) {
-            $file = Join-Path $tools ([IO.Path]::GetFileName($url))
+          $aboutTools = "$env:RUNNER_TEMP\cargo-about"
+          New-Item -ItemType Directory -Force $aboutTools | Out-Null
+          function Get-Pinned([string] $url, [string] $sha256, [string] $to = $tools) {
+            $file = Join-Path $to ([IO.Path]::GetFileName($url))
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
             $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
             if ($hash -ne $sha256) { throw "$url has SHA-256 $hash, not the pinned $sha256" }
-            tar -xf $file -C $tools
+            tar -xf $file -C $to
             Remove-Item $file
           }
           $deny = "cargo-deny-$env:DENY_VERSION-x86_64-pc-windows-msvc"
           if (-not (Test-Path "$tools\$deny\cargo-deny.exe")) {
             Get-Pinned "https://github.com/EmbarkStudios/cargo-deny/releases/download/$env:DENY_VERSION/$deny.tar.gz" $env:DENY_SHA256
+          }
+          $about = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
+          if (-not (Test-Path "$aboutTools\$about\cargo-about.exe")) {
+            Get-Pinned "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$about.tar.gz" $env:ABOUT_SHA256 $aboutTools
           }
           if (-not (Test-Path "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe")) {
             Get-Pinned "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE/$env:FFMPEG_BUILD.zip" $env:FFMPEG_SHA256
@@ -130,13 +151,19 @@ jobs:
           }
           $protocols = & "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe" -hide_banner -protocols
           if (-not ($protocols -match '^\s*srt$')) { throw "$env:FFMPEG_BUILD has no SRT" }
-          "$tools\$deny", "$tools\$env:FFMPEG_BUILD\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          "$tools\$deny", "$aboutTools\$about", "$tools\$env:FFMPEG_BUILD\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Save the tools
         if: github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}\tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
+      - name: Save cargo-about
+        if: github.ref == 'refs/heads/master' && steps.about.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\cargo-about
+          key: ${{ steps.about.outputs.cache-primary-key }}
       - name: pre-commit
         run: python -m pip install "pre-commit==$env:PRE_COMMIT_VERSION"
       # LTeX+ and Codebook run with the settings regulad/dotfiles installs,

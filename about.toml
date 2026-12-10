@@ -1,0 +1,70 @@
+# cargo-about's configuration (https://github.com/EmbarkStudios/cargo-about):
+# the installer's builder has cargo-about read the licenses of the crates
+# linked into what the package installs, for THIRD-PARTY-NOTICES.txt
+# (installer/src/notices.rs, through fe-msi-kit's `notices`).
+
+# The licenses a crate may be taken under, most preferred first: where a crate
+# offers a choice, its notice is the first of these it offers. MIT comes
+# first, and Apache-2.0 after every other permissive license, since
+# cargo-about doesn't carry an Apache-2.0 crate's NOTICE file. The copyleft
+# licenses come last.
+#
+# The same licenses as deny.toml's `allow`, which cargo-deny holds every
+# dependency to: a license added to or dropped from one is added to or dropped
+# from the other, and the installer's tests fail when they differ.
+accepted = [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unlicense",
+    "CC0-1.0",
+    "WTFPL",
+    "Unicode-3.0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MPL-2.0",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-or-later",
+    "GPL-3.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+]
+# What the package installs is built for Windows on x64 only (AGENTS.md,
+# "Scope").
+targets = ["x86_64-pc-windows-msvc"]
+# Only what's linked into the binaries: not what builds them (bindgen, cc) or
+# tests them.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# ChronoTV's own crates, none of them published (Cargo.toml), aren't third
+# parties: their license is LICENSE.md.
+private = { ignore = true }
+
+# Crates whose license files cargo-about 0.9.3 doesn't find, so that it would
+# write the SPDX list's text, which names nobody, in their place (fe-msi-kit
+# refuses that). Each names the crate's own file, by the SHA-256 of its
+# contents: PowerShell 7's `Get-FileHash -Algorithm SHA256` of the file in
+# Cargo's registry (`~/.cargo/registry/src/*/<crate>-<version>`). When a
+# crate's file changes, cargo-about drops the clarification and says so, and
+# the hash is taken again.
+
+# Microsoft's windows-rs names its license files `license-mit` and
+# `license-apache-2.0`, in lowercase with a hyphen, which cargo-about's scan
+# doesn't take for license files (EmbarkStudios/cargo-about#330 and #206).
+# Both crates' files are the same, in 0.61.2 and 0.2.1 (2026-12-09).
+[windows-link.clarify]
+license = "MIT OR Apache-2.0"
+[[windows-link.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[windows-sys.clarify]
+license = "MIT OR Apache-2.0"
+[[windows-sys.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"

@@ -14,6 +14,11 @@ ignore = []
 # Koala's list, which is the same license zone. GPL-2.0-only is left out: it
 # can't be combined with the AGPLv3. fe-msi-kit is "GPL-2.0-only OR
 # AGPL-3.0-or-later", taken here under the AGPL.
+#
+# The same licenses as about.toml's `accepted`, by which cargo-about takes
+# each crate's license for the third-party notices: a license added to or
+# dropped from one is added to or dropped from the other, and the installer's
+# tests fail when they differ.
 allow = [
     "AGPL-3.0-only",
     "AGPL-3.0-or-later",
