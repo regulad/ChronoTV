@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! ChronoTV's OBS plugin: it stamps every video frame that OBS streams with
-//! the wall-clock time at which OBS rendered it (AGENTS.md).
+//! ChronoTV's OBS plugin: it stamps every video frame that OBS streams or
+//! records with the wall-clock time at which OBS rendered it (AGENTS.md).
 //!
 //! CMake links this crate into `chronotv.dll` beside a little C and C++
 //! (`shell.rs`), whose `module.c` is the module libobs loads, and calls
 //! [`chronotv_plugin_load`] and [`chronotv_plugin_unload`]. From there:
 //!
-//! - `hook.rs` stamps the stream's packets (AGENTS.md, "The hook");
+//! - `hook.rs` stamps the packets of the stream, the recording and the replay
+//!   buffer (AGENTS.md, "The hook");
 //! - `clock_source.rs` is the clock source (AGENTS.md, "The clock source");
 //! - `timesync_warning.rs` checks the clock once OBS has loaded and as each
 //!   stream starts, and `clock_status.rs` shows it in OBS's status bar
@@ -45,6 +46,7 @@ use std::ptr;
 use chronotv_diagnostics as diagnostics;
 use chronotv_obs::{self as obs, clock};
 use chronotv_obs_sys as sys;
+use hook::Output;
 
 /// The release every event names, as CMake composes it (`CMakeLists.txt`):
 /// `chronotv@<version>`, with `+<commit>` for any build but a tag's.
@@ -78,16 +80,20 @@ fn frontend_event(event: sys::obs_frontend_event) {
             clock_status::start();
             frame_status::start();
         }
-        // After the frontend has set up the output, before it starts it.
+        // Each before the frontend starts its output.
         sys::OBS_FRONTEND_EVENT_STREAMING_STARTING => {
-            hook::hook_streaming_output();
+            hook::hook(Output::Stream);
             timesync_warning::stream_starting();
         }
-        sys::OBS_FRONTEND_EVENT_STREAMING_STOPPED => hook::unhook(),
+        sys::OBS_FRONTEND_EVENT_STREAMING_STOPPED => hook::unhook(Output::Stream),
+        sys::OBS_FRONTEND_EVENT_RECORDING_STARTING => hook::hook(Output::Recording),
+        sys::OBS_FRONTEND_EVENT_RECORDING_STOPPED => hook::unhook(Output::Recording),
+        sys::OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING => hook::hook(Output::ReplayBuffer),
+        sys::OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED => hook::unhook(Output::ReplayBuffer),
         // While OBS's window, and the status bar the clock is in, still exist
         // (`OBSBasic::closeEvent`).
         sys::OBS_FRONTEND_EVENT_EXIT => {
-            hook::unhook();
+            hook::unhook_all();
             frame_status::stop();
             clock_status::stop();
             disciplined_clock::stop();
@@ -160,7 +166,7 @@ fn load() {
 fn unload() {
     // SAFETY: the callback and param it was added with.
     unsafe { sys::obs_frontend_remove_event_callback(Some(on_frontend_event), ptr::null_mut()) };
-    hook::unhook();
+    hook::unhook_all();
     frame_status::stop();
     clock_status::stop();
     // After libobs's graphics thread has stopped, when OBS's own frontend

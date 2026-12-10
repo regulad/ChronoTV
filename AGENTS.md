@@ -1,8 +1,8 @@
 # Agent notes for `regulad/ChronoTV`
 
 ChronoTV is an OBS Studio plugin. It stamps every video frame that OBS
-streams with the wall-clock time at which OBS rendered it, inside the H.264
-or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
+streams or records with the wall-clock time at which OBS rendered it, inside
+the H.264 or HEVC bitstream. A sister project, a fork of `srtrelay`, reads those
 stamps to line up streams from separate OBS machines.
 
 ## Name
@@ -772,20 +772,40 @@ however well their stamps agree, and what such a source has to go by:
 - Callbacks run only where libobs interleaves packets: in outputs with both
   video and audio (`interleave_packets` in `libobs/obs-output.c`). OBS's
   stream output has both.
-- The callback is registered per output object. The stream output is
-  `obs_frontend_get_streaming_output()`; recordings and Enhanced
-  Broadcasting's multitrack output are separate objects.
-- The plugin hooks the stream output on
-  `OBS_FRONTEND_EVENT_STREAMING_STARTING`, which the frontend sends after
-  setting the output up and before starting it, so the first frame is
-  stamped too. It unhooks on `STREAMING_STOPPED` and `EXIT`.
-- The frontend has set the output's encoders by then
+- The callback is registered per output object. The plugin stamps the
+  frontend's three that carry encoded video alike, as Parker asked
+  (2026-12-09), so that a recording can be checked as a stream would be:
+  - the stream, `obs_frontend_get_streaming_output()`, hooked on
+    `OBS_FRONTEND_EVENT_STREAMING_STARTING` and unhooked on
+    `STREAMING_STOPPED`;
+  - the recording, `obs_frontend_get_recording_output()`, on
+    `RECORDING_STARTING` and `RECORDING_STOPPED`;
+  - the replay buffer, `obs_frontend_get_replay_buffer_output()`, on
+    `REPLAY_BUFFER_STARTING` and `REPLAY_BUFFER_STOPPED`.
+
+  All are unhooked on `EXIT`. The frontend sends each `..._STARTING` event
+  before it starts the output (`OBSBasic::StartRecording` and
+  `OBSBasic::StartReplayBuffer` in OBS 33.0.0's
+  `frontend/widgets/OBSBasic_Recording.cpp` and `OBSBasic_ReplayBuffer.cpp`),
+  so the first frame is stamped too. It makes those outputs with its output
+  handler (`SimpleOutput` and `AdvancedOutput` in `frontend/utility/`), not
+  when it starts one, so the object hooked is the one that runs. Up to 0.2.0,
+  only the stream was stamped.
+- What the plugin can't reach isn't stamped: Enhanced Broadcasting's
+  multitrack output and other plugins' outputs, which the frontend's API
+  doesn't name, and the custom FFmpeg recording output (`ffmpeg_output`),
+  which encodes for itself, so no encoded packet of it passes through
+  libobs. The virtual camera's frames are raw. Recordings in hybrid MP4
+  (`mp4_output`) haven't been tried: OBS's own muxer writes them, and
+  whether it keeps every SEI NAL unit wasn't checked.
+- The frontend has set the stream output's encoders by then
   (`OBSBasic::StartStreaming` in `UI/window-basic-main.cpp`), so the plugin
   also checks each video encoder's codec there
   (`obs_output_get_video_encoder2()`), and if one isn't H.264 or HEVC,
   warns over OBS's window, naming it, as Parker asked (2026-12-07). The
   packet callback only logs such a stream, at its first frame, and leaves
-  it unstamped.
+  it unstamped. A recording or replay buffer gets only that line: its stamps
+  are for checking, not for a receiver to line it up by.
 - A dialog asked for on OBS's UI thread is queued from a thread of
   `dialog.rs`'s own: OBS runs a UI task queued from the UI thread at
   once (`ui_task_handler` in `UI/obs-app.cpp`, with `Qt::AutoConnection`),
@@ -971,12 +991,14 @@ however well their stamps agree, and what such a source has to go by:
   to a Sentry project of its own, as Parker decided (2026-12-09), which it
   doesn't have yet.
 - **What each sends:**
-  - the plugin: a session for each run of OBS; a `stream` transaction
-    (`obs.stream`) for each stream, with its counts and where its frames
-    fell on [the frame grid](#the-frame-grid) (`finish_transaction()` in
-    `hook.rs`); its faults as errors, other trouble as
-    breadcrumbs; the stream's encoder and codec as tags, from its first
-    packet until it's unhooked, so that its errors name them; and the
+  - the plugin: a session for each run of OBS; a transaction for each run
+    of an output it stamps (`finish_transaction()` in `hook.rs`), `stream`
+    (`obs.stream`), `recording` (`obs.recording`) or `replay buffer`
+    (`obs.replay_buffer`), with its counts and where its frames fell on
+    [the frame grid](#the-frame-grid); its faults as errors, other trouble
+    as breadcrumbs; the stream's encoder and codec as tags, from its first
+    packet until it's unhooked, so that its errors name them (the scope's
+    tags hold one value each, so the stream's alone); and the
     clock's state as a context (`timesync_warning.rs`), with what says
     why a clock fails (its problems, Windows Time's counters and the
     advice) as tags too, since Sentry keeps a transaction's tags but not

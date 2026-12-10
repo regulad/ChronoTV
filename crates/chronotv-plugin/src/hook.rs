@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Hooks OBS's stream output and stamps every video packet it sends
-//! (AGENTS.md, "The hook"). The frontend's events run on the UI thread, which
-//! alone hooks and unhooks; the packet callback runs on the output's
-//! interleave thread, which alone touches a stream's tracker and counts while
-//! it's hooked. Each stream is a transaction (AGENTS.md, "Diagnostics").
+//! Hooks OBS's outputs that carry encoded video, the stream, the recording
+//! and the replay buffer, and stamps every video packet each sends, the same
+//! way (AGENTS.md, "The hook"). The frontend's events run on the UI thread,
+//! which alone hooks and unhooks; the packet callback runs on an output's
+//! interleave thread, which alone touches that output's run while it's
+//! hooked. Each run of an output is a transaction (AGENTS.md, "Diagnostics").
 
 use std::ffi::{CStr, c_long, c_void};
 use std::sync::Mutex;
@@ -17,6 +18,50 @@ use chronotv_core::timestamp::{self, OffsetTracker, status};
 
 use crate::diagnostics::{self, Status, Transaction};
 use crate::{clock, dialog, obs, sys};
+
+/// The frontend's outputs that are stamped: those of OBS's own that carry
+/// encoded video. The virtual camera's is raw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    Stream,
+    Recording,
+    ReplayBuffer,
+}
+
+impl Output {
+    const ALL: [Self; 3] = [Self::Stream, Self::Recording, Self::ReplayBuffer];
+
+    /// What it's called in OBS's log, and its transaction's name.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::Recording => "recording",
+            Self::ReplayBuffer => "replay buffer",
+        }
+    }
+
+    /// Its transaction's operation.
+    const fn operation(self) -> &'static str {
+        match self {
+            Self::Stream => "obs.stream",
+            Self::Recording => "obs.recording",
+            Self::ReplayBuffer => "obs.replay_buffer",
+        }
+    }
+
+    /// The frontend's output of this kind: null, or a new reference.
+    fn get(self) -> *mut sys::obs_output_t {
+        // SAFETY: each takes no arguments, and returns null or a new
+        // reference.
+        unsafe {
+            match self {
+                Self::Stream => sys::obs_frontend_get_streaming_output(),
+                Self::Recording => sys::obs_frontend_get_recording_output(),
+                Self::ReplayBuffer => sys::obs_frontend_get_replay_buffer_output(),
+            }
+        }
+    }
+}
 
 /// Why a video frame went unstamped.
 #[derive(Clone, Copy)]
@@ -33,7 +78,7 @@ enum Unstamped {
     Failed,
 }
 
-/// Their names in the stream's transaction, in [`Unstamped`]'s order.
+/// Their names in a run's transaction, in [`Unstamped`]'s order.
 const UNSTAMPED_DATA: [&str; 5] = [
     "frames.unstamped.codec",
     "frames.unstamped.timing",
@@ -42,13 +87,14 @@ const UNSTAMPED_DATA: [&str; 5] = [
     "frames.unstamped.failed",
 ];
 
-/// The clock's jumps a stream's transaction lists; it counts them all.
+/// The clock's jumps a run's transaction lists; it counts them all.
 const MAX_JUMPS: usize = 64;
 
-/// A stream's stamping: the interleave thread's while the output is hooked.
-struct Stream {
+/// An output's run, from its start to its stop: the interleave thread's while
+/// the output is hooked.
+struct Run {
     tracker: OffsetTracker,
-    /// For the diagnostics: the stream's transaction, and what it carries.
+    /// For the diagnostics: the run's transaction, and what it carries.
     transaction: Transaction,
     codec: String,
     encoder: String,
@@ -63,11 +109,11 @@ struct Stream {
     meter: Option<Meter>,
 }
 
-impl Stream {
-    fn new() -> Self {
+impl Run {
+    fn new(output: Output) -> Self {
         Self {
             tracker: OffsetTracker::default(),
-            transaction: diagnostics::begin("stream", "obs.stream"),
+            transaction: diagnostics::begin(output.name(), output.operation()),
             codec: String::new(),
             encoder: String::new(),
             stamped: 0,
@@ -90,9 +136,9 @@ impl Stream {
         Some((meter.rate(), meter.measured()?))
     }
 
-    /// Counts a frame that went unstamped. The first of a stream for each
-    /// reason goes in OBS's log, and to the diagnostics: as an error if it's
-    /// a fault, as a warning if not. What `text` makes names nothing
+    /// Counts a frame that went unstamped. The first of a run for each reason
+    /// goes in OBS's log, and to the diagnostics: as an error if it's a
+    /// fault, as a warning if not. What `text` makes names nothing
     /// identifying.
     fn unstamped(&mut self, why: Unstamped, fault: bool, text: impl FnOnce() -> String) {
         let count = &mut self.unstamped[why as usize];
@@ -113,11 +159,12 @@ impl Stream {
 }
 
 struct Hook {
+    kind: Output,
     /// A strong reference.
     output: *mut sys::obs_output_t,
-    /// `os_gettime_ns()` as the stream started.
+    /// `os_gettime_ns()` as the run started.
     started_ns: u64,
-    stream: Mutex<Stream>,
+    run: Mutex<Run>,
 }
 
 // SAFETY: the output is a reference of the hook's own to an OBS output, which
@@ -131,8 +178,11 @@ impl Hook {
     }
 }
 
-/// The stream under way: the UI thread's.
-static CURRENT: Mutex<Option<Box<Hook>>> = Mutex::new(None);
+/// The outputs under way, one at most of each kind: the UI thread's. Each is
+/// boxed, since its address is its packet callback's param, which mustn't
+/// move as the list grows.
+#[allow(clippy::vec_box)]
+static HOOKS: Mutex<Vec<Box<Hook>>> = Mutex::new(Vec::new());
 
 /// Whether frames of an encoder's codec (`obs_encoder_get_codec()`) are
 /// stamped: H.264 and HEVC.
@@ -178,39 +228,42 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
     if pkt.type_ != sys::OBS_ENCODER_VIDEO || pkt.data.is_null() || pkt.size == 0 {
         return;
     }
-    let mut stream = obs::lock(&hook.stream);
-    let stream = &mut *stream;
+    let mut run = obs::lock(&hook.run);
+    let run = &mut *run;
 
-    if stream.encoder.is_empty() && !pkt.encoder.is_null() {
+    if run.encoder.is_empty() && !pkt.encoder.is_null() {
         // SAFETY: the packet's encoder is alive while its packet is sent, and
         // each name is null or a terminated string.
         let (id, codec) = unsafe {
             (obs::string(sys::obs_encoder_get_id(pkt.encoder)), obs::string(sys::obs_encoder_get_codec(pkt.encoder)))
         };
 
-        stream.encoder = id.unwrap_or_else(|| "unknown".to_owned());
-        stream.codec = codec.unwrap_or_else(|| "unknown".to_owned());
-        // Before any error of the stream's, so that each names them, until
-        // unhook() takes them off. Once a stream: setting a tag allocates.
-        diagnostics::tag("encoder", &stream.encoder);
-        diagnostics::tag("codec", &stream.codec);
+        run.encoder = id.unwrap_or_else(|| "unknown".to_owned());
+        run.codec = codec.unwrap_or_else(|| "unknown".to_owned());
+        // The stream's, before any error of its own, so that each names them,
+        // until unhook() takes them off. They're the scope's, so one output's
+        // alone has them. Once a run: setting a tag allocates.
+        if hook.kind == Output::Stream {
+            diagnostics::tag("encoder", &run.encoder);
+            diagnostics::tag("codec", &run.codec);
+        }
     }
 
     // SAFETY: the packet's encoder is alive while its packet is sent.
     let name = unsafe { encoder_codec(pkt.encoder) };
     let Some(codec) = name.and_then(stamped_codec) else {
-        stream.unstamped(Unstamped::Codec, false, || {
+        run.unstamped(Unstamped::Codec, false, || {
             let name = name.map_or_else(|| "an unknown codec".into(), CStr::to_string_lossy);
 
-            format!("not stamping video encoded as {name}: only H.264 and HEVC are stamped")
+            format!("not stamping the {}'s video, encoded as {name}: only H.264 and HEVC are stamped", hook.kind.name())
         });
         return;
     };
 
     // libobs passes no timing when it finds none for the packet's PTS.
     let Some(time) = time else {
-        stream.unstamped(Unstamped::Timing, true, || {
-            "a video packet came without its render time, and isn't stamped".to_owned()
+        run.unstamped(Unstamped::Timing, true, || {
+            format!("a video packet of the {} came without its render time, and isn't stamped", hook.kind.name())
         });
         return;
     };
@@ -220,7 +273,9 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
     let au = unsafe { slice::from_raw_parts(pkt.data, pkt.size) };
 
     if bitstream::sei_offset(codec, au).is_none() {
-        stream.unstamped(Unstamped::Slice, true, || "a video packet has no Annex B slice to stamp".to_owned());
+        run.unstamped(Unstamped::Slice, true, || {
+            format!("a video packet of the {} has no Annex B slice to stamp", hook.kind.name())
+        });
         return;
     }
 
@@ -228,39 +283,42 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
     // system clock as NTP or an operator moves it. A failed pairing keeps the
     // last offset.
     if let Some(offset_ns) = clock::offset() {
-        let last_ns = stream.tracker.offset_ns().unwrap_or(0);
+        let last_ns = run.tracker.offset_ns().unwrap_or(0);
 
-        stream.tracker.update(offset_ns);
+        run.tracker.update(offset_ns);
         // The tracker's pending bits are taken with every stamped frame, so a
         // discontinuity pending now is this step's.
-        if stream.tracker.discontinuity_pending() {
-            if stream.jump_ms.len() < MAX_JUMPS {
+        if run.tracker.discontinuity_pending() {
+            if run.jump_ms.len() < MAX_JUMPS {
                 // SAFETY: it takes no arguments, and reads a clock.
                 let now_ns = unsafe { sys::os_gettime_ns() };
 
-                stream.jump_ms.push(offset_ns.saturating_sub(last_ns) as f64 / 1e6);
-                stream.jump_at_s.push(now_ns.saturating_sub(hook.started_ns) as f64 / 1e9);
+                run.jump_ms.push(offset_ns.saturating_sub(last_ns) as f64 / 1e6);
+                run.jump_at_s.push(now_ns.saturating_sub(hook.started_ns) as f64 / 1e9);
             }
-            stream.jumps = stream.jumps.saturating_add(1);
+            run.jumps = run.jumps.saturating_add(1);
         }
     } else {
-        stream.pairings_failed += 1;
-        if stream.pairings_failed == 1 {
+        run.pairings_failed += 1;
+        if run.pairings_failed == 1 {
             let text = format!("couldn't pair the clocks within {} ns; keeping the last offset", clock::MAX_BRACKET_NS);
 
             obs::warning(&text);
             diagnostics::warning(&text);
         }
     }
-    let Some(offset_ns) = stream.tracker.offset_ns() else {
-        stream.unstamped(Unstamped::Clock, false, || {
-            "a video packet came before the clocks could be paired, and isn't stamped".to_owned()
+    let Some(offset_ns) = run.tracker.offset_ns() else {
+        run.unstamped(Unstamped::Clock, false, || {
+            format!(
+                "a video packet of the {} came before the clocks could be paired, and isn't stamped",
+                hook.kind.name()
+            )
         });
         return;
     };
 
     let utc_ns = time.cts.cast_signed().wrapping_add(offset_ns);
-    let status = stream.tracker.take_status();
+    let status = run.tracker.take_status();
     // SAFETY: the packet's encoder is alive while its packet is sent, and
     // isn't null, since it has a codec.
     let rate = unsafe { frame_rate(pkt.encoder) };
@@ -271,7 +329,7 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
     let stamp = Stamp { status, misp_us: timestamp::misp_us(utc_ns), time_code };
 
     let Some(stamped) = bitstream::stamp_access_unit(codec, &stamp, au) else {
-        stream.unstamped(Unstamped::Failed, true, || "writing a video packet's stamp failed".to_owned());
+        run.unstamped(Unstamped::Failed, true, || format!("writing the stamp of a {} packet failed", hook.kind.name()));
         return;
     };
     let size = stamped.size();
@@ -280,7 +338,8 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
     // it is replaced, never written: one block holding the reference count
     // libobs expects, then the stamped access unit. libobs frees it with
     // obs_encoder_packet_release(). add_caption() in libobs/obs-output.c
-    // replaces a packet the same way.
+    // replaces a packet the same way. Each output of the encoder has its own
+    // packet, which its own hook stamps.
     //
     // SAFETY: bmalloc() returns a block of the size asked for, aligned for
     // any type, or ends the process.
@@ -309,11 +368,11 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
         pkt.data = data;
         pkt.size = size;
     }
-    stream.stamped += 1;
+    run.stamped += 1;
     // Where the instant just stamped falls on the frame grid: a few integer
     // divisions.
     if let Some(rate) = rate {
-        stream.meter.get_or_insert_with(|| Meter::new(rate)).frame(time.cts, utc_ns);
+        run.meter.get_or_insert_with(|| Meter::new(rate)).frame(time.cts, utc_ns);
     }
 }
 
@@ -338,28 +397,28 @@ unsafe extern "C" fn stamp_packet(
     });
 }
 
-/// The stream's transaction, finished: what the stream was, and how its
-/// stamping went.
-fn finish_transaction(hook: &Hook, stream: &mut Stream) {
-    let mut transaction = mem::take(&mut stream.transaction);
+/// The run's transaction, finished: what the output was, and how its stamping
+/// went.
+fn finish_transaction(hook: &Hook, run: &mut Run) {
+    let mut transaction = mem::take(&mut run.transaction);
     // SAFETY: the hook's output is alive, by its reference, and its ID is
     // null or a terminated string.
     let output = unsafe { obs::string(sys::obs_output_get_id(hook.output)) }.unwrap_or_default();
     let or_none = |text: &'_ String| if text.is_empty() { "none".to_owned() } else { text.clone() };
-    let count = |why: Unstamped| stream.unstamped[why as usize];
+    let count = |why: Unstamped| run.unstamped[why as usize];
 
     transaction.set("output", output.as_str());
-    transaction.set("codec", or_none(&stream.codec).as_str());
-    transaction.set("encoder", or_none(&stream.encoder).as_str());
-    transaction.set("frames.stamped", stream.stamped);
-    for (key, &frames) in UNSTAMPED_DATA.iter().zip(&stream.unstamped) {
+    transaction.set("codec", or_none(&run.codec).as_str());
+    transaction.set("encoder", or_none(&run.encoder).as_str());
+    transaction.set("frames.stamped", run.stamped);
+    for (key, &frames) in UNSTAMPED_DATA.iter().zip(&run.unstamped) {
         transaction.set(key, frames);
     }
-    transaction.set("clock.pairings_failed", stream.pairings_failed);
-    transaction.set("clock.jumps", u64::from(stream.jumps));
-    transaction.set("clock.jump_ms", stream.jump_ms.as_slice());
-    transaction.set("clock.jump_at_s", stream.jump_at_s.as_slice());
-    if let Some((rate, measured)) = stream.measured() {
+    transaction.set("clock.pairings_failed", run.pairings_failed);
+    transaction.set("clock.jumps", u64::from(run.jumps));
+    transaction.set("clock.jump_ms", run.jump_ms.as_slice());
+    transaction.set("clock.jump_at_s", run.jump_at_s.as_slice());
+    if let Some((rate, measured)) = run.measured() {
         transaction.set("grid.rate", format!("{}/{}", rate.num(), rate.den()).as_str());
         transaction.set("grid.frames", measured.grid_frames);
         transaction.set("grid.phase_first_ns", measured.first.phase_ns);
@@ -383,7 +442,7 @@ fn finish_transaction(hook: &Hook, stream: &mut Stream) {
     });
 }
 
-/// How a stream's frames fell on the frame grid, for OBS's log.
+/// How a run's frames fell on the frame grid, for OBS's log.
 fn grid_text(rate: FrameRate, measured: &Measured) -> String {
     let ms = |ns: i64| ns as f64 / 1e6;
     let drift = measured
@@ -404,35 +463,49 @@ fn grid_text(rate: FrameRate, measured: &Measured) -> String {
     )
 }
 
-/// Stops stamping the stream under way, if there is one.
-pub fn unhook() {
-    let Some(hook) = obs::lock(&CURRENT).take() else {
-        return;
+/// Stops stamping the output of a kind, if one is under way.
+pub fn unhook(kind: Output) {
+    let hook = {
+        let mut hooks = obs::lock(&HOOKS);
+        let Some(at) = hooks.iter().position(|hook| hook.kind == kind) else {
+            return;
+        };
+
+        hooks.swap_remove(at)
     };
 
     // libobs calls packet callbacks holding the mutex that removing one
-    // takes, so none is running once this returns, and the counts are the UI
+    // takes, so none is running once this returns, and the run is the UI
     // thread's.
     //
     // SAFETY: the output is alive, by the hook's reference, and the callback
     // and its param are the ones it was added with.
     unsafe { sys::obs_output_remove_packet_callback(hook.output, Some(stamp_packet), hook.param()) };
 
-    let mut stream = obs::lock(&hook.stream);
+    let mut run = obs::lock(&hook.run);
     // SAFETY: the output is alive, and its name is null or a terminated
     // string.
     let name = unsafe { obs::string(sys::obs_output_get_name(hook.output)) }.unwrap_or_default();
 
-    obs::info(&format!("stopped stamping output '{name}': {} frames stamped", stream.stamped));
-    if let Some((rate, measured)) = stream.measured() {
+    obs::info(&format!("stopped stamping the {}, output '{name}': {} frames stamped", kind.name(), run.stamped));
+    if let Some((rate, measured)) = run.measured() {
         obs::info(&grid_text(rate, &measured));
     }
-    finish_transaction(&hook, &mut stream);
-    diagnostics::untag("encoder");
-    diagnostics::untag("codec");
-    drop(stream);
+    finish_transaction(&hook, &mut run);
+    if kind == Output::Stream {
+        diagnostics::untag("encoder");
+        diagnostics::untag("codec");
+    }
+    drop(run);
     // SAFETY: the hook's own reference, which nothing uses after this.
     unsafe { sys::obs_output_release(hook.output) };
+}
+
+/// Stops stamping every output under way.
+pub fn unhook_all() {
+    for kind in Output::ALL {
+        unhook(kind);
+    }
 }
 
 /// Warns over OBS's window, as the stream starts, if a video encoder of its
@@ -478,29 +551,34 @@ fn check_codecs(output: *const sys::obs_output_t) {
     }
 }
 
-/// Starts stamping OBS's stream output, as the stream starts.
-pub fn hook_streaming_output() {
-    // SAFETY: it takes no arguments, and returns null or a new reference.
-    let output = unsafe { sys::obs_frontend_get_streaming_output() };
+/// Starts stamping the frontend's output of a kind, as it starts: the
+/// frontend sends its `..._STARTING` event before it starts the output. A
+/// stream whose codec isn't stamped gets a warning over OBS's window, since
+/// its stamps are what a receiver lines it up by; any other output, only a
+/// line in the log.
+pub fn hook(kind: Output) {
+    let output = kind.get();
 
     if output.is_null() {
-        let text = "the stream is starting without a stream output, so it isn't stamped";
+        let text = format!("the {} is starting without an output, so it isn't stamped", kind.name());
 
-        obs::warning(text);
-        diagnostics::error(text);
+        obs::warning(&text);
+        diagnostics::error(&text);
         return;
     }
-    check_codecs(output);
-    if obs::lock(&CURRENT).as_ref().is_some_and(|hook| hook.output == output) {
+    if kind == Output::Stream {
+        check_codecs(output);
+    }
+    if obs::lock(&HOOKS).iter().any(|hook| hook.kind == kind && hook.output == output) {
         // SAFETY: the reference just taken, which the hook has its own of.
         unsafe { sys::obs_output_release(output) };
         return;
     }
-    unhook();
+    unhook(kind);
 
     // SAFETY: it takes no arguments, and reads a clock.
     let started_ns = unsafe { sys::os_gettime_ns() };
-    let hook = Box::new(Hook { output, started_ns, stream: Mutex::new(Stream::new()) });
+    let hook = Box::new(Hook { kind, output, started_ns, run: Mutex::new(Run::new(kind)) });
 
     // SAFETY: the output is alive, by the reference the hook now has, and the
     // hook stays where it is, in its box, until unhook() has removed the
@@ -510,6 +588,6 @@ pub fn hook_streaming_output() {
     // string.
     let name = unsafe { obs::string(sys::obs_output_get_name(output)) }.unwrap_or_default();
 
-    obs::info(&format!("stamping output '{name}'"));
-    *obs::lock(&CURRENT) = Some(hook);
+    obs::info(&format!("stamping the {}, output '{name}'", kind.name()));
+    obs::lock(&HOOKS).push(hook);
 }
