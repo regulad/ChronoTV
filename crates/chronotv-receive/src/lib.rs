@@ -76,7 +76,9 @@ struct Shared {
     /// Wakes the decoder for a packet or for room on the shelf, and either
     /// thread to stop.
     wake: Condvar,
-    stop: AtomicBool,
+    /// Shared with FFmpeg's interrupt callback too, which holds only this
+    /// (`session()`).
+    stop: Arc<AtomicBool>,
     log: Log,
 }
 
@@ -128,7 +130,7 @@ impl Receiver {
         let shared = Arc::new(Shared {
             state: Mutex::new(State { queue: VecDeque::new(), shelf: Shelf::default() }),
             wake: Condvar::new(),
-            stop: AtomicBool::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
             log,
         });
         let reader = {
@@ -191,10 +193,14 @@ fn read(shared: &Arc<Shared>, url: &str) {
 /// stream ends or fails, or the receiver stops.
 fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
     // FFmpeg asks this while it waits, on the network above all, and gives
-    // up with `Exit` once it's true.
+    // up with `Exit` once it's true. ffmpeg-next never frees it: its
+    // `interrupt::new()` hands FFmpeg the closure with `Box::into_raw`, and
+    // nothing takes it back (`src/util/interrupt.rs`, 8.1.0). So it holds the
+    // flag alone, a few bytes for each time the stream opens; holding the
+    // receiver's state, it kept that and its decoded frames forever.
     let interrupt = {
-        let shared = Arc::clone(shared);
-        move || shared.stopped()
+        let stop = Arc::clone(&shared.stop);
+        move || stop.load(Ordering::SeqCst)
     };
     let mut input = ffmpeg::format::input_with_interrupt(url, interrupt)?;
     let (index, parameters) = {

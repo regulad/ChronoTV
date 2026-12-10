@@ -687,6 +687,10 @@ however well their stamps agree, and what such a source has to go by:
   which an advisory marks unmaintained (crates.io, 2026-12-09).
   `ffmpeg-next`'s `Frame::side_data()` gives only a frame's first side data
   of a type, so the stamp is read from the frame's own list (`decode.rs`).
+  Its `input_with_interrupt()` never frees the interrupt callback's closure
+  (`interrupt::new()`, in its `src/util/interrupt.rs`), so the reader's
+  holds only the receiver's stop flag: holding the receiver's state, it kept
+  that and its decoded frames after the receiver was dropped.
 - **Without OBS, it gave each frame its turn** (2026-12-09). The probe
   (`chronotv-receive-probe`, an example of the crate) read the 3,853 stamps
   of a capture the release test kept as FFmpeg's header trace reads them:
