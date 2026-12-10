@@ -6,7 +6,9 @@
 //!   fields;
 //! - [`bitstream`]: the SEI NAL unit that carries a stamp, and where it goes
 //!   in an Annex B access unit;
-//! - [`grid`]: SMPTE ST 2059-1's frame grid, which says when frames occur.
+//! - [`grid`]: SMPTE ST 2059-1's frame grid, which says when frames occur;
+//! - [`discipline`]: a counter steered so that OBS renders its frames on that
+//!   grid, and what steers it.
 //!
 //! AGENTS.md's "The bitstream contract" and "The frame grid" say why each is
 //! as it is. The plugin, its tests and the receivers all build on this crate,
@@ -15,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bitstream;
+pub mod discipline;
 pub mod grid;
 pub mod timestamp;
 

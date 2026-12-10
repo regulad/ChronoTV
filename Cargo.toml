@@ -8,6 +8,7 @@ members = [
     "crates/chronotv-clock-format",
     "crates/chronotv-core",
     "crates/chronotv-diagnostics",
+    "crates/chronotv-imports",
     "crates/chronotv-msi-ca",
     "crates/chronotv-obs-sys",
     "crates/chronotv-plugin",
@@ -28,6 +29,7 @@ publish = false
 chronotv-clock-format = { path = "crates/chronotv-clock-format" }
 chronotv-core = { path = "crates/chronotv-core" }
 chronotv-diagnostics = { path = "crates/chronotv-diagnostics" }
+chronotv-imports = { path = "crates/chronotv-imports" }
 chronotv-obs-sys = { path = "crates/chronotv-obs-sys" }
 chronotv-timesync = { path = "crates/chronotv-timesync" }
 

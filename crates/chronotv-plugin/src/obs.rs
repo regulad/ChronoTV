@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What the plugin's modules share for talking to OBS: its log, the plugin's
-//! text in OBS's language, and strings to and from C.
+//! text in OBS's language, strings to and from C, and the frame rate it
+//! renders at.
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use chronotv_core::FrameRate;
 
 use crate::{shell, sys};
 
@@ -72,4 +75,12 @@ pub fn warning(text: &str) {
 /// OBS carries on, so what it held is used again.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The frame rate OBS renders at.
+pub fn frame_rate() -> Option<FrameRate> {
+    let mut video = sys::obs_video_info::default();
+
+    // SAFETY: video is a local of the type the function fills in.
+    unsafe { sys::obs_get_video_info(&mut video) }.then(|| FrameRate::new(video.fps_num, video.fps_den)).flatten()
 }

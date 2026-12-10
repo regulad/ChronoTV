@@ -90,6 +90,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronotv-imports"
+version = "0.0.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "chronotv-msi"
 version = "0.0.0"
 dependencies = [
@@ -120,6 +127,7 @@ dependencies = [
  "chronotv-clock-format",
  "chronotv-core",
  "chronotv-diagnostics",
+ "chronotv-imports",
  "chronotv-obs-sys",
  "chronotv-timesync",
  "windows-sys",

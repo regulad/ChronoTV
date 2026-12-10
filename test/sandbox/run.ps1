@@ -20,7 +20,9 @@
 # `bin\64bit`, which the upgrade must leave nothing of.
 #
 # analyze.ps1 also says where the stamps fell on the frame grid (AGENTS.md,
-# "The frame grid").
+# "The frame grid"). For a plugin built with the disciplined clock
+# (-DCHRONOTV_DISCIPLINED_CLOCK=ON), which takes up to half a minute to lock
+# at 30 fps, give the stream longer: -Seconds 120.
 #
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);

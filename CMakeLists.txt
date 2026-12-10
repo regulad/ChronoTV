@@ -8,6 +8,7 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 # For the clock in OBS's status bar (src/status-bar.cpp).
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
+option(CHRONOTV_DISCIPLINED_CLOCK "Build the disciplined clock's prototype in, which steers OBS's clock" OFF)
 
 include(compilerconfig)
 
@@ -183,8 +184,19 @@ foreach(_chronotv_crate IN ITEMS chronotv_plugin chronotv_msi_ca)
   )
 endforeach()
 
-# The plugin: x86-64-v3, as its C and C++ are (above).
-corrosion_set_env_vars(chronotv_plugin "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}")
+# The plugin: x86-64-v3, as its C and C++ are (above), and with the disciplined
+# clock only where it's asked for (crates/chronotv-plugin/src/disciplined_clock.rs).
+if(CHRONOTV_DISCIPLINED_CLOCK)
+  set(_chronotv_disciplined_clock 1)
+else()
+  set(_chronotv_disciplined_clock 0)
+endif()
+message(STATUS "Disciplined clock: built in ${_chronotv_disciplined_clock}")
+corrosion_set_env_vars(
+  chronotv_plugin
+  "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}"
+  "CHRONOTV_DISCIPLINED_CLOCK=${_chronotv_disciplined_clock}"
+)
 corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
 
 # chronotv.dll: OBS's module macros, which are C's (src/module.c), the status

@@ -6,6 +6,7 @@ ChronoTV
 Cloudflare
 Consolas
 CTest
+DbgHelp
 dialogs
 DSN
 eduroam

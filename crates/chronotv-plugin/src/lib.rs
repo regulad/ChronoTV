@@ -12,7 +12,10 @@
 //! - `timesync_warning.rs` checks the clock once OBS has loaded and as each
 //!   stream starts, and `clock_status.rs` shows it in OBS's status bar
 //!   (AGENTS.md, "Keeping the clock accurate" and "The status bar");
-//! - `dialog.rs` shows the plugin's warnings over OBS's window.
+//! - `dialog.rs` shows the plugin's warnings over OBS's window;
+//! - `disciplined_clock.rs` is a prototype that steers OBS's clock until its
+//!   frames fall on the frame grid, in a DLL built with CMake's
+//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid").
 //!
 //! Every entry point from OBS, and every thread of the plugin's own, runs
 //! its body under the diagnostics' crash filter
@@ -26,6 +29,7 @@ mod clock;
 mod clock_source;
 mod clock_status;
 mod dialog;
+mod disciplined_clock;
 mod hook;
 mod obs;
 mod shell;
@@ -80,6 +84,7 @@ fn frontend_event(event: sys::obs_frontend_event) {
         sys::OBS_FRONTEND_EVENT_EXIT => {
             hook::unhook();
             clock_status::stop();
+            disciplined_clock::stop();
         }
         _ => {}
     }
@@ -143,6 +148,7 @@ fn load() {
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };
     obs::info(&format!("loaded (version {}); {}", shell::version(), diagnostics::state(dsn())));
+    disciplined_clock::start();
 }
 
 fn unload() {
@@ -150,6 +156,10 @@ fn unload() {
     unsafe { sys::obs_frontend_remove_event_callback(Some(on_frontend_event), ptr::null_mut()) };
     hook::unhook();
     clock_status::stop();
+    // After libobs's graphics thread has stopped, when OBS's own frontend
+    // sent no exit event: the tick callbacks outlive the modules
+    // (`obs_shutdown()` in `libobs/obs.c`).
+    disciplined_clock::stop();
     timesync_warning::stop();
     dialog::stop();
     diagnostics::stop();

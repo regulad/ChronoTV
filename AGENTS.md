@@ -516,6 +516,61 @@ a breaking change (see [Versioning](#versioning)).
   spanned, and how much faster the stamps' clock ran than QPC, in parts per
   billion. They go with the stream's transaction (see
   [Diagnostics](#diagnostics)).
+- **The disciplined clock is a prototype, only in a DLL built with it:** a
+  counter shown to libobs in QPC's place, run faster or slower until the
+  frames' `cts` values fall on the grid and stay there. Everything that
+  paces itself on `os_gettime_ns()` follows it, audio included.
+  - It's a compile-time flag of the DLL, as Parker decided (2026-12-09):
+    CMake's `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for, which
+    gives cargo the variable of that name (`built_in()` in
+    `disciplined_clock.rs`), as `CHRONOTV_DIAGNOSTICS` does the DSNs. A DLL
+    built without it has none of its code: 598,016 bytes, against 608,768
+    with it, and none of its log's text (2026-12-09). A release is built
+    without. Until then, an environment variable turned it on as OBS
+    started, which is how the first measurements below were made.
+  - Its arithmetic is `discipline.rs`, in `crates/chronotv-core`, a
+    proportional servo: the rate is the frame's distance from its alignment
+    point over a time constant of 1 s (`TIME_CONSTANT`), at most 500 ppm
+    (`MAX_RATE`).
+  - Its tests run it against a simulation of OBS's render loop (2026-12-09):
+    from half a frame off, it locks in 16.3 to 18.3 s; locked, it holds within
+    the clocks' drift times the time constant, 25 us at 25 ppm; and it locks
+    again after `obs_reset_video()` and after a step of UTC. Late frames and
+    the pairing's noise aren't in the simulation.
+  - `disciplined_clock.rs`, in the plugin's crate, puts the counter in the
+    slot of `obs.dll`'s import address table that libobs calls QPC through
+    (`crates/chronotv-imports`), as the plugin loads. So only what reads the
+    clock through libobs is shown it: a module that reads QPC for itself, as
+    Qt does, keeps the raw counter. A tick callback steers it, once a frame,
+    by the frame's `cts`, through the pairing of clocks that the stamps use,
+    which follows the counter libobs is shown.
+  - A counter put back to raw QPC while OBS runs would step OBS's clock,
+    backward if the counter was ahead. So the counter stays in the slot for
+    the life of the process, with `chronotv.dll` pinned so that it's never
+    unloaded from under libobs, and only stops being steered, as OBS exits
+    or the plugin unloads.
+  - In OBS, it locked and held (33.0.3 at 30 fps, Windows Sandbox,
+    2026-12-09). Its first frame was 10.378 ms before
+    its alignment point, so it ran OBS's clock 500 ppm slow, and 647 frames
+    later, 21.6 s, a frame was within 100 us. Every frame of the 116 s after
+    that was within -148 to +3 us. The stream's stamps, read back from its
+    capture, were within -12 to -6 us for its last 10 s, and none had the
+    discontinuity bit set: steering moves the pairing 17 us a frame at most,
+    at 30 fps. Without the discipline, the same OBS's frames were 15.2 to
+    16.4 ms from the grid over a 40 s stream, sliding at 31 ppm. In 33.0.0,
+    from 4.532 ms before, it locked in 308 frames, 10.3 s, and held within
+    -167 to +3 us for the 96 s after. Built in by the flag, in 33.0.3, it
+    locked from 1.378 ms after in 90 frames, 3 s, and the 3,859 frames of a
+    129 s stream, which started before the lock, were within -141 to
+    +212 us.
+  - Not tried: audio from a device, whose samples come at the device's own
+    rate while OBS's audio clock is steered; 59.94 and 60 fps; a render loop
+    that falls behind; and a run of hours.
+  - The slot is found by reading the module's own headers. DbgHelp's
+    `ImageDirectoryEntryToDataEx()` finds an import directory, but "All
+    DbgHelp functions, such as this one, are single threaded" (Microsoft
+    Learn), and OBS's crash handler calls DbgHelp too. The crates looked at
+    (crates.io, 2026-12-09) are in `chronotv-imports`'s docs.
 - ST 2110-10:2022 points the same way. An RTP clock is zero at its reference
   clock's epoch (section 7.3), and the timestamp of video made "via synthetic
   means," as a compositor's is, should represent a point in time of
@@ -698,7 +753,11 @@ a breaking change (see [Versioning](#versioning)).
   skips breakpoints, single steps, C++ exceptions and stack overflows. The
   warnings' `MessageBoxW` (`dialog.rs`) stays outside its guard: its
   modal loop runs OBS's windows, whose crashes aren't ours, and so do the
-  clock source's calls into the GDI+ source. A crash is written to the SDK's
+  clock source's calls into the GDI+ source. The disciplined clock's
+  counter, which libobs calls for every reading of its clock, has no guard
+  either: it reads atomics and multiplies, can't panic, and faults only
+  where `QueryPerformanceCounter` itself would, on its caller's pointer
+  (`shown()` in `disciplined_clock.rs`). A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
   `ChronoTV-installer` in the installer's temporary folder) and sent
   at the next start.
@@ -821,12 +880,16 @@ a breaking change (see [Versioning](#versioning)).
     and no Windows in it, for the receivers to build on too: the SEI and
     where it goes (`bitstream.rs`), MISP time, the status byte and the
     `time_code` (`timestamp.rs`), and [the frame grid](#the-frame-grid)
-    (`grid.rs`);
+    (`grid.rs`, `discipline.rs`);
   - `chronotv-timesync` is the clock check, and what the status bar shows
     of it (see [Keeping the clock accurate](#keeping-the-clock-accurate));
   - `chronotv-clock-format` is the clock source's format;
   - `chronotv-diagnostics` is the diagnostics (see
     [Diagnostics](#diagnostics));
+  - `chronotv-imports` finds one import of a loaded module in its import
+    address table, and puts another function in its place, for the
+    disciplined clock (see [The frame grid](#the-frame-grid)), with no
+    libobs in it, so its tests run on the test program's own imports;
   - `chronotv-obs-sys` declares libobs and OBS's frontend API, as `bindgen`
     reads them from the headers of the OBS that `buildspec.json` pins, so
     that every structure is laid out as that OBS lays it out. The crates
@@ -841,7 +904,9 @@ a breaking change (see [Versioning](#versioning)).
     source (see [The clock source](#the-clock-source)),
     `timesync_warning.rs` reports the check in OBS, `clock_status.rs` reads
     the clock for the status bar (see [The status bar](#the-status-bar)),
-    and `dialog.rs` shows the plugin's warnings over OBS's window;
+    `dialog.rs` shows the plugin's warnings over OBS's window, and
+    `disciplined_clock.rs` is the disciplined clock's prototype (see
+    [The frame grid](#the-frame-grid));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
@@ -877,8 +942,8 @@ a breaking change (see [Versioning](#versioning)).
   is.
   - The crates' own check what is written against fixed bytes, the clock
     check's verdicts, the status bar's levels and figures, the clock
-    source's format and the frame grid, and the installer's builder its
-    tables and pages.
+    source's format, the frame grid and the disciplined clock, and the
+    installer's builder its tables and pages.
   - `chronotv-diagnostics`'s `tests/end_to_end.rs` runs the diagnostics
     through sentry-native with its own transport, which keeps what would be
     sent, and checks that the host's handlers stay, that a crash and a
@@ -923,8 +988,9 @@ a breaking change (see [Versioning](#versioning)).
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin's C and C++ with `/arch:AVX2`, and
     adds the two builds of sentry-native, Corrosion and the two crates it
-    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS` option (see
-    [Building](#building) and [Diagnostics](#diagnostics));
+    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS` and
+    `CHRONOTV_DISCIPLINED_CLOCK` options (see [Building](#building),
+    [Diagnostics](#diagnostics) and [The frame grid](#the-frame-grid));
   - the template's `plugin-main.c` gave way to `module.c`, and the
     placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
