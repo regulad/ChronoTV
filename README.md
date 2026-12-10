@@ -29,6 +29,9 @@ bar](screenshots/obs-clock.png)
   another time client keeps the clock.
 - **ChronoTV Clock,** a source that shows each frame's stamp as text: OBS's
   Text (GDI+), with a date format in place of its text.
+- **ChronoTV Receiver,** a source that takes in a stream another OBS with
+  ChronoTV sends, and shows each of its frames in its slot of the grid (see
+  [Receiving streams](#receiving-streams)). It's an experiment.
 
 It's in early development.
 
@@ -50,6 +53,41 @@ loads the plugin at its next start. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
 synchronized, since the genlock and the stamps are only as accurate as the
 clock.
+
+## Receiving streams
+
+ChronoTV Receiver takes in a stream that another OBS with ChronoTV sends, and
+shows each of its frames in the frame of this OBS's that has its slot of the
+grid, by this OBS's clock slid back. So every stream it takes in plays in step
+with the others, and with this OBS's own sources. It's an experiment: video
+only, decoded on the CPU, in 8-bit SDR.
+
+On each OBS that sends:
+
+1. Install ChronoTV, and wait for the status bar's offset from the grid to
+   turn green.
+2. In Settings, under Output, choose an H.264 or HEVC encoder; under Video,
+   the same frame rate as the OBS that receives.
+3. Under Stream, set the service to `Custom...`, and the server to the
+   receiving computer's address and a port for this stream alone, as
+   `srt://192.0.2.10:9000`. Leave the stream key empty.
+
+On the OBS that receives:
+
+1. Add a ChronoTV Receiver source for each stream, its URL set to listen on
+   that stream's port: `srt://0.0.0.0:9000?mode=listener`. Windows Firewall
+   has to let UDP in on each port. The URL can be anything FFmpeg opens.
+2. In Tools > ChronoTV Settings, slide the clock back by more than the
+   streams take to arrive, as `-2` seconds. A frame then shows that long
+   after it was rendered. Where the slide is too little, the source says so,
+   and suggests one that would take its stream in.
+3. Start the streams.
+
+The source also warns where a stream has no MISB ST 0604 timestamps, as from
+an OBS without ChronoTV, or encoding another codec, and where its frames
+aren't on the grid, as from an OBS with ChronoTV 0.2.0, which predates the
+genlock, or at another frame rate. What the receiving OBS streams and records
+is stamped with its slid time.
 
 ## Privacy
 
