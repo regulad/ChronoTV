@@ -771,6 +771,19 @@ however well their stamps agree, and what such a source has to go by:
   and asks for the stream's frame `n - L`. It draws that frame, or keeps the
   one before where that one hasn't come; it never draws a neighbor in its
   place.
+- **A stream that comes too late gets a warning,** as Parker asked
+  (2026-12-10). The source judges a window of 120 of OBS's frames at a time
+  (`JUDGE_FRAMES`). Where most of the stream's frames in it came after their
+  turn, it warns over OBS's window, naming itself, and suggests a clock slide
+  that would take them in (`late.rs` in `crates/chronotv-receive`):
+  - the slide moves back by as much as the latest frame came late, and
+    0.1 s more for jitter that a window doesn't see, rounded back to 0.1 s;
+  - a window needs 10 stamped frames to judge;
+  - a new slide or latency moves the frames' turns, so it starts the window
+    over, and the source warns once under each, again where a new slide is
+    still too little;
+  - a stream late now and then, in half a window's frames or fewer, shows
+    only in the log's count of frames too late.
 - **`crates/chronotv-receive` reads and decodes the stream,** with no libobs
   in it. One thread reads, so that nothing backs up into the network, and
   queues the video's packets; another decodes them, only 8 frames past the
@@ -1273,9 +1286,9 @@ however well their stamps agree, and what such a source has to go by:
   in `crates/`, and the installer's builder in `installer/`. So one
   `Cargo.lock`, one `rustfmt.toml` and one `deny.toml` hold for all of it,
   and what Cargo builds goes in the root's `target/`, the MSI among it.
-- `data/locale/en-US.ini` holds the text the plugin shows: the clock and
-  codec warnings, the status bar's words and tooltips, and the clock and
-  receiver sources' names and properties.
+- `data/locale/en-US.ini` holds the text the plugin shows: the clock, codec
+  and late-stream warnings, the status bar's words and tooltips, and the
+  clock and receiver sources' names and properties.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the

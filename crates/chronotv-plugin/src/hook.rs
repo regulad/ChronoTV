@@ -551,7 +551,7 @@ fn check_codecs(output: *const sys::obs_output_t) {
         }
     }
     if let Some(first) = first {
-        dialog::warn(c"CodecWarning", Some(&first));
+        dialog::warn(c"CodecWarning", &[&first]);
     }
 }
 

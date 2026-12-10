@@ -11,6 +11,7 @@ use chronotv_core::bitstream::Stamp;
 use chronotv_core::grid;
 
 use crate::AHEAD;
+use crate::late::Recent;
 
 /// What has come of a stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,11 +49,20 @@ pub struct Shelf<T> {
     /// The newest frame decoded since the stream opened.
     newest: Option<i64>,
     pub counts: Counts,
+    /// What came since the stream was last judged.
+    pub recent: Recent,
 }
 
 impl<T> Default for Shelf<T> {
     fn default() -> Self {
-        Self { frames: BTreeMap::new(), rate: None, asked: None, newest: None, counts: Counts::default() }
+        Self {
+            frames: BTreeMap::new(),
+            rate: None,
+            asked: None,
+            newest: None,
+            counts: Counts::default(),
+            recent: Recent::default(),
+        }
     }
 }
 
@@ -110,7 +120,9 @@ impl<T> Shelf<T> {
         self.counts.margin_ns =
             Some(self.counts.margin_ns.map_or((margin, margin), |(least, most)| (least.min(margin), most.max(margin))));
 
-        if index <= asked {
+        let late = index <= asked;
+        self.recent.count(late, margin.saturating_neg());
+        if late {
             self.counts.late += 1;
             return None;
         }
@@ -211,6 +223,8 @@ mod tests {
         assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), now), None);
         assert_eq!(shelf.place(None, now), None);
         assert_eq!((shelf.counts.late, shelf.counts.unstamped, shelf.counts.stamped), (2, 1, 2));
+        // The window counts them too, by how late they came.
+        assert_eq!((shelf.recent.stamped, shelf.recent.late, shelf.recent.latest_ns), (2, 2, Some(5 * 33_333_333)));
     }
 
     #[test]

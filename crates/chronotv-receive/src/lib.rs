@@ -23,6 +23,7 @@
 //! nothing backs up into the network, and another decodes.
 
 mod decode;
+pub mod late;
 mod shelf;
 
 use std::collections::VecDeque;
@@ -162,6 +163,12 @@ impl Receiver {
     /// What has come of the stream so far.
     pub fn counts(&self) -> Counts {
         self.shared.state().shelf.counts
+    }
+
+    /// What has come of the stream since this was last called, or since it
+    /// started: a window to judge whether it comes in time ([`late`]).
+    pub fn recent(&self) -> late::Recent {
+        std::mem::take(&mut self.shared.state().shelf.recent)
     }
 }
 

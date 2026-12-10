@@ -181,7 +181,7 @@ fn check(loaded: Instant, may_wait: bool, waiting: &mut bool) -> bool {
     report(&reading, &when);
     log_sources(&reading.state);
     if !reading.problems.is_empty() {
-        dialog::warn(warning_key(reading.advice), None);
+        dialog::warn(warning_key(reading.advice), &[]);
     }
     false
 }

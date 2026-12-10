@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The plugin's warnings over OBS's window: the clock's
-//! (`timesync_warning.rs`) and the stream codec's (`hook.rs`).
+//! (`timesync_warning.rs`), the stream codec's (`hook.rs`), and a receiver
+//! source's whose stream comes too late (`receiver_source.rs`).
 
 use std::ffi::{CStr, c_void};
 use std::sync::{Mutex, mpsc};
@@ -14,8 +15,8 @@ use crate::{diagnostics, obs, sys};
 struct Dialog {
     /// The text's key in the plugin's locale.
     key: &'static CStr,
-    /// What stands for `%1` in the text, if anything does.
-    arg: Option<String>,
+    /// What stands for `%1`, `%2` and on in the text, in order.
+    args: Vec<String>,
 }
 
 /// A thread that a dialog asked for on OBS's UI thread is queued from. OBS's
@@ -39,8 +40,8 @@ unsafe extern "C" fn show(param: *mut c_void) {
     let texts = diagnostics::guard(None, || {
         let mut body = obs::text(dialog.key);
 
-        if let Some(arg) = &dialog.arg {
-            body = body.replace("%1", arg);
+        for (i, arg) in dialog.args.iter().enumerate() {
+            body = body.replace(&format!("%{}", i + 1), arg);
         }
         // SAFETY: it takes no arguments, and returns OBS's main window's
         // handle, or null.
@@ -78,10 +79,10 @@ fn start_hop() -> Option<Hop> {
     Some(Hop { dialogs, thread })
 }
 
-/// Warns over OBS's window with the locale's text for `key`, in which `arg`
-/// stands for `%1`. It returns at once, whichever thread asks.
-pub fn warn(key: &'static CStr, arg: Option<&str>) {
-    let mut dialog = Box::new(Dialog { key, arg: arg.map(str::to_owned) });
+/// Warns over OBS's window with the locale's text for `key`, in which `args`
+/// stand for `%1`, `%2` and on. It returns at once, whichever thread asks.
+pub fn warn(key: &'static CStr, args: &[&str]) {
+    let mut dialog = Box::new(Dialog { key, args: args.iter().map(|&arg| arg.to_owned()).collect() });
 
     // SAFETY: it takes a task type, and reads which thread this is.
     if unsafe { sys::obs_in_task_thread(sys::OBS_TASK_UI) } {

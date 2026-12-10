@@ -15,7 +15,7 @@ const FUNCTIONS: &str = "\
     |obs_(enter|leave)_graphics|gs_texture_(create|destroy|set_image)\
     |obs_encoder_(get_codec|get_id|get_display_name|video|packet_release)|video_output_get_info\
     |obs_output_((add|remove)_packet_callback|get_name|get_id|release|get_video_encoder2)\
-    |obs_source_(create_private|release|update|properties|video_render|get_width|get_height)\
+    |obs_source_(create_private|release|update|properties|video_render|get_width|get_height|get_name)\
     |obs_get_source_(properties|defaults)\
     |obs_data_(create|release|apply|erase|first|get_string|get_default_obj|array_release)\
     |obs_data_(create_from_json_file_safe|save_json_safe)\
