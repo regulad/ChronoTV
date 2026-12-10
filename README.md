@@ -1,12 +1,15 @@
 # ChronoTV for OBS
 
-An OBS Studio plugin that genlocks OBS to SMPTE ST 2059-1's frame grid and
-stamps every frame it streams or records with the time OBS rendered it, so
-that streams from separate machines line up frame for frame.
+OBS Studio plugin containing chromometry features for productions crossing
+latency-variable networks: genlock to the SMPTE ST 2059-1 frame grid, stamp
+outgoing streams with MISB ST 0604 timestamps, and align incoming streams
+containing compatible stamps.
 
 ![OBS with a ChronoTV Clock source in its preview, showing the time in UTC,
 and the clock's offset at the right of its status
 bar](screenshots/obs-clock.png)
+
+## Features
 
 - **Genlock.** ChronoTV steers OBS's clock, and its audio with it, until
   every frame renders in its slot of the grid: frame `n` falls `n` frame
