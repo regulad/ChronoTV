@@ -25,17 +25,24 @@ repos:
       - id: check-json
       - id: check-merge-conflict
       - id: check-added-large-files
+      # The project's words for LTeX+ and Codebook, in alphabetical order
+      # without regard to case, wherever a word was added.
+      - id: file-contents-sorter
+        files: '^\.vscode/ltex\.dictionary\.en-US\.txt$'
+        args: [--ignore-case]
   # Commit messages follow Conventional Commits.
   - repo: https://github.com/qoomon/git-conventional-commits
     rev: f00599350f1d22c14f431b4e458f1076124c0c0d  # frozen: v2.9.0
     hooks:
       - id: conventional-commits
-  # Prose in markup, checked by LTeX+ with the settings regulad/dotfiles
-  # installs. CI has neither, and runs pre-commit with SKIP=ltex-plus.
+  # Prose in markup, checked by LTeX+, and the names code defines, checked by
+  # Codebook, both with the settings regulad/dotfiles installs. CI has
+  # neither, and runs pre-commit with SKIP=ltex-plus,codebook.
   - repo: https://github.com/regulad/pre-commit-hooks
     rev: e44c055a3c1ca3852ffa591012737d83f632d978  # frozen: v0.2.0
     hooks:
       - id: ltex-plus
+      - id: codebook
   # C, formatted by the clang-format version obs-plugintemplate requires
   # (exactly 19.1.1, per its build-aux/.run-format.zsh).
   - repo: https://github.com/pre-commit/mirrors-clang-format
@@ -48,33 +55,37 @@ repos:
     rev: 400067aed447b6ab8ab6fe05cb05552fef7417e8  # frozen: 0.21.0
     hooks:
       - id: gersemi
-  # The installer's builder, a Rust crate in installer/, as Koala's and
+  # The Rust, one workspace (Cargo.toml): the plugin and the custom actions in
+  # crates/, and the installer's builder in installer/, as Koala's and
   # Warlock's hooks check theirs. Needs on PATH: cargo with its fmt and clippy
   # subcommands, and cargo-deny.
   - repo: local
     hooks:
-      # Formats in place (installer/rustfmt.toml); a commit that needed it
-      # fails once, with the changes left to stage.
+      # Formats in place (rustfmt.toml); a commit that needed it fails once,
+      # with the changes left to stage.
       - id: cargo-fmt
-        name: cargo fmt (installer)
-        entry: cargo fmt --manifest-path installer/Cargo.toml
+        name: cargo fmt
+        entry: cargo fmt --all
         language: system
-        files: '^installer/(.*\.rs|rustfmt\.toml)$'
+        files: '^((crates|installer)/.*\.rs|rustfmt\.toml)$'
         pass_filenames: false
+      # Needs what CMake's configure and build leave (AGENTS.md, "Building"):
+      # OBS's headers in .deps, which the bindings are generated from, and
+      # sentry-native's library. So CI runs it after its build (check.yml).
       - id: cargo-clippy
-        name: cargo clippy (installer)
-        entry: cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets --locked -- -D warnings
         language: system
-        files: '^installer/(.*\.rs|Cargo\.(toml|lock))$'
+        files: '^((crates|installer)/.*\.(rs|c|h|toml)|Cargo\.(toml|lock))$'
         pass_filenames: false
       # Dependencies: licenses against the AGPL's, RustSec advisories, banned
-      # crates and sources (installer/deny.toml). Fetches the advisory
-      # database, so it needs the network.
+      # crates and sources (deny.toml). Fetches the advisory database, so it
+      # needs the network.
       - id: cargo-deny
-        name: cargo deny (installer)
-        entry: cargo deny --manifest-path installer/Cargo.toml check
+        name: cargo deny
+        entry: cargo deny check
         language: system
-        files: '^installer/(Cargo\.(toml|lock)|deny\.toml)$'
+        files: '^((crates|installer)/.*Cargo\.toml|Cargo\.(toml|lock)|deny\.toml)$'
         pass_filenames: false
   # A TODO or FIXME names its GitHub issue, as TODO(#123). Markdown and this
   # file use the words without being sentinels.

@@ -28,13 +28,13 @@ It's in early development.
   Arm processors aren't supported, even running OBS's x64 build under
   emulation.
 - **Windows 11.**
-- **OBS Studio 31.0 or later,** its x64 build.
+- **OBS Studio 33.0 or later,** its x64 build.
 - **The Microsoft Visual C++ v14 Redistributable (x64),** recent enough for
   the plugin; the installer names the version it needs if yours is older.
 
 ## Installing
 
-Download `ChronoTV.OBS-<version>-x64.msi` from the
+Download `ChronoTV-<version>-x64.msi` from the
 [latest release](https://github.com/regulad/ChronoTV/releases/latest)
 and run it; OBS loads the plugin the next time it starts. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock

@@ -1,0 +1,23 @@
+[package]
+name = "chronotv-diagnostics"
+description = "ChronoTV's crash reports, errors and usage statistics, through Sentry's SDK for C, with nothing that identifies anyone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+chronotv-timesync.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+bindgen.workspace = true
+cc.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "chronotv-core"
+description = "What ChronoTV writes and counts: MISB ST 0604 stamps, their SEI, and SMPTE ST 2059-1's frame grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Stamps a file as the plugin stamps OBS's packets, for test/check-ffmpeg.ps1.
+[[example]]
+name = "chronotv-stamp-file"
+path = "examples/stamp_file.rs"

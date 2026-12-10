@@ -7,6 +7,9 @@ param(
     # The file names of OBS's installer, in C:\dl, and of the MSI, in C:\msi.
     [Parameter(Mandatory)] [string] $Obs,
     [Parameter(Mandatory)] [string] $Msi,
+    # The file name, in C:\dl, of an older release's MSI, installed before
+    # the MSI, which then upgrades it.
+    [string] $From,
     # For screenshots.ps1: leaves the MSI and the clock to shots.ps1, which
     # installs it through its pages as the sandbox's user.
     [switch] $Interactive
@@ -44,11 +47,23 @@ try {
     Set-NetFirewallProfile -All -NotifyOnListen False
 
     if (-not $Interactive) {
+        $plugin = 'C:\ProgramData\obs-studio\plugins\chronotv'
+        if ($From) {
+            $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\dl\$From`"", '/qn', '/l*v', "`"$out\msi-older.log`"" -Wait -PassThru
+            "older msiexec exit $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { throw "the older MSI's msiexec failed ($($p.ExitCode))" }
+            Get-ChildItem -Recurse -File $plugin | ForEach-Object { "older: $($_.FullName)" }
+        }
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"C:\msi\$Msi`"", '/qn', '/l*v', "`"$out\msi.log`"" -Wait -PassThru
         "msiexec exit $($p.ExitCode)"
         if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
         Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
-        Get-ChildItem -Recurse 'C:\ProgramData\obs-studio\plugins\chronotv' | ForEach-Object { $_.FullName }
+        Get-ChildItem -Recurse $plugin | ForEach-Object { $_.FullName }
+        # Where OBS 33.0 looks first: the DLL in the plugin's folder, beside
+        # `data`. Up to 0.2.0 it was in `bin\64bit`, which an upgrade removes
+        # with the version that installed it.
+        if (-not (Test-Path "$plugin\chronotv.dll")) { throw "the plugin isn't in its folder" }
+        if (Test-Path "$plugin\bin") { throw "the older layout's bin is still there" }
 
         # Until the clock passes, the plugin shows a modal warning as OBS
         # starts.

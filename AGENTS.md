@@ -22,9 +22,10 @@ stamps to line up streams from separate OBS machines.
   plugin's, as in `OBS CoolPlugin`, and allows `CoolPlugin for OBS` at its
   discretion, for any plugin, not only those on its forum. The suffix
   leaves room for a port to another program, such as vMix, alongside it.
-- **The winget package is `Regulad.ChronoTV.OBS`, and the MSI
-  `ChronoTV.OBS-<version>-x64.msi`,** to match it, without the product
-  name's `for`.
+- **The winget package is `Regulad.ChronoTV`, and the MSI
+  `ChronoTV-<version>-x64.msi`,** named by the brand alone, as Parker
+  decided (2026-12-09). In 0.2.0 they were `Regulad.ChronoTV.OBS` and
+  `ChronoTV.OBS-0.2.0-x64.msi`.
 - The MSI keeps OpenClockInject's upgrade code, so it replaces an
   installed OpenClockInject, whose folder, `plugins\openclockinject`, goes
   with it. The plugin's own Sentry database moves with its module name, to
@@ -45,30 +46,41 @@ stamps to line up streams from separate OBS machines.
   [Building](#building)), which the README states as a requirement: an
   x86-64 PC whose processor has AVX2. Arm64 is out of scope, as Parker
   decided (2026-12-05), and so is OBS's x64 build under emulation on an Arm
-  PC. OBS 31.0 has no Windows Arm64 build (the obs-deps its
-  `buildspec.json` pins exist for x64 and x86 only); 31.1.0, 32 and 33
-  have one. The template's macOS
-  and Ubuntu build files stay, so the template can still be updated from
-  upstream, but nothing is built or tested there.
-- **Minimum OBS: 31.0.0,** the first release with the two APIs the plugin
-  is built on (see [The hook](#the-hook)), and one build serves every OBS
-  from there on, as Parker decided (2026-12-05):
-  - The build pins 31.0.0 so that nothing newer creeps in. libobs refuses a
+  PC. OBS itself has had a Windows Arm64 build since 31.1.0. The template's
+  macOS and Ubuntu build files stay, so the template can still be updated
+  from upstream, but nothing is built or tested there.
+- **Minimum OBS: 33.0.0,** as Parker decided (2026-12-09): the first that
+  loads a plugin from where the MSI puts it, the DLL in the plugin's own
+  folder, beside `data`, in `C:\ProgramData\obs-studio\plugins\<name>`
+  (`PluginManager::loadPlugins` in OBS's
+  `frontend/plugin-manager/PluginModuleLoader_Windows.cpp`, from
+  `11a8445aa4`). One build serves every OBS from there on, as Parker decided
+  for the first minimum (2026-12-05):
+  - Up to 0.2.0 the minimum was 31.0.0, the first release with the two APIs
+    the plugin is built on (see [The hook](#the-hook)), and the DLL went in
+    `bin\64bit` under that folder, the only layout OBS 31 and 32 load. From
+    33.0, OBS loads a plugin there after the others
+    (`PluginManager::loadLegacyPlugins`), flags it as legacy, and says it
+    will load one "until at least OBS Studio 34.0," due around August 2027
+    (`obsproject.com/kb/legacy-plugin-locations` and
+    `/kb/legacy-plugin-developer-info`, both dated 2026-09-21).
+  - An upgrade leaves nothing in `bin\64bit`. The plugin's component has a
+    new GUID with its new place, so Windows Installer removes the old one's
+    file and folders with the version that installed them, as it did over
+    0.2.0's MSI (Windows Sandbox, 2026-12-09).
+  - The build pins 33.0.0 so that nothing newer creeps in. libobs refuses a
     plugin built against a newer major or minor version than its own, never
     an older one (`obs_open_module` in `libobs/obs-module.c`, since 32.0.0's
     `505b76e8a7`).
-  - Every function the plugin imported from `obs.dll` and
-    `obs-frontend-api.dll` was exported by OBS 32.0.1 and 33.0.3 (`dumpbin`,
-    2026-12-05). Those the status bar added, and the Qt functions it imports
-    (see [The status bar](#the-status-bar)), are exported by 32.0.1
-    (`dumpbin`, 2026-12-08); 33.0.3 wasn't at hand, and the release test
-    loads the plugin in the newest OBS. What it shares with them by layout
-    is unchanged through 33.0.3: `struct encoder_packet` and
-    `encoder_packet_time` (`libobs/obs-encoder.h`), and the frontend events'
-    numbers, since new events are appended (`420f9e5490`).
-  - Before a release, it's loaded and stamps a stream in OBS 31.0 and in
+  - What the plugin shares with OBS by layout was unchanged from 31.0.0
+    through 33.0.3: `struct encoder_packet` and `encoder_packet_time`
+    (`libobs/obs-encoder.h`), and the frontend events' numbers, since new
+    events are appended (`420f9e5490`).
+  - Before a release, it's loaded and stamps a stream in OBS 33.0.0 and in
     the newest OBS: `test/sandbox/run.ps1` installs the MSI in a fresh
     Windows Sandbox for each, streams over SRT, and reads every stamp back.
+    With `-From`, it installs an older release's MSI first, and fails
+    unless the upgrade leaves the plugin in its folder and no `bin` there.
 
 ## The bitstream contract
 
@@ -134,9 +146,9 @@ a breaking change (see [Versioning](#versioning)).
 - `os_gettime_ns()` is a monotonic clock (`QueryPerformanceCounter` on
   Windows, `CLOCK_MONOTONIC` elsewhere). The plugin converts it to UTC with
   its own pairing of `os_gettime_ns()` and
-  `GetSystemTimePreciseAsFileTime()` (`src/clock.c`), taken again for every
-  frame, so a step of the system clock reaches the next frame's stamp and
-  its status byte. libobs's `os_nstime_to_timespec()` takes its reading
+  `GetSystemTimePreciseAsFileTime()` (`clock.rs` in the plugin's crate),
+  taken again for every frame, so a step of the system clock reaches the
+  next frame's stamp and its status byte. libobs's `os_nstime_to_timespec()` takes its reading
   once per process (`libobs/util/platform.c`, `init_timespec_offset`), so
   it drifts from a disciplined system clock as the process runs, and isn't
   used.
@@ -156,17 +168,17 @@ a breaking change (see [Versioning](#versioning)).
   starts on a trigger, syncs and stops again, and polls once a week
   (`SpecialPollInterval` 604800 s; Microsoft Learn, "W32Time: Sync:
   `SpecialPollInterval` may be ignored on workgroup computers").
-- The check (`src/timesync.c`) passes a computer when something steers its
-  clock now, and, if that's `w32time`, the service starts with Windows, has
-  no start triggers, and polls at least every 1024 s
-  (`CHRONOTV_TIMESYNC_MAX_POLL_S`). A clock that another time client steers,
-  with `w32time` stopped, passes: that client's settings aren't ours to
-  judge.
+- The check (`crates/chronotv-timesync`) passes a computer when something
+  steers its clock now, and, if that's `w32time`, the service starts with
+  Windows, has no start triggers, and polls at least every 1024 s
+  (`MAX_POLL_S`). A clock that another time client steers, with `w32time`
+  stopped, passes: that client's settings aren't ours to judge.
   - "Steers" is `GetSystemTimeAdjustmentPrecise()` reporting time
-    adjustment enabled. `kernel32.dll` doesn't export it, so it's loaded at
-    run time from the API set `api-ms-win-core-sysinfo-l1-2-4`, where Windows
-    SDK 10.0.26100's `mincore.lib` imports it from. Linking `mincore.lib`
-    instead would bind every other `kernel32` import through API sets too.
+    adjustment enabled. `kernel32.dll` doesn't export it: both DLLs import it
+    from the API set `api-ms-win-core-sysinfo-l1-2-4`, as `windows-sys`
+    declares it (`dumpbin /imports`, 2026-12-09). The C loaded it from there
+    at run time: `mincore.lib`, which the Windows SDK has for it, would have
+    bound every other `kernel32` import through API sets too.
   - Group Policy's values (`HKLM\SOFTWARE\Policies\Microsoft\W32Time`)
     take precedence over the service's own, value by value.
   - Parker's machine, on regulad/dotfiles' settings, passes: steered,
@@ -193,8 +205,8 @@ a breaking change (see [Versioning](#versioning)).
     go by them (below). Windows Time publishes them only while it runs. PDH
     reads them by their English names, without elevation; adding the first
     counter in a process takes 200 to 500 ms, so the plugin checks on a
-    thread of its own, OBS's task queue (`util/task.h`), which it waits
-    for as it unloads, and the status bar keeps its counters open.
+    thread of its own (`timesync_warning.rs`), which it waits for as it
+    unloads, and the status bar keeps its counters open.
 <!-- LTeX: rules-=EN_UNPAIRED_QUOTES rules-=EN_COMPOUNDS_TIME_SERVER -->
 - Fixing it takes administrator rights, which only the installer has, so
   it's the installer's job, behind a checkbox. It applies Microsoft's
@@ -220,7 +232,7 @@ a breaking change (see [Versioning](#versioning)).
   changes nothing, and unticked where Group Policy keeps it from passing.
   Unticked on a computer that fails the check, the page shows a bold
   warning that Windows' defaults are too loose.
-- `src/msi-ca.c` does the work: `CheckClock` before the pages, then
+- `crates/chronotv-msi-ca` does the work: `CheckClock` before the pages, then
   `ApplyClock`, `ApplyServer` and `ResetClock` deferred, as SYSTEM, last before
   `InstallFinalize`. None fails the installation. `ApplyClock` restarts Windows
   Time after changing its settings, since Windows Time schedules its next
@@ -239,10 +251,10 @@ a breaking change (see [Versioning](#versioning)).
     doesn't exercise NTP.
 <!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
 - `ApplyClock` points Windows Time at Cloudflare's server,
-  `time.cloudflare.com,0x9` (`CHRONOTV_TIMESYNC_SERVER`), as Parker decided
-  (2026-12-08), where Windows Time takes the time from `NtpServer` alone
-  (`Type` `NTP`) and `NtpServer` names only public services, or nothing
-  (`chronotv_timesync_server_replaceable()`). An organization's server stays,
+  `time.cloudflare.com,0x9` (`SERVER` in the check's `peers.rs`), as Parker
+  decided (2026-12-08), where Windows Time takes the time from `NtpServer`
+  alone (`Type` `NTP`) and `NtpServer` names only public services, or nothing
+  (`server_replaceable()`). An organization's server stays,
   alone or among public ones, as Group Policy's settings do, and so do the
   domain hierarchy (`NT5DS`, `AllSync`) and `Type`. The Clock page says so.
   - Up to 0.1.3 it left `NtpServer` alone: on 2026-12-04, `time.windows.com`
@@ -267,15 +279,15 @@ a breaking change (see [Versioning](#versioning)).
     checkbox, `Use Cloudflare's time server` (`USECLOUDFLARE`), ticked by
     default. It shows wherever the clock passes, Windows Time keeps it,
     Group Policy doesn't set it, and `NtpServer` is replaceable but isn't
-    Cloudflare's alone (`chronotv_timesync_server_offered()`, by which
-    `CheckClock` sets `CLOUDFLAREOFFER`). `ApplyServer`, after `ApplyClock`, sets it
+    Cloudflare's alone (`server_offered()`, by which `CheckClock` sets
+    `CLOUDFLAREOFFER`). `ApplyServer`, after `ApplyClock`, sets it
     and restarts Windows Time, at install or upgrade (`NOT Installed`), not
     at repair, whose page doesn't offer it. It checks the offer again for
     itself, so a silent installation, which never runs `CheckClock`, takes
     the default too, as it does `FIXCLOCK`'s; `USECLOUDFLARE=""` opts out.
 - The plugin names where the time comes from, so that a computer
   on an organization's time server shows up as one when troubleshooting
-  (`chronotv_timesync_sources()`).
+  (`sources()`).
   <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
   Parker named the public services that count:
   - Microsoft, `time.windows.com`, Windows' default;
@@ -295,12 +307,12 @@ a breaking change (see [Versioning](#versioning)).
   another client steers with `w32time` stopped, the source is
   `third-party`, and not judged.
 - The OBS log shows `NtpServer` as it is. Diagnostics get it through
-  `chronotv_timesync_ntp_server_redacted()`, as Parker decided: a public
-  service's peer by name, and `other` in place of anything else, so that an
-  organization's server names and addresses stay on its computers. The
-  public names are rebuilt from what matched, lowercase and with their
-  flags reformatted, never copied, and only ASCII matches: `_wcsnicmp`
-  folds case by the current locale.
+  `ntp_server_redacted()`, as Parker decided: a public service's peer by
+  name, and `other` in place of anything else, so that an organization's
+  server names and addresses stay on its computers. The public names are
+  rebuilt from what matched, lowercase and with their flags reformatted,
+  never copied, and names are compared as ASCII, whatever the locale
+  (`eq_ignore_ascii_case`).
 - Uninstalling leaves the settings in place, unless the remove path's
   `Reset time settings (not recommended)` is checked. That runs Windows'
   own reset instead: `w32tm /unregister`, then `w32tm /register`.
@@ -308,8 +320,8 @@ a breaking change (see [Versioning](#versioning)).
 - The plugin only reads. When OBS has loaded
   (`OBS_FRONTEND_EVENT_FINISHED_LOADING`), it logs the state, and if the
   check fails it shows a dialog over OBS's window that says what the
-  computer needs (`chronotv_timesync_advice()`, `src/timesync-warning.c`), as
-  Parker asked (2026-12-06):
+  computer needs (`advice()`, and `timesync_warning.rs` in the plugin's
+  crate), as Parker asked (2026-12-06):
   - Windows Time's settings: the installer's Repair, or IT where Group
     Policy sets them;
   - Windows Time runs with the right settings, but hasn't synced yet: the
@@ -336,9 +348,9 @@ a breaking change (see [Versioning](#versioning)).
   organization's server isn't a problem in itself. It reads the clock
   again as each stream starts (`OBS_FRONTEND_EVENT_STREAMING_STARTING`),
   for the log and the diagnostics, without a dialog, as Parker decided
-  (2026-12-07). The waiting check queues itself again after each look,
-  rather than holding its thread, so a stream's reading never waits more
-  than a moment behind it.
+  (2026-12-07). While the check waits for Windows Time, its thread waits
+  for its next task no longer than those 10 s, so a stream's reading never
+  waits more than a moment behind it.
 <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
 ### The status bar
@@ -348,8 +360,8 @@ a breaking change (see [Versioning](#versioning)).
   Parker asked (2026-12-08): how far Windows Time reckons the clock is off
   (`Computed Time Offset`), plus or minus half of its last round trip to its
   time server (`NTP Roundtrip Delay`), as `1234.0us +/- 8.2ms`, with a `μ`
-  for the `u` and a plus-minus sign for the `+/-`
-  (`chronotv_timesync_figures()`). The offset is in microseconds, and half the
+  for the `u` and a plus-minus sign for the `+/-` (`figures()` in the
+  check's `status_bar.rs`). The offset is in microseconds, and half the
   round trip in milliseconds, the unit a round trip is measured in, as
   `ping` gives it, as Parker asked (2026-12-08); both were in microseconds
   at first. Half the round trip is as far as an uneven network path can
@@ -358,9 +370,9 @@ a breaking change (see [Versioning](#versioning)).
   "Time accuracy improvements for Windows Server 2016," Network
   considerations). No name goes before the figures, by Parker's format;
   their tooltip (`ClockStatus.Tooltip`) says what they are.
-- Its color is the reading's level (`chronotv_timesync_level()`), against a frame
-  of the video OBS renders, whose frame rate is read with each reading, as
-  Parker agreed (2026-12-08):
+- Its color is the reading's level (`level()`), against a frame of the video
+  OBS renders, whose frame rate is read with each reading, as Parker agreed
+  (2026-12-08):
   - green, when the offset plus half the round trip is under half a frame,
     so that two computers in the green agree within a frame;
   - yellow, under a frame;
@@ -398,18 +410,19 @@ a breaking change (see [Versioning](#versioning)).
   offset still settling from the pool's, and once settled, polling every
   64 s, `0.0us +/- 8.2ms`, green at 60 fps, just under half a frame's
   8.3 ms.
-- `src/clock-status.c` reads the clock every second (`PERIOD_MS`), on a
-  thread of its own rather than the check's task queue, which waits on
+- `clock_status.rs`, in the plugin's crate, reads the clock every second
+  (`PERIOD`), on a thread of its own rather than the check's, which waits on
   Windows Time for up to 10 s at a time while OBS starts. It keeps Windows
-  Time's counters open between readings (`chronotv_timesync_counters_open()`),
-  and opens them again whenever Windows Time has stopped or has none to
-  give: a reading took 1.09 ms with them open, against 343 ms for one that
-  opens them (`timesync-probe`, Parker's machine, 2026-12-08). Each reading
-  goes to OBS's UI thread through `obs_queue_task(OBS_TASK_UI)`.
+  Time's counters open between readings (`Counters::open()`), and opens them
+  again whenever Windows Time has stopped or has none to give: a reading
+  took 1.09 ms with them open, against 343 ms for one that opens them (the
+  C's probe, Parker's machine, 2026-12-08). Each reading goes to OBS's UI
+  thread through `obs_queue_task(OBS_TASK_UI)`.
 - `src/status-bar.cpp`, the plugin's only C++, puts a `QLabel` in the
-  status bar. OBS's frontend API has nothing for the status bar, so it goes
-  through Qt's own API on OBS's main window, which
-  `obs_frontend_get_main_window()` returns. OBS's own status widget, a
+  status bar, for `clock_status.rs`, which calls it through the declarations
+  `bindgen` reads from `src/status-bar.h`. OBS's frontend API has nothing
+  for the status bar, so it goes through Qt's own API on OBS's main window,
+  which `obs_frontend_get_main_window()` returns. OBS's own status widget, a
   `StatusBarWidget`, holds each of its labels in a `QFrame`, the FPS's last
   (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0, unchanged in 33.0.3), which
   the theme draws with a separator and padding (`StatusBarWidget > QFrame`
@@ -426,10 +439,11 @@ a breaking change (see [Versioning](#versioning)).
   still there: the thread is joined and the label deleted. Unloading stops
   it again, which does nothing by then. The label is held by a `QPointer`,
   so a reading queued before the stop finds no label, and does nothing.
-- The plugin is built against Qt 6.6.3, the `qt6` download that
-  `buildspec.json` pins, and runs on the Qt that OBS loads, 6.8.3 in OBS
-  32.0.1. Qt's minor releases keep binary compatibility with earlier ones in
-  their major version.
+- The plugin is built against Qt 6.11.1, the `qt6` download that
+  `buildspec.json` pins, which is the one OBS 33.0.0 pins for itself, and
+  runs on the Qt that OBS loads. Qt's minor releases keep binary
+  compatibility with earlier ones in their major version, so a later OBS's
+  Qt runs it too.
 <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
 ## The hook
@@ -463,7 +477,7 @@ a breaking change (see [Versioning](#versioning)).
   packet callback only logs such a stream, at its first frame, and leaves
   it unstamped.
 - A dialog asked for on OBS's UI thread is queued from a thread of
-  `src/dialog.c`'s own: OBS runs a UI task queued from the UI thread at
+  `dialog.rs`'s own: OBS runs a UI task queued from the UI thread at
   once (`ui_task_handler` in `UI/obs-app.cpp`, with `Qt::AutoConnection`),
   so the codec warning's modal loop held the stream back, as it was
   starting, until the dialog was dismissed (Windows Sandbox, 2026-12-07).
@@ -498,10 +512,10 @@ a breaking change (see [Versioning](#versioning)).
 
 ## The clock source
 
-- **ChronoTV Clock** (`chronotv_clock`, `src/clock-source.c`) is a source
-  that shows each frame's time as text, in UTC: the instant that frame's
-  stamp carries, as Parker asked (2026-12-08). Its format defaults to
-  `%Y-%m-%d %H:%M:%S.%3NZ` (`CHRONOTV_CLOCK_DEFAULT_FORMAT`), the `Z`
+- **ChronoTV Clock** (`chronotv_clock`, `clock_source.rs` in the plugin's
+  crate) is a source that shows each frame's time as text, in UTC: the
+  instant that frame's stamp carries, as Parker asked (2026-12-08). Its
+  format defaults to `%Y-%m-%d %H:%M:%S.%3NZ` (`DEFAULT_FORMAT`), the `Z`
   marking UTC, by Parker's choice.
 - **It's OBS's own Text (GDI+) without its text and file options,** as
   Parker chose (2026-12-08): obs-text's `text_gdiplus_v3`, as a private
@@ -525,7 +539,7 @@ a breaking change (see [Versioning](#versioning)).
   (`obs_add_tick_callback()`), which libobs runs before any source ticks
   (`tick_sources()` in `libobs/obs-video.c`), sets the child's text from
   `obs_get_video_frame_time()`, the frame's `cts` once it's encoded, through
-  the pairing of clocks that the stamps use (`chronotv_clock_offset()`, see
+  the pairing of clocks that the stamps use (`offset()` in `clock.rs`, see
   [What the time means](#what-the-time-means)), taken again for every frame.
   libobs defers a video source's update to its own tick, later in the same
   pass, so the child draws the text in that frame. The stamp's pairing is
@@ -544,12 +558,14 @@ a breaking change (see [Versioning](#versioning)).
   four warnings for each update, every frame for the clock (Parker's OBS,
   2026-12-08). .NET's `Font.FromHfont` on it says "Only TrueType fonts are
   supported. This is not a TrueType font."
-- **The format** (`src/clock-format.c`) doesn't use libobs, so it builds as
-  a static library, `chronotv-clock-format`, which the tests link too. It's
+- **The format** is a crate of its own, `crates/chronotv-clock-format`,
+  which doesn't use libobs, so its tests run without OBS. It's
   `strftime`'s, through the C runtime's `_wcsftime_l` in the `C` locale, so
   that names of days and months are English whatever Windows' locale, and
   GNU `date`'s `%N`, the second's nanoseconds, or `%<width>N`, truncated to
-  that width, as gnulib's `lib/strftime.c` does. The C runtime gives `%z`
+  that width, as gnulib's `lib/strftime.c` does. The directives stayed the C
+  runtime's in the port to Rust, rather than become a Rust library's own
+  reading of them, so that a format saved in a scene means what it did. The C runtime gives `%z`
   and `%Z` the local zone, so they're written out for UTC: `+0000`, with
   `%:z` `+00:00`, as GNU's, and `UTC`. So is `%s`, which the C runtime
   lacks. A directive the C runtime refuses reaches its invalid parameter
@@ -565,61 +581,79 @@ a breaking change (see [Versioning](#versioning)).
   `chronotv` project, the installer's custom actions to
   `chronotv-installer`, both from regulad/homelab's `tofu/sentry`,
   which stores no IP addresses. `PRIVACY.md` says what's sent, and a change
-  to what's sent changes it, with its effective date. `src/diagnostics.c`
-  is the only code that calls the SDK, apart from the contexts the custom
-  actions set.
+  to what's sent changes it, with its effective date.
+  `crates/chronotv-diagnostics` is the only code that calls the SDK, through
+  declarations that `bindgen` reads from its `sentry.h`: the plugin and the
+  custom actions call the crate.
 - **Only a release sends anything.** The DSNs are built in for a tag's build
   on GitHub (`GITHUB_REF_TYPE` is `tag`) and for a trial
-  (`-DCHRONOTV_DIAGNOSTICS=ON`), as in Warlock. Without them, link-time code
-  generation drops the SDK: the plugin was 128,512 bytes without and
-  220,672 with, and imported WinHTTP only with (2026-12-05). The release is
+  (`-DCHRONOTV_DIAGNOSTICS=ON`), as in Warlock (`CHRONOTV_DSNS`, which CMake
+  gives cargo). Any other build has an empty DSN, at which `start()` returns
+  before it calls the SDK. The SDK is linked in all the same: the plugin was
+  598,016 bytes without the DSNs, and imported WinHTTP (2026-12-09). The C,
+  whose link-time code generation dropped an SDK that nothing started, was
+  128,512 bytes without them and 220,672 with (2026-12-05). The release is
   `chronotv@<version>`, with `+<commit>` (12 characters) for any
   build but a tag's, and the environment `production` for a tag's build,
   `development` for any other.
 - **Nothing that identifies anyone:** a fixed user, `anonymous`, set before
   the session starts, so that sentry-native never sends the installation ID
-  it keeps in its database; module paths cut to file names (`before_send`);
-  Windows Time's server through `chronotv_timesync_ntp_server_redacted()`; and
+  it keeps in its database; module paths cut to file names (`before_send`,
+  in `scrub.rs`); Windows Time's server through `ntp_server_redacted()`; and
   `DO_NOT_TRACK`, which counts when set to anything but empty, `0` or
   `false`.
 - **Crashes only in ChronoTV's own code.** Each entry point (the
   packet callback, the frontend's events, the module's load and unload, the
-  clock source's callbacks, each custom action) runs its body under
-  `__try`/`__except (chronotv_diagnostics_crashed(...))`. The filter reports the
+  clock source's callbacks, each task on a thread of the plugin's own, each
+  custom action) runs its body under `guard()`. Its `__try` and `__except`
+  are C's, which Rust has no syntax for, so they're the crate's `shim.c`,
+  with a filter in Rust (`crashed()` in `guard.rs`). The filter reports the
   crash through `sentry_handle_exception()` and returns
   `EXCEPTION_CONTINUE_SEARCH`, so OBS's own crash handler still runs. It
   skips breakpoints, single steps, C++ exceptions and stack overflows. The
-  warnings' `MessageBoxW` (`src/dialog.c`) stays outside its guard: its
+  warnings' `MessageBoxW` (`dialog.rs`) stays outside its guard: its
   modal loop runs OBS's windows, whose crashes aren't ours, and so do the
   clock source's calls into the GDI+ source. A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
   `ChronoTV-installer` in the installer's temporary folder) and sent
   at the next start.
+<!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
+- **A panic stops at its entry point.** `guard()` catches it, since one
+  can't unwind into OBS's C or Windows Installer's, and returns the default
+  its caller gave, so that OBS carries on without what the entry point was
+  doing. It's logged, and reported as a handled error, with where it
+  happened (`report_panics()`). Sentry gets a panic's message only where
+  the code holds it whole. A formatted one may quote what the code was
+  working on, a time server's name or what someone typed into a clock
+  source, so it stays in the log (`reported()`).
+  <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 - **The SDK's in-process backend takes over the process** as it starts
   (`startup_inproc_backend` in
   `src/backends/sentry_backend_inproc.c`): the unhandled-exception filter,
   without ever calling the one it replaced, the error mode
   (`SEM_FAILCRITICALERRORS`), and the C runtime's SIGABRT handler. In OBS
   and in Windows Installer's custom-action server, those are the host's, so
-  `chronotv_diagnostics_start()` puts all three back right after `sentry_init()`,
+  `start()` puts all three back right after `sentry_init()`,
   with a stand-in filter in between so that there's never none, and SIGABRT
-  again around `sentry_close()`. `test/diagnostics.c` checks them. Updating
-  sentry-native means reading `startup_inproc_backend` again.
+  again around `sentry_close()`. The crate's `tests/end_to_end.rs` checks
+  them. Updating sentry-native means reading `startup_inproc_backend` again.
 - **Built twice,** as each DLL that links it is built (`_chronotv_sentry_native`
   in `CMakeLists.txt`, through `ExternalProject`): the plugin's with the C
   runtime's DLL and `/arch:AVX2`, the custom actions' with the runtime
-  linked in and without AVX2. Only the in-process backend and WinHTTP, so
-  none of sentry-native's own submodules. Its debug information goes in its
-  objects (`/Z7`), and from them into each DLL's PDB, which `build.yml`
-  uploads for a tag. `SENTRY_THREAD_STACK_GUARANTEE_AUTO_INIT` is off: the
-  threads that start it are OBS's and Windows Installer's.
+  linked in and without AVX2. CMake names the one each crate links
+  (`CHRONOTV_SENTRY_LIB_DIR`, which the crate's `build.rs` reads). Only the
+  in-process backend and WinHTTP, so none of sentry-native's own submodules.
+  Its debug information goes in its objects (`/Z7`), and from them into each
+  DLL's PDB, which `build.yml` uploads for a tag.
+  `SENTRY_THREAD_STACK_GUARANTEE_AUTO_INIT` is off: the threads that start it
+  are OBS's and Windows Installer's.
 - **What each sends:**
   - the plugin: a session for each run of OBS; a `stream` transaction
     (`obs.stream`) for each stream, with its counts (`finish_transaction()`
-    in `src/plugin-main.c`); its faults as errors, other trouble as
+    in `hook.rs`); its faults as errors, other trouble as
     breadcrumbs; the stream's encoder and codec as tags, from its first
     packet until it's unhooked, so that its errors name them; and the
-    clock's state as a context (`src/timesync-warning.c`), with what says
+    clock's state as a context (`timesync_warning.rs`), with what says
     why a clock fails (its problems, Windows Time's counters and the
     advice) as tags too, since Sentry keeps a transaction's tags but not
     its contexts (2026-12-06). Sentry merges the scope's tags into a
@@ -629,7 +663,7 @@ a breaking change (see [Versioning](#versioning)).
     transaction carried that reading, however long before (2026-12-07);
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
-    (`src/msi-ca.c`). `Finished` runs after `InstallFinalize`. With the full
+    (`crates/chronotv-msi-ca`). `Finished` runs after `InstallFinalize`. With the full
     UI, `Failed` and `Cancelled` run from their pages' Finish; without it,
     as the execute sequence's ending actions (`installer/src/main.rs`, as
     in Warlock). A failure is an error too, as in Warlock, but not a
@@ -689,35 +723,60 @@ a breaking change (see [Versioning](#versioning)).
 
 ## Where things are
 
-- `src/` is the plugin's code, in C, like libobs and the code it reuses,
-  but for `status-bar.cpp`, in C++ since Qt is.
-  `bitstream.c` (the SEI and where it goes) and `timestamp.c` (MISP time,
-  the status byte and the `time_code`) don't use libobs. They build as a
-  static library, `chronotv-bitstream`, which the plugin and the
-  tests link. Neither does the clock check, `timesync.c`, which builds as
-  `chronotv-timesync` for the plugin and the tests, nor do the
-  diagnostics, `diagnostics.c` (see [Diagnostics](#diagnostics)), which
-  build as `chronotv-diagnostics`, nor the clock source's format,
-  `clock-format.c`, which builds as `chronotv-clock-format`.
-  `clock-source.c` is the clock source (see
-  [The clock source](#the-clock-source)). `clock.c` pairs the clocks,
-  `timesync-warning.c` reports the check in OBS, `clock-status.c` reads
-  the clock for the status bar and `status-bar.cpp` shows it there (see
-  [The status bar](#the-status-bar)), `dialog.c` shows the plugin's
-  warnings over OBS's window, and `plugin-main.c` hooks the stream output.
-- `src/msi-ca.c` is the installer's custom actions, a DLL of their own,
-  `chronotv-msi-ca`. Windows Installer loads it as ChronoTV
-  is removed too, when the Visual C++ runtime may be gone, so it links the
-  C runtime in, and compiles `timesync.c` and `diagnostics.c` in with it,
-  with a build of sentry-native of its own.
-- `third_party/` holds the code built in from other projects, as
-  submodules: sentry-native.
+- **The plugin is Rust,** as Parker decided (2026-12-09): new code by his
+  rule for new low-level code, and the C ported with it, in one move,
+  calling libobs through FFI. It was C up to 0.2.0, like libobs. Four
+  things still aren't Rust: `status-bar.cpp`, since Qt is C++; the `__try`
+  and `__except` around each entry point (see [Diagnostics](#diagnostics)),
+  which Rust has no syntax for; `module.c`, since OBS's macros that declare
+  a module are C's; and sentry-native, another project's C.
+- `crates/` holds it, a crate for each part:
+  - `chronotv-core` is what the plugin writes, with no libobs and no Windows
+    in it, for the receivers to build on too: the SEI and where it goes
+    (`bitstream.rs`), and MISP time, the status byte and the `time_code`
+    (`timestamp.rs`);
+  - `chronotv-timesync` is the clock check, and what the status bar shows
+    of it (see [Keeping the clock accurate](#keeping-the-clock-accurate));
+  - `chronotv-clock-format` is the clock source's format;
+  - `chronotv-diagnostics` is the diagnostics (see
+    [Diagnostics](#diagnostics));
+  - `chronotv-obs-sys` declares libobs and OBS's frontend API, as `bindgen`
+    reads them from the headers of the OBS that `buildspec.json` pins, so
+    that every structure is laid out as that OBS lays it out. The crates
+    that declare OBS for Rust don't fit: `obs-sys` 0.3.0, of
+    `bennetthardwick/rust-obs-plugins`, was last released in 2022, before
+    OBS 31's packet callbacks, and has no frontend API; `libobs`, of
+    `libobs-rs`, ships declarations made from OBS 32's headers, for
+    programs that run libobs themselves (crates.io, 2026-12-09);
+  - `chronotv-plugin` is the plugin, a static library that CMake links into
+    `chronotv.dll`: `hook.rs` hooks the stream output and stamps its
+    packets, `clock.rs` pairs the clocks, `clock_source.rs` is the clock
+    source (see [The clock source](#the-clock-source)),
+    `timesync_warning.rs` reports the check in OBS, `clock_status.rs` reads
+    the clock for the status bar (see [The status bar](#the-status-bar)),
+    and `dialog.rs` shows the plugin's warnings over OBS's window;
+  - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
+    `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
+    too, when the Visual C++ runtime may be gone, so it links the C runtime
+    in, with a build of sentry-native of its own.
+- `src/` is the C and C++ that CMake links beside the plugin's crate, into
+  `chronotv.dll`: `module.c`, the module libobs loads, which calls the
+  crate's `chronotv_plugin_load()` and `chronotv_plugin_unload()`; the
+  template's `plugin-support.c.in`, which has the plugin's name and version
+  and `obs_log()`; and `status-bar.cpp`. The crate calls them through
+  declarations that `bindgen` reads from their headers (`shell.rs`).
+- `third_party/` holds other projects' code, as submodules: sentry-native,
+  which is built in, and Corrosion (`corrosion-rs/corrosion`, MIT, at
+  v0.6), which has cargo build the crates as targets of CMake's build, as
+  Parker approved (2026-12-09).
 - `installer/` builds the MSI: a Rust crate on `regulad/fe-msi-kit`, as
   Warlock's and Koala's installers are. Its module docs
   (`installer/src/main.rs`) say how to run it, what it installs where, and
-  what it requires; `installer/src/ui.rs` holds its pages. Its
-  `rustfmt.toml` and `deny.toml` stay beside its `Cargo.toml`, where
-  `cargo fmt` and `cargo deny` find them.
+  what it requires; `installer/src/ui.rs` holds its pages.
+- **The Rust is one Cargo workspace,** the root's `Cargo.toml`: the crates
+  in `crates/`, and the installer's builder in `installer/`. So one
+  `Cargo.lock`, one `rustfmt.toml` and one `deny.toml` hold for all of it,
+  and what Cargo builds goes in the root's `target/`, the MSI among it.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock and
   codec warnings, the status bar's words and tooltips, and the clock
   source's name and properties.
@@ -726,19 +785,27 @@ a breaking change (see [Versioning](#versioning)).
   theirs. The installer shows it on its Privacy page, installs it beside the
   plugin, and links it from winget's manifests as of the tag. A change to
   what's collected changes it in the same commit, with its effective date.
-- `test/` holds the tests. The ones CTest runs work without OBS. `unit.c`
-  checks what is written against fixed bytes, the clock check's verdicts,
-  the status bar's levels and figures, and the clock source's format.
-  `check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps them with
-  `stamp-file.c`, and reads every stamp back through FFmpeg's
-  `trace_headers`, with `read-stamps.ps1`, which the release test's
-  `sandbox/analyze.ps1` reads H.264 and HEVC stamps with too.
-  `timesync-probe.c` prints what the clock check reads on
-  the computer it runs on, and what the status bar would show there. `diagnostics.c` runs the diagnostics through
-  sentry-native with its own transport, which keeps what would be sent, and checks
-  that the host's handlers stay, that a crash is reported, and that nothing
-  identifying leaves; `CHRONOTV_SHOW_DIAGNOSTICS=1` prints what it kept.
-  `sandbox/` is the release test (see [Scope](#scope)), started by hand
+- **The tests are cargo's,** in the crates, and work without OBS. CTest runs
+  them (`test/CMakeLists.txt`), so that one command runs every test there
+  is.
+  - The crates' own check what is written against fixed bytes, the clock
+    check's verdicts, the status bar's levels and figures and the clock
+    source's format, and the installer's builder its tables and pages.
+  - `chronotv-diagnostics`'s `tests/end_to_end.rs` runs the diagnostics
+    through sentry-native with its own transport, which keeps what would be
+    sent, and checks that the host's handlers stay, that a crash and a
+    panic are reported, and that nothing identifying leaves;
+    `CHRONOTV_SHOW_DIAGNOSTICS=1` prints what it kept.
+  - `test/check-ffmpeg.ps1` encodes H.264 and HEVC with B-frames, stamps
+    them with `chronotv-stamp-file`, an example of `chronotv-core`, and
+    reads every stamp back through FFmpeg's `trace_headers`, with
+    `read-stamps.ps1`, which the release test's `sandbox/analyze.ps1` reads
+    H.264 and HEVC stamps with too.
+  - `chronotv-timesync-probe`, an example of the clock check's crate, prints
+    what the check reads on the computer it runs on, and what the status
+    bar would show there. CTest's `timesync-read` runs it, and the release
+    test takes it into its sandbox.
+- `test/sandbox/` is the release test (see [Scope](#scope)), started by hand
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
   OBS; `run.ps1` says how to run it and what it depends on.
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
@@ -753,8 +820,8 @@ a breaking change (see [Versioning](#versioning)).
   shows `obs-clock.png`, and pages elsewhere, such as the dl30rock post on
   regulad.net, use the rest. A change to what they show takes them again.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
-  `.gersemirc` and the stubs in `src/` come from `obsproject/obs-plugintemplate`
-  at `3e7d7ac`. Changes from it:
+  `.gersemirc` and `src/`'s `plugin-support.c.in` and `plugin-support.h`
+  come from `obsproject/obs-plugintemplate` at `3e7d7ac`. Changes from it:
   - `ENABLE_FRONTEND_API` is on, in `CMakeLists.txt` and
     `CMakePresets.json`, for `obs_frontend_get_streaming_output()`;
   - `ENABLE_QT` is on, in both, for the status bar, and Qt is `REQUIRED`
@@ -764,15 +831,18 @@ a breaking change (see [Versioning](#versioning)).
     where the template pins Visual Studio 2022 and SDK 10.0.22621. OBS's
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
-  - `CMakeLists.txt` compiles the plugin with `/arch:AVX2`, and adds the
-    `chronotv-bitstream`, `chronotv-timesync`, `chronotv-clock-format`
-    and `chronotv-diagnostics` libraries, the two builds of sentry-native,
-    the installer's custom actions (`chronotv-msi-ca`), and the
-    `ENABLE_TESTS` and `CHRONOTV_DIAGNOSTICS` options (see [Building](#building)
-    and [Diagnostics](#diagnostics));
-  - the placeholder license headers in `src/` are gone;
+  - `CMakeLists.txt` compiles the plugin's C and C++ with `/arch:AVX2`, and
+    adds the two builds of sentry-native, Corrosion and the two crates it
+    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS` option (see
+    [Building](#building) and [Diagnostics](#diagnostics));
+  - the template's `plugin-main.c` gave way to `module.c`, and the
+    placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
     as warnings (see [Building](#building));
+  - `cmake/windows/helpers.cmake` installs the plugin beside its `data`,
+    where the template puts it in `bin/64bit` under it (see
+    [Scope](#scope)). That's for `cmake --install`: the MSI takes its files
+    from the build's folder;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken:
     this project's own workflows and pre-commit replace them (see
     [Pipeline](#pipeline)).
@@ -782,11 +852,15 @@ a breaking change (see [Versioning](#versioning)).
   `CMakePresets.json` (CMake reads them there); `buildspec.json`
   (`cmake/common/bootstrap.cmake` reads it from the source root);
   `.clang-format` and `.gersemirc` (both formatters search upward from each
-  file, and they cover `src/` and `cmake/` alike);
+  file, and they cover `src/`, the crates' C and `cmake/` alike);
   `git-conventional-commits.yaml` (the hook requires it there);
-  `.gitmodules` (git reads it there); and `PRIVACY.md`, beside `LICENSE.md`
-  and `README.md`, where GitHub shows it and the installer and winget's
-  `PrivacyUrl` take it from.
+  `.gitmodules` (git reads it there); `Cargo.toml` and `Cargo.lock` (Cargo
+  finds a workspace by going up from each member's folder, and `crates/` and
+  `installer/` share only the root); `rustfmt.toml` (rustfmt searches upward
+  from each file, as the formatters above do); `deny.toml` (beside
+  `Cargo.toml`, where `cargo deny` looks for it, as it is in Koala and
+  Warlock); and `PRIVACY.md`, beside `LICENSE.md` and `README.md`, where
+  GitHub shows it and the installer and winget's `PrivacyUrl` take it from.
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`
@@ -798,33 +872,53 @@ a breaking change (see [Versioning](#versioning)).
 
 - `buildspec.json` pins what the Windows and macOS builds download: OBS's
   sources (from which libobs and `obs-frontend-api` are built), obs-deps and
-  Qt 6, which the plugin links for the status bar. JSON can't hold comments, so the provenance of its hashes is here:
-  - `obs-studio` 31.0.0: SHA-256 of GitHub's tag archives `31.0.0.zip`
-    (Windows) and `31.0.0.tar.gz` (macOS), downloaded 2026-12-03 and hashed
+  Qt 6, which the plugin links for the status bar. JSON can't hold comments,
+  so the provenance of its hashes is here:
+  - `obs-studio` 33.0.0: SHA-256 of GitHub's tag archives `33.0.0.zip`
+    (Windows) and `33.0.0.tar.gz` (macOS), downloaded 2026-12-09 and hashed
     with PowerShell 7's `Get-FileHash -Algorithm SHA256`. The tag points at
-    commit `0b2c85845e20f41c612cfe2583e380bd436b6b3c`.
-  - `prebuilt` and `qt6` 2024-09-12, with the Qt debug symbols: versions and
-    hashes copied by script from `buildspec.json` in `obsproject/obs-studio`
-    at tag 31.0.0. Its `macos-universal` key is the template's `macos`.
-- `git submodule update --init` first, for sentry-native, without
-  `--recursive`: its own submodules are for backends the build doesn't use.
+    commit `72e86655715d9a25d69ce446aa4dd44ba58e10d2`.
+  - `prebuilt` and `qt6` 2026-10-23, with the Qt debug symbols: versions and
+    hashes copied from `CMakePresets.json` in `obsproject/obs-studio` at tag
+    33.0.0, its `dependencies` preset, where OBS pins them now that it has
+    no `buildspec.json`. Its `macos-universal` key is the template's `macos`.
+  - The template pins OBS 31.1.1, and its bootstrap built 33.0.0's libobs
+    and `obs-frontend-api` as it is (2026-12-09).
+- `git submodule update --init` first, for sentry-native and Corrosion,
+  without `--recursive`: sentry-native's own submodules are for backends the
+  build doesn't use.
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
   builds libobs and `obs-frontend-api` from OBS's sources there.
+- **CMake's build has cargo build the crates,** through Corrosion
+  (`corrosion_import_crate` in `CMakeLists.txt`), in a folder of cargo's
+  under the build's, and puts `chronotv_plugin.lib` and
+  `chronotv_msi_ca.dll` beside the rest. So the build needs a Rust toolchain
+  (stable, 1.100.1 on Parker's machine) and libclang, which `bindgen` reads
+  OBS's and sentry-native's headers with, and found in `C:\Program
+  Files\LLVM` there. CMake tells the crates' build scripts where OBS's
+  headers and each build of sentry-native are (`CHRONOTV_OBS_INCLUDE`,
+  `CHRONOTV_SENTRY_LIB_DIR`). Cargo by hand, from the root and into
+  `target/`, takes them from where the `windows-x64` preset leaves them, so
+  CMake's build comes first.
 - OBS builds itself with warnings as errors
   (`cmake/common/compiler_common.cmake` in its sources), and compilers newer
   than its release warn in it: MSVC 14.52 (Visual Studio 18.12, on GitHub's
-  `windows-2025` image) gives C4244 at `libobs/obs-properties.c:1252` in OBS
-  31.0, where 14.50 (Visual Studio 18.5) gives nothing (2026-12-04). libobs
-  is built only to link against, so the bootstrap configures OBS with
+  `windows-2025` image) gave C4244 at `libobs/obs-properties.c:1252` in OBS
+  31.0, the release pinned up to 0.2.0, where 14.50 (Visual Studio 18.5)
+  gave nothing (2026-12-04). Whether either warns in 33.0.0 wasn't checked:
+  the bootstrap hides OBS's build output. libobs is built only to link
+  against, so the bootstrap configures OBS with
   `CMAKE_COMPILE_WARNING_AS_ERROR` off (`_setup_obs_studio` in
   `cmake/common/buildspec_common.cmake`). The plugin's own warnings stay
   errors in the `windows-ci-x64` preset.
-- Tests: configure with `-DENABLE_TESTS=ON` (off by default), build, then
-  `ctest --test-dir build_x64 -C RelWithDebInfo`. The FFmpeg check needs
+- Tests, after the build: `ctest --test-dir build_x64 -C RelWithDebInfo`,
+  which runs `cargo test --workspace` and the rest (see
+  [Where things are](#where-things-are)). The FFmpeg check needs
   PowerShell 7, and FFmpeg with libx264 and libx265 on `PATH`; without
   FFmpeg, CTest reports it as skipped.
-- The plugin is compiled for x86-64-v3, with `/arch:AVX2`. MSVC has no
+- The plugin is compiled for x86-64-v3: its Rust with
+  `-Ctarget-cpu=x86-64-v3`, and its C and C++ with `/arch:AVX2`. MSVC has no
   switch named for x86-64-v3, and `/arch:AVX2` is its nearest level: AVX2
   and FMA, and BMI where the compiler chooses (Microsoft's `/arch (x64)`
   reference). Not every CPU that Windows 11 supports has AVX2: some Intel
@@ -838,18 +932,14 @@ a breaking change (see [Versioning](#versioning)).
   "Adjust emulation settings on Arm"). So they also ask `IsWow64Process2`
   for the PC's own, and the MSI refuses anything but x86-64 (see
   [Scope](#scope)), with only that reason on an Arm PC. Arm hardware wasn't
-  at hand to try it on. They're compiled without `/arch:AVX2`, so that they
-  run on such a CPU too. In
-  their linked DLL, only the static C runtime's `memcpy`, `memset`,
-  `log10` and string functions have AVX code, which they pick only after
-  checking the CPU themselves (`dumpbin /disasm`, 2026-12-04; the objects
-  hold no machine code, since the build generates code at link time). A
-  plugin copied into OBS by hand isn't checked.
-- The MSI, after the CMake build: `cargo run --manifest-path
-  installer/Cargo.toml`, which writes
-  `installer/target/msi/ChronoTV.OBS-<version>-x64.msi`.
-  `cargo test --manifest-path installer/Cargo.toml` checks its tables and
-  pages.
+  at hand to try it on. They're compiled without either flag, so that they
+  run on such a CPU too. In their DLL, only the static C runtime's `log10`,
+  `memcpy`, `memset`, `wcslen`, `wcsnlen` and `strnlen` have AVX code, which
+  they pick only after checking the CPU themselves (`dumpbin /disasm`,
+  2026-12-09). A plugin copied into OBS by hand isn't checked.
+- The MSI, after the CMake build: `cargo run -p chronotv-msi`, which writes
+  `target/msi/ChronoTV-<version>-x64.msi`. `cargo test -p chronotv-msi`
+  checks its tables and pages.
 - The plugin links the Visual C++ runtime's DLL, so the MSI requires the
   runtime of the toolset that built it, 14.50 for Visual Studio 2026, and
   refuses to install without it, saying what to install. An operator's PC
@@ -867,16 +957,21 @@ a breaking change (see [Versioning](#versioning)).
 - Formatters, at the versions OBS's own tooling requires: clang-format
   19.1.1 exactly (`build-aux/.run-format.zsh` in the template refuses any
   other) and gersemi 0.21.0 (what `obsproject/homebrew-tools` installs).
-  The installer's Rust goes through `cargo fmt`, `cargo clippy` and
-  `cargo deny`, as Koala's and Warlock's does.
+  The Rust goes through `cargo fmt`, `cargo clippy` and `cargo deny`, as
+  Koala's and Warlock's does. Clippy builds the workspace's build scripts,
+  which read what CMake's configure and build leave: OBS's headers in
+  `.deps`, which libobs's bindings are generated from, and sentry-native's
+  library.
 
 ## Pipeline
 
 - `.github/workflows/check.yml` checks every pull request and every push to
-  `master`: the hooks over the whole tree, the `windows-ci-x64` preset's
-  build with the tests, the FFmpeg check among them, and the installer's
-  tests and package. LTeX+ is skipped (`SKIP=ltex-plus`): CI doesn't have
-  the settings it runs with.
+  `master`: the hooks over the whole tree, but for Clippy; the
+  `windows-ci-x64` preset's build, in which cargo builds the crates; the
+  tests, through CTest, the FFmpeg check among them; Clippy, which needs
+  that build (see [Building](#building)); and the installer's package.
+  LTeX+ and Codebook are skipped (`SKIP=ltex-plus,codebook`): CI doesn't
+  have the settings they run with.
 - `.github/workflows/build.yml` builds, signs and packages, as Warlock's and
   Koala's `build.yml` do. Releases sign everything: Azure Artifact Signing
   signs every binary built here, the plugin DLL and the installer's
@@ -890,7 +985,7 @@ a breaking change (see [Versioning](#versioning)).
     A `v*` tag signs from `release` and publishes a GitHub release with the
     MSI and winget's manifests, the annotated tag's message as its notes.
     The tag names `buildspec.json`'s version: `v0.1.0` for
-    `ChronoTV.OBS-0.1.0-x64.msi`.
+    `ChronoTV-0.1.0-x64.msi`.
   - Submitting the manifests to winget, as regubot, with Komac, is the
     `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
     until #1 brings it to `master`.
@@ -910,9 +1005,9 @@ a breaking change (see [Versioning](#versioning)).
   OBS and builds libobs and `obs-frontend-api` again on every fresh
   configure. Restoring it and configuring took 53 to 54 seconds, against 67
   to 98 without it (six runs, 2026-12-04).
-- `.github/dependabot.yml` updates the installer's crates, the actions, the
-  hooks and sentry-native (see [Diagnostics](#diagnostics)) weekly, after
-  two weeks, as Koala's and Warlock's does. What `buildspec.json` pins and
+- `.github/dependabot.yml` updates the workspace's crates, the actions, the
+  hooks, sentry-native (see [Diagnostics](#diagnostics)) and Corrosion
+  weekly, after two weeks, as Koala's and Warlock's does. What `buildspec.json` pins and
   the tools the workflows download by hash are moved by hand, and so are
   clang-format and gersemi, which follow OBS's tooling.
 
@@ -926,7 +1021,8 @@ version.
 ## Commits
 
 Conventional commits: `<type>(<scope>): <summary>`. The scope is the area
-changed: `sei`, `plugin`, `installer` (`installer/` and `src/msi-ca.c`),
+changed: `sei`, `plugin`, `installer` (`installer/` and
+`crates/chronotv-msi-ca`),
 `test`, `cmake`, `buildspec`, `pre-commit`, `github` for `.github/`,
 `agents` for this file, or `readme`. The types are
 `git-conventional-commits.yaml`'s, which has no `ci`: a change to the
@@ -935,5 +1031,5 @@ pipeline is `build`.
 ## License
 
 AGPL-3.0-or-later. OBS is GPL-2.0-or-later, so the plugin can link it. The
-template's stubs in `src/` are GPL-2.0-or-later too; its `cmake/` files
+template's files in `src/` are GPL-2.0-or-later too; its `cmake/` files
 build the plugin and aren't part of it.

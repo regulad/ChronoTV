@@ -1,10 +1,10 @@
 # Checks every pull request, Dependabot's among them, and every push to
 # master, as Koala's and Warlock's check.yml do: the pre-commit hooks a
-# commit runs (.pre-commit-config.yaml), over the whole tree; the plugin's
-# tests (test/), the FFmpeg check among them; and the installer's builder,
-# its tests, and that it packages what CMake built. Among the hooks,
-# cargo-deny holds the builder's dependencies to the license zone
-# (installer/deny.toml).
+# commit runs (.pre-commit-config.yaml), over the whole tree; the build; the
+# tests, which are the Rust workspace's (Cargo.toml), the installer's
+# builder's among them, and the FFmpeg check (test/); and that the builder
+# packages what CMake built. Among the hooks, cargo-deny holds the
+# workspace's dependencies to the license zone (deny.toml).
 #
 # windows-2025 is the image with Visual Studio 2026, which the windows-x64
 # preset's generator names (CMakePresets.json; actions/runner-images'
@@ -48,8 +48,8 @@ jobs:
       FFMPEG_BUILD: ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
       FFMPEG_SHA256: 65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
     steps:
-      # With sentry-native (third_party/), not its own submodules, which its
-      # in-process backend doesn't use.
+      # With sentry-native and Corrosion (third_party/), not sentry-native's
+      # own submodules, which its in-process backend doesn't use.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -92,14 +92,13 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup component add rustfmt clippy
-      # Cargo's downloads and the installer's dependencies' object files
+      # Cargo's downloads and the workspace's dependencies' object files
       # (Swatinem/rust-cache), under one key for this workflow and build.yml
-      # (`shared-key`). The builder's own crate isn't cached: a checkout
-      # makes its files newer than any cached build, so Cargo rebuilds it
-      # anyway, as Koala and Warlock found.
+      # (`shared-key`). The workspace's own crates aren't cached: a checkout
+      # makes their files newer than any cached build, so Cargo rebuilds
+      # them anyway, as Koala and Warlock found.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: installer -> target
           shared-key: chronotv
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Tools
@@ -136,11 +135,11 @@ jobs:
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: pre-commit
         run: python -m pip install "pre-commit==$env:PRE_COMMIT_VERSION"
-      # LTeX+ runs with the settings regulad/dotfiles installs, which CI
-      # doesn't have.
+      # LTeX+ and Codebook run with the settings regulad/dotfiles installs,
+      # which CI doesn't have. Clippy waits for the build (below).
       - name: Hooks
         env:
-          SKIP: ltex-plus
+          SKIP: ltex-plus,codebook,cargo-clippy
         run: python -m pre_commit run --all-files --show-diff-on-failure
       - name: Save pre-commit
         if: github.ref == 'refs/heads/master' && steps.pre-commit.outputs.cache-hit != 'true'
@@ -151,19 +150,26 @@ jobs:
             ~\AppData\Local\pip\Cache
           key: ${{ steps.pre-commit.outputs.cache-primary-key }}
       - name: Configure
-        run: cmake --preset windows-ci-x64 -DENABLE_TESTS=ON
+        run: cmake --preset windows-ci-x64
       - name: Save .deps
         if: github.ref == 'refs/heads/master' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .deps
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      # Cargo builds the plugin's and the custom actions' Rust as this runs
+      # (CMakeLists.txt).
       - name: Build
         run: cmake --build --preset windows-ci-x64
+      # Cargo's, the whole workspace's, and the FFmpeg check
+      # (test/CMakeLists.txt). The workspace's build scripts read what
+      # configure and the build have left: OBS's headers in .deps, for the
+      # bindings, and sentry-native's library (AGENTS.md, "Building").
       - name: Tests
         run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
-      - name: Installer tests
-        run: cargo test --locked --manifest-path installer/Cargo.toml
+      # The hook left out above, which needs the same.
+      - name: Clippy
+        run: python -m pre_commit run cargo-clippy --all-files
       # From what CMake built, as build.yml packages it, but unsigned.
       - name: Package
-        run: cargo run --locked --manifest-path installer/Cargo.toml
+        run: cargo run --locked -p chronotv-msi

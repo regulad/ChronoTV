@@ -1,8 +1,8 @@
 # Builds ChronoTV, signs it with Azure Artifact Signing and packages
 # it, as Koala's and Warlock's build.yml do:
-# ChronoTV.OBS-<version>-x64.msi, signed, with the plugin inside signed
-# too, and the custom actions' DLL (src/msi-ca.c), which Windows Installer
-# runs from the package.
+# ChronoTV-<version>-x64.msi, signed, with the plugin inside signed
+# too, and the custom actions' DLL (crates/chronotv-msi-ca), which Windows
+# Installer runs from the package.
 #
 # Building and signing are separate jobs. Only the signing jobs can reach
 # the signing account (the `id-token` permission, an environment's
@@ -51,11 +51,18 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
-      # With sentry-native, as in check.yml.
+      # With sentry-native and Corrosion, as in check.yml.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           persist-credentials: false
+      # CMake's build has cargo build the Rust, the plugin's and the custom
+      # actions' (CMakeLists.txt), in a folder of its own under build_x64,
+      # which no cache holds: Check's is of the workspace's target/.
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
       # Check's .deps, as master's last run saved it (check.yml, whose key
       # this is): libobs and obs-frontend-api, which the plugin links
       # against but which aren't shipped, and what they're built from.
@@ -72,20 +79,21 @@ jobs:
           name: unsigned-binaries
           path: |
             build_x64/RelWithDebInfo/chronotv.dll
-            build_x64/RelWithDebInfo/chronotv-msi-ca.dll
+            build_x64/RelWithDebInfo/chronotv_msi_ca.dll
           if-no-files-found: error
           retention-days: 1
       # Each DLL with its PDB, which holds sentry-native's debug information
       # too (/Z7, CMakeLists.txt). Signing changes neither's identifiers, so
-      # these match the release.
+      # these match the release. The custom actions' are named as cargo names
+      # the library of chronotv-msi-ca.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debug-files
           path: |
             build_x64/RelWithDebInfo/chronotv.dll
             build_x64/RelWithDebInfo/chronotv.pdb
-            build_x64/RelWithDebInfo/chronotv-msi-ca.dll
-            build_x64/RelWithDebInfo/chronotv-msi-ca.pdb
+            build_x64/RelWithDebInfo/chronotv_msi_ca.dll
+            build_x64/RelWithDebInfo/chronotv_msi_ca.pdb
           if-no-files-found: error
           retention-days: 1
 
@@ -124,7 +132,7 @@ jobs:
             "$cli" debug-files upload -o regulad -p "$project" --wait "${@/#/debug-files/}"
           }
           upload chronotv chronotv.dll chronotv.pdb
-          upload chronotv-installer chronotv-msi-ca.dll chronotv-msi-ca.pdb
+          upload chronotv-installer chronotv_msi_ca.dll chronotv_msi_ca.pdb
 
   sign-binaries:
     name: Sign the binaries
@@ -195,11 +203,11 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
-      # Check's Cargo cache (check.yml): the builder builds in the dev
-      # profile, as Check's tests do, so it takes their object files.
+      # Check's Cargo cache (check.yml), the workspace's: the builder builds
+      # in the dev profile, as Check's tests do, so it takes their object
+      # files. Of the workspace, only the builder is built here.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: installer -> target
           shared-key: chronotv
           save-if: false
       # Where the builder takes them from: the windows-x64 preset's folder
@@ -209,11 +217,11 @@ jobs:
           name: signed-binaries
           path: build_x64/RelWithDebInfo
       - name: Package
-        run: cargo run --locked --manifest-path installer/Cargo.toml
+        run: cargo run --locked -p chronotv-msi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-package
-          path: installer/target/msi/*.msi
+          path: target/msi/*.msi
           if-no-files-found: error
           retention-days: 1
 
@@ -297,7 +305,6 @@ jobs:
       # Check's Cargo cache, as in "Package".
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: installer -> target
           shared-key: chronotv
           save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -305,21 +312,21 @@ jobs:
           name: package
           path: package
       # The tag names the version the package carries: v0.1.0 for
-      # ChronoTV.OBS-0.1.0-x64.msi. The installer URL is where the
-      # release step puts it.
+      # ChronoTV-0.1.0-x64.msi. The installer URL is where the release
+      # step puts it.
       - name: Write the manifests
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
           DOWNLOADS: ${{ github.server_url }}/${{ github.repository }}/releases/download
         run: |
-          $name = "ChronoTV.OBS-$($env:TAG.Substring(1))-x64.msi"
+          $name = "ChronoTV-$($env:TAG.Substring(1))-x64.msi"
           if (-not (Test-Path "package/$name")) {
             "The tag $env:TAG wants package/$name, which isn't there: does buildspec.json's version match the tag?"
             Get-ChildItem package
             exit 1
           }
-          cargo run --locked --manifest-path installer/Cargo.toml -- winget "package/$name" --installer-url "$env:DOWNLOADS/$env:TAG/$name" --out manifests
+          cargo run --locked -p chronotv-msi -- winget "package/$name" --installer-url "$env:DOWNLOADS/$env:TAG/$name" --out manifests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manifests

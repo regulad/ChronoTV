@@ -1,0 +1,31 @@
+[package]
+name = "chronotv-msi-ca"
+description = "The custom actions ChronoTV's MSI runs from a DLL: the processor's and the clock's checks, Windows Time's settings, and the installer's diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+# Loaded by Windows Installer from the package's Binary table. The C runtime
+# linked in and no AVX2 (AGENTS.md, "Building") are CMake's flags to pass, not
+# this crate's.
+crate-type = ["cdylib"]
+
+[dependencies]
+chronotv-diagnostics.workspace = true
+chronotv-timesync.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

@@ -1,11 +1,12 @@
 # Dependabot keeps ChronoTV's dependencies current, weekly, as
 # Koala's and Warlock's does:
-#   * the installer's crates (installer/Cargo.toml, Cargo.lock);
+#   * the Rust crates, the plugin's, the custom actions' and the installer's
+#     builder's, in one workspace (Cargo.toml, Cargo.lock);
 #   * the GitHub Actions in .github/workflows/;
 #   * the pre-commit hooks' revisions (.pre-commit-config.yaml);
-#   * sentry-native, the submodule in third_party/ (below).
+#   * sentry-native and Corrosion, the submodules in third_party/ (below).
 #
-# Not what buildspec.json pins: OBS 31.0.0 is the minimum the plugin
+# Not what buildspec.json pins: OBS 33.0.0 is the minimum the plugin
 # supports, and obs-deps and Qt are the ones that release pins (AGENTS.md,
 # "Building"). Nor the formatters, which follow OBS's tooling (below), or
 # the tools the workflows download by their SHA-256 (cargo-deny and FFmpeg
@@ -22,7 +23,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /installer
+    directory: /
     schedule:
       interval: weekly
       day: monday
@@ -76,10 +77,12 @@ updates:
 
   # A submodule moves to the newest SemVer tag on its branch, if one is newer
   # than its commit (dependabot/dependabot-core#13052, deployed 2026-02-17):
-  # here sentry-native's master, where its releases are tagged, and not its
-  # 1.0 betas, which are on another branch (2026-12-05). An update needs the
-  # reading AGENTS.md's "Diagnostics" asks for; test/diagnostics.c checks
-  # that the host's handlers stay.
+  # - sentry-native's master, where its releases are tagged, and not its 1.0
+  #   betas, which are on another branch (2026-12-05). An update needs the
+  #   reading AGENTS.md's "Diagnostics" asks for; the diagnostics' tests
+  #   (crates/chronotv-diagnostics/tests) check that the host's handlers
+  #   stay.
+  # - Corrosion's master, where its releases are tagged too (2026-12-09).
   - package-ecosystem: gitsubmodule
     directory: /
     schedule:

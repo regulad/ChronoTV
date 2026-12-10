@@ -6,17 +6,19 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
 # The MSI and the clock probe the sandbox takes: -Msi, or the newest from
-# `cargo run --manifest-path installer/Cargo.toml`, and the probe from a build
-# configured with -DENABLE_TESTS=ON. Returns both as full paths.
-function Resolve-Kit([string] $Msi, [string] $BuildDir) {
-    if (-not $BuildDir) { $BuildDir = Join-Path $repo 'build_x64' }
+# `cargo run -p chronotv-msi`, and the probe, an example of the clock check's
+# crate, which cargo builds here, as CTest's timesync-read does. Returns both
+# as full paths.
+function Resolve-Kit([string] $Msi) {
     if (-not $Msi) {
-        $Msi = (Get-ChildItem (Join-Path $repo 'installer\target\msi') -Filter 'ChronoTV.OBS-*-x64.msi' |
+        $Msi = (Get-ChildItem (Join-Path $repo 'target\msi') -Filter 'ChronoTV-*-x64.msi' |
             Sort-Object LastWriteTime | Select-Object -Last 1).FullName
     }
     if (-not $Msi -or -not (Test-Path $Msi)) { throw 'No MSI: build it, or name one with -Msi.' }
-    $probe = Join-Path $BuildDir 'test\RelWithDebInfo\chronotv-timesync-probe.exe'
-    if (-not (Test-Path $probe)) { throw "No clock probe at $probe`: build with -DENABLE_TESTS=ON." }
+    $name = 'chronotv-timesync-probe'
+    cargo build --locked --manifest-path (Join-Path $repo 'Cargo.toml') --package chronotv-timesync --example $name | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The clock probe failed to build.' }
+    $probe = Join-Path $repo "target\debug\examples\$name.exe"
     Get-Command wsb -CommandType Application | Out-Null
     [pscustomobject]@{ Msi = (Resolve-Path $Msi).Path; Probe = $probe }
 }
@@ -52,7 +54,8 @@ function Save-Runtime([string] $dl) {
 function Save-Obs([string] $version, [string] $dl) {
     $api = 'https://api.github.com/repos/obsproject/obs-studio/releases/'
     $release = Invoke-RestMethod ($version -eq 'latest' ? "${api}latest" : "${api}tags/$version")
-    # OBS 31.0.0 names it -Windows-Installer.exe, 33.0.3 -Windows-x64-Installer.exe.
+    # OBS 33.0.0 names it -Windows-x64-Installer.exe; up to 31.0, it was
+    # -Windows-Installer.exe.
     $asset = $release.assets | Where-Object name -Match '^OBS-Studio-[\d.]+-Windows(-x64)?-Installer\.exe$' | Select-Object -First 1
     if (-not $asset) { throw "OBS $($release.tag_name) has no x64 installer." }
     Save-Signed $asset.browser_download_url (Join-Path $dl $asset.name) 'OBS Project, LLC' ("$($asset.digest)" -replace '^sha256:', '')
@@ -68,7 +71,8 @@ function Wait-File([string] $path, [int] $minutes) {
 # A fresh sandbox with this folder at C:\kit, $Dl's downloads at C:\dl, the
 # MSI's folder at C:\msi, the probe's at C:\probe, FFmpeg's at C:\ffmpeg if
 # given, and $Out at C:\out, the only one it can write to. setup.ps1 runs in
-# it as SYSTEM, with -Interactive if given; then its user signs in, for a
+# it as SYSTEM, with -Interactive if given, and with -From, the name in $Dl
+# of an older MSI to upgrade from, if given; then its user signs in, for a
 # script that runs as them. Returns its ID; if setup fails, stops it and
 # throws.
 function Start-ChronoTVSandbox {
@@ -78,6 +82,7 @@ function Start-ChronoTVSandbox {
         [Parameter(Mandatory)] [string] $Dl,
         [Parameter(Mandatory)] [string] $Out,
         [string] $FFmpeg,
+        [string] $From,
         [switch] $Interactive
     )
     $map = [Collections.Generic.List[object]]::new()
@@ -95,11 +100,11 @@ function Start-ChronoTVSandbox {
 
     $id = (wsb start --config $xml --raw | ConvertFrom-Json).Id
     try {
-        $setup = "C:\kit\setup.ps1 -Obs $($Installer.File) -Msi $(Split-Path $Kit.Msi -Leaf)$($Interactive ? ' -Interactive' : '')"
+        $setup = "C:\kit\setup.ps1 -Obs $($Installer.File) -Msi $(Split-Path $Kit.Msi -Leaf)$($From ? " -From $From" : '')$($Interactive ? ' -Interactive' : '')"
         wsb exec --id $id -r System -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup" | Out-Null
         if (-not (Wait-File "$Out\setup.done" 12)) { throw 'Setup never finished.' }
         Get-Content "$Out\setup.txt" |
-            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec) |CheckProcessor|diagnostics$|problems:|clock passed|setup finished|FAILED' |
+            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec|older msiexec) |CheckProcessor|diagnostics$|problems:|plugins\\chronotv\\|clock passed|setup finished|FAILED' |
             Out-Host
         if (Select-String -Path "$Out\setup.txt" -Pattern '^FAILED' -Quiet) { throw 'Setup failed.' }
 

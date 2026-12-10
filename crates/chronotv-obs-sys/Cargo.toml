@@ -1,0 +1,17 @@
+[package]
+name = "chronotv-obs-sys"
+description = "What ChronoTV calls of libobs and OBS's frontend API, declared from the headers of the OBS its build pins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+# Nothing here links OBS: the plugin's DLL does, in CMakeLists.txt. So a test
+# of this crate would find none of what it declares.
+test = false
+doctest = false
+
+[build-dependencies]
+bindgen.workspace = true

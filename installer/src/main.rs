@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! chronotv-msi: builds ChronoTV's Windows Installer package,
-//! for winget as `Regulad.ChronoTV.OBS`, as Warlock's and Koala's are
+//! for winget as `Regulad.ChronoTV`, as Warlock's and Koala's are
 //! built: with Windows' own tools only, the Windows Installer API (`msi.dll`)
 //! writing the database and `makecab` packing the files, through
 //! `fe-msi-kit`.
 //!
 //! ```text
 //! cmake --preset windows-x64 && cmake --build --preset windows-x64
-//! cargo run --manifest-path installer/Cargo.toml [-- --build-dir DIR] [--config NAME] [--out PATH]
-//! cargo run --manifest-path installer/Cargo.toml -- winget MSI --installer-url URL [--out DIR]
+//! cargo run -p chronotv-msi [-- --build-dir DIR] [--config NAME] [--out PATH]
+//! cargo run -p chronotv-msi -- winget MSI --installer-url URL [--out DIR]
 //! ```
 //!
 //! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
-//! `installer/target/msi/ChronoTV.OBS-<version>-x64.msi`, the version the
+//! `target/msi/ChronoTV-<version>-x64.msi`, the version the
 //! plugin's own (`buildspec.json`, which CMake writes into the DLL). It
 //! installs, for every user of the computer, into
 //! `C:\ProgramData\obs-studio\plugins\chronotv`, where OBS loads
-//! plugins from for all its users, in the layout OBS reads there and the
-//! plugin template installs (`bin\64bit`, `data`):
+//! plugins from for all its users, in the layout OBS 33.0 reads there first
+//! (`PluginManager::loadPlugins` in its
+//! `frontend/plugin-manager/PluginModuleLoader_Windows.cpp`): the DLL in the
+//! plugin's folder, beside `data`.
 //! - `chronotv.dll`, the plugin, and its text (`data\locale`);
 //! - the license, `LICENSE.md`;
 //! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
@@ -25,10 +27,11 @@
 //! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written from
 //!   `third_party/sentry-native` as it packages ([`notices`]).
 //!
-//! OBS 33.0 added a layout with the DLL beside `data` (`11a8445aa4`), and
-//! calls this one legacy, but still loads it
-//! (`PluginManager::loadLegacyPlugins`). OBS 31 and 32 load only this one,
-//! so it stays until OBS stops loading it.
+//! Up to 0.2.0 the DLL went in `bin\64bit` under that folder, the only
+//! layout OBS 31 and 32 load, which OBS 33.0 calls legacy and loads second
+//! (`PluginManager::loadLegacyPlugins`). An upgrade removes that copy with
+//! the version that installed it, since the plugin's component is a new one
+//! ([`COMPONENT_PLUGIN`]).
 //!
 //! It installs only where the plugin can run, and says what's missing
 //! otherwise:
@@ -46,7 +49,7 @@
 //! version replaces itself; an older one won't install over a newer one.
 //!
 //! **The clock** (AGENTS.md, "Keeping the clock accurate"): the custom
-//! actions' DLL (`src/msi-ca.c`, which CMake builds) checks the clock before
+//! actions' DLL (`crates/chronotv-msi-ca`, which CMake builds) checks the clock before
 //! the pages, and, with "Keep this computer's clock accurate" ticked, as it
 //! is by default, makes Windows Time keep it accurate at install and repair,
 //! unless it passes the check already or Group Policy manages it. Silent
@@ -82,11 +85,14 @@ use fe_msi_kit::{
 //   for good. A new file that isn't one of these goes in a new component
 //   with a new GUID, generated the same way and noted here. All five were
 //   generated again on 2026-12-08, when the rename moved every key file from
-//   `plugins\openclockinject` to `plugins\chronotv`.
+//   `plugins\openclockinject` to `plugins\chronotv`, and the plugin's once
+//   more on 2026-12-09, when its key file moved out of `bin\64bit`.
 // The product code and package code are new for every build (`new_guid`).
 const UPGRADE_CODE: &str = "{0DA830C2-3DA3-4F26-9745-2BC42233EDFB}";
-/// Key file `chronotv.dll`.
-const COMPONENT_PLUGIN: &str = "{B9B98F8A-A008-474A-883F-CC0DFB5C2F45}";
+/// Key file `chronotv.dll`, in the plugin's folder. Up to 0.2.0 it was
+/// `{B9B98F8A-A008-474A-883F-CC0DFB5C2F45}`, with its key file in `bin\64bit`
+/// under that folder.
+const COMPONENT_PLUGIN: &str = "{C5D5A38D-FFD7-4EC8-BA1B-40BB54BFD094}";
 /// Key file `en-US.ini`; with the plugin's other locales, if it gets any.
 const COMPONENT_LOCALE: &str = "{0B69E89F-E6B6-4A9F-B4F5-C1BD0C2B4FCC}";
 /// Key file `LICENSE.md`.
@@ -96,12 +102,12 @@ const COMPONENT_PRIVACY: &str = "{F4B5ED85-7360-412A-88DB-54575BF8575E}";
 /// Key file `THIRD-PARTY-NOTICES.txt` ([`notices`]).
 const COMPONENT_NOTICES: &str = "{39865D26-468C-4CD2-A3D6-6969D78E8285}";
 
-/// The least OBS: 31.0.0, the first with the APIs the plugin is built on
-/// (AGENTS.md, "Scope").
-const OBS_MIN: &str = "31.0.0";
+/// The least OBS: 33.0.0, the first that loads a plugin from the layout this
+/// installs (AGENTS.md, "Scope").
+const OBS_MIN: &str = "33.0.0";
 /// [`OBS_MIN`] for the file search, which a file at exactly its floor
 /// passes only if its language matches (`Search::file`): one below it.
-const OBS_FLOOR: &str = "30.65535.65535.65535";
+const OBS_FLOOR: &str = "32.65535.65535.65535";
 /// Set by AppSearch when OBS is installed at [`OBS_MIN`] or later: `obs.dll`
 /// in `bin\64bit` under the folder its installer records in
 /// `HKLM\SOFTWARE\OBS Studio` (OBS 32.0.1's, 2026-12-04).
@@ -137,13 +143,13 @@ const RUNTIME_MIN_PROPERTY: &str = "ChronoTVVcRuntimeMin";
 
 /// As the winget package's publisher, as Warlock's and Koala's.
 const MANUFACTURER: &str = "Regulad";
-const PACKAGE: &str = "Regulad.ChronoTV.OBS";
+const PACKAGE: &str = "Regulad.ChronoTV";
 const REPOSITORY: &str = "https://github.com/regulad/ChronoTV";
 const DESCRIPTION: &str = "Stamps every video frame OBS Studio streams with the time OBS rendered it";
 const CABINET: &str = "chronotv.cab";
 /// The custom actions' DLL, in the Binary table.
 const CUSTOM_ACTIONS: &str = "ChronoTVCustomActions";
-/// How setup ended, for the diagnostics (`src/msi-ca.c`): the custom
+/// How setup ended, for the diagnostics (`crates/chronotv-msi-ca`): the custom
 /// actions' entry points, which `ui` names too.
 pub const FINISHED: &str = "Finished";
 pub const FAILED: &str = "Failed";
@@ -158,6 +164,12 @@ fn root() -> PathBuf {
     // Without the `\\?\` prefix canonicalize adds, which makecab can't read.
     let root = root.canonicalize().unwrap_or(root);
     PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"))
+}
+
+/// Cargo's folder for what it builds, the workspace's, at the repository's
+/// root: the package goes there too, and what's written on the way to it.
+fn target(root: &Path) -> PathBuf {
+    root.join("target")
 }
 
 /// The plugin's locales, `data\locale\*.ini`: (name, source), en-US's first,
@@ -236,16 +248,14 @@ fn tables(
     }
     all.push(property);
 
-    // C:\ProgramData\obs-studio\plugins\chronotv, and the template's
-    // layout under it. Short names only count where long names don't.
+    // C:\ProgramData\obs-studio\plugins\chronotv, with the plugin in it and
+    // its data under it. Short names only count where long names don't.
     let mut directory = schema::directory();
     for (dir, parent, name) in [
         ("CommonAppDataFolder", "TARGETDIR", "."),
         ("ObsStudio", "CommonAppDataFolder", "OBSSTUDI|obs-studio"),
         ("ObsPlugins", "ObsStudio", "plugins"),
         ("PLUGINDIR", "ObsPlugins", "CHRONOTV|chronotv"),
-        ("Bin", "PLUGINDIR", "bin"),
-        ("Bin64", "Bin", "64bit"),
         ("Data", "PLUGINDIR", "data"),
         ("Locale", "Data", "locale"),
     ] {
@@ -256,7 +266,7 @@ fn tables(
 
     let mut component = schema::component();
     let components = [
-        ("Plugin", COMPONENT_PLUGIN, "Bin64", "chronotv.dll"),
+        ("Plugin", COMPONENT_PLUGIN, "PLUGINDIR", "chronotv.dll"),
         ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
         ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
         ("Privacy", COMPONENT_PRIVACY, "PLUGINDIR", "PRIVACY.md"),
@@ -408,7 +418,7 @@ fn tables(
             ("InstallExecute", None, 6500),
             ("RemoveExistingProducts", None, 6550),
             // Last, so that nothing after it can roll the install back
-            // (src/msi-ca.c).
+            // (crates/chronotv-msi-ca).
             ("ResetClock", Some(&reset), 6580),
             ("ApplyClock", Some(&apply), 6590),
             // After ApplyClock, which gives a clock that fails Cloudflare's
@@ -471,9 +481,10 @@ fn version_of(plugin: &Path) -> Result<String> {
 
 fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let plugin = built.join("chronotv.dll");
-    let custom_actions = built.join("chronotv-msi-ca.dll");
+    // Cargo's name for the library of `chronotv-msi-ca`.
+    let custom_actions = built.join("chronotv_msi_ca.dll");
     let version = version_of(&plugin)?;
-    let notices = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(notices::FILE);
+    let notices = target(root).join(notices::FILE);
     std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
     std::fs::write(&notices, notices::generate(root)?)?;
     // The File key, the component, the `short|long` name, the source, and
@@ -498,9 +509,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let runtime_min = runtime_min(&[&plugin])?;
     let license = license::page(root)?;
     let privacy = license::privacy(root)?;
-    let out = out.unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("msi").join(format!("ChronoTV.OBS-{version}-x64.msi"))
-    });
+    let out = out.unwrap_or_else(|| target(root).join("msi").join(format!("ChronoTV-{version}-x64.msi")));
     // Absolute: Windows Installer's import refuses a relative path (161).
     let out = std::path::absolute(out)?;
     std::fs::create_dir_all(out.parent().ok_or("no folder for --out")?)?;
@@ -533,7 +542,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
 
 /// Writes winget's three manifests (version, installer, default locale) for
 /// the package at `msi`, to be downloaded from `url`, into `out` (by default
-/// `installer/target/msi/winget/<version>`).
+/// `target/msi/winget/<version>`).
 fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     let p = package_properties(msi)?;
     let get = |k: &str| p.get(k).map(String::as_str).ok_or_else(|| format!("{}: no {k} property", msi.display()));
@@ -555,7 +564,7 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
         package_version: None,
     };
     let manifests = winget::manifests(&manifest, msi, &p, url)?;
-    let dir = out.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/msi/winget").join(version));
+    let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(version));
     std::fs::create_dir_all(&dir)?;
     for (name, text) in manifests {
         std::fs::write(dir.join(&name), text)?;
@@ -613,7 +622,9 @@ mod tests {
     /// The custom actions name the properties as the package does.
     #[test]
     fn the_custom_actions_share_the_properties() {
-        let source = std::fs::read_to_string(root().join("src/msi-ca.c")).unwrap();
+        let crate_source = root().join("crates/chronotv-msi-ca/src");
+        let properties = std::fs::read_to_string(crate_source.join("properties.rs")).unwrap();
+        let entry_points = std::fs::read_to_string(crate_source.join("lib.rs")).unwrap();
         for p in [
             X64_FOUND,
             AVX2_FOUND,
@@ -626,13 +637,16 @@ mod tests {
             OBS_FOUND,
             RUNTIME_DLLS[0].0,
         ] {
-            assert!(source.contains(&format!("L\"{p}\"")), "src/msi-ca.c doesn't name {p}");
+            assert!(properties.contains(&format!("\"{p}\"")), "properties.rs doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
         for action in
             ["CheckProcessor", "CheckClock", "ApplyClock", "ApplyServer", "ResetClock", FINISHED, FAILED, CANCELLED]
         {
-            assert!(source.contains(&format!("__stdcall {action}(MSIHANDLE install)")), "no {action}");
+            assert!(
+                entry_points.contains(&format!("extern \"system\" fn {action}(install: MSIHANDLE)")),
+                "no {action}"
+            );
             assert!(custom_action.iter().any(|r| r[0] == s(action) && r[3] == s(action)), "{action}");
         }
     }
@@ -737,6 +751,19 @@ mod tests {
         {
             assert!(launch.iter().any(|r| r[0] == Some(condition.clone())), "{condition}");
         }
+    }
+
+    /// The plugin goes in its own folder, beside `data`, where OBS 33.0
+    /// looks first, and nothing goes in the legacy `bin\64bit`.
+    #[test]
+    fn the_plugin_is_beside_its_data() {
+        let all = all();
+        let plugin = rows(&all, "Component").iter().find(|r| r[0] == s("Plugin")).unwrap().clone();
+        assert_eq!((plugin[2].clone(), plugin[5].clone()), (s("PLUGINDIR"), s("chronotv.dll")));
+        let directory = rows(&all, "Directory");
+        let data = directory.iter().find(|r| r[0] == s("Data")).unwrap();
+        assert_eq!((data[1].clone(), data[2].clone()), (s("PLUGINDIR"), s("data")));
+        assert!(!directory.iter().any(|r| r[2] == s("bin") || r[2] == s("64bit")));
     }
 
     /// Every component is the feature's.

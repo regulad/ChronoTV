@@ -1,0 +1,45 @@
+# ChronoTV's Rust (AGENTS.md, "Where things are"): the plugin and the
+# installer's custom actions, in crates/, and the installer's builder, in
+# installer/. One workspace, so one Cargo.lock, rustfmt.toml and deny.toml
+# hold for all of it.
+[workspace]
+resolver = "3"
+members = [
+    "crates/chronotv-clock-format",
+    "crates/chronotv-core",
+    "crates/chronotv-diagnostics",
+    "crates/chronotv-msi-ca",
+    "crates/chronotv-obs-sys",
+    "crates/chronotv-plugin",
+    "crates/chronotv-timesync",
+    "installer",
+]
+
+[workspace.package]
+# Nothing reads these crates' versions: the plugin's and the package's are
+# buildspec.json's.
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+authors = ["Parker Wahle <regulad@regulad.xyz>"]
+publish = false
+
+[workspace.dependencies]
+chronotv-clock-format = { path = "crates/chronotv-clock-format" }
+chronotv-core = { path = "crates/chronotv-core" }
+chronotv-diagnostics = { path = "crates/chronotv-diagnostics" }
+chronotv-obs-sys = { path = "crates/chronotv-obs-sys" }
+chronotv-timesync = { path = "crates/chronotv-timesync" }
+
+# From crates.io, each pinned by its checksum in Cargo.lock, which the builds
+# keep to (--locked); Dependabot proposes their releases.
+bindgen = "0.72"
+bitflags = "2"
+cc = "1"
+windows-sys = "0.61"
+
+# The plugin's and the custom actions' debug information goes from their
+# objects into each DLL's PDB, which Sentry gets for a release (AGENTS.md,
+# "Diagnostics"): enough of it to name a frame's function, file and line.
+[profile.release]
+debug = "line-tables-only"

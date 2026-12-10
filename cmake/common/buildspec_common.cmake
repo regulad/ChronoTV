@@ -64,9 +64,9 @@ function(_setup_obs_studio)
 
   # ChronoTV: OBS builds itself with warnings as errors
   # (cmake/common/compiler_common.cmake in its sources), and newer compilers
-  # than its release knew warn in it: MSVC 14.52 gives C4244 in OBS 31.0's
-  # libobs/obs-properties.c. libobs is built here only to link against, so its
-  # warnings stay warnings.
+  # than its release knew warn in it: MSVC 14.52 gave C4244 in OBS 31.0's
+  # libobs/obs-properties.c, the release pinned until 33.0.0 was. libobs is
+  # built here only to link against, so its warnings stay warnings.
   message(STATUS "Configure ${label} (${arch})")
   execute_process(
     COMMAND

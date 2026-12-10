@@ -1,3 +1,6 @@
 [submodule "third_party/sentry-native"]
 	path = third_party/sentry-native
 	url = https://github.com/getsentry/sentry-native
+[submodule "third_party/corrosion"]
+	path = third_party/corrosion
+	url = https://github.com/corrosion-rs/corrosion

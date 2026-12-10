@@ -17,12 +17,11 @@
 param(
     # A version of OBS: a release's tag, or `latest`.
     [string] $Obs = 'latest',
-    [string] $Msi,
-    [string] $BuildDir
+    [string] $Msi
 )
 
 . (Join-Path $PSScriptRoot 'host.ps1')
-$kit = Resolve-Kit $Msi $BuildDir
+$kit = Resolve-Kit $Msi
 
 $work = [IO.Directory]::CreateTempSubdirectory('chronotv-screenshots-').FullName
 $dl = (New-Item -ItemType Directory (Join-Path $work 'dl')).FullName

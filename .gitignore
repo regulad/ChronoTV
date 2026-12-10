@@ -4,6 +4,7 @@
 
 !/.github
 !/cmake
+!/crates
 !/data
 !/installer
 !/screenshots
@@ -19,19 +20,20 @@
 !.pre-commit-config.yaml
 !AGENTS.md
 !buildspec.json
+!Cargo.lock
+!Cargo.toml
 !CMakeLists.txt
 !CMakePresets.json
+!deny.toml
 !git-conventional-commits.yaml
 !LICENSE.md
 !PRIVACY.md
 !README.md
+!rustfmt.toml
 
 # Of the editor settings, only the project's LanguageTool dictionary.
 /.vscode/*
 !/.vscode/ltex.dictionary.en-US.txt
-
-# The installer's build output, the MSI among it.
-/installer/target
 
 # Lock files
 *.lock.json

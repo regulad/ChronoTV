@@ -7,14 +7,13 @@ project(${_name} VERSION ${_version})
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 # For the clock in OBS's status bar (src/status-bar.cpp).
 option(ENABLE_QT "Use Qt functionality" ON)
-option(ENABLE_TESTS "Build the tests in test/, which run without OBS" OFF)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
 
 include(compilerconfig)
 
-# x86-64-v3, for every target here but the installer's custom actions (below),
-# including the plugin-support library that helpers creates. MSVC has no switch
-# by that name; /arch:AVX2 is its nearest.
+# x86-64-v3, for the plugin's C and C++, including the plugin-support library
+# that helpers creates. MSVC has no switch by that name; /arch:AVX2 is its
+# nearest. The Rust gets its own flag (below).
 set(_chronotv_x86_64_v3 $<$<C_COMPILER_ID:MSVC>:/arch:AVX2>)
 add_compile_options(${_chronotv_x86_64_v3})
 
@@ -44,26 +43,6 @@ if(ENABLE_QT)
   )
 endif()
 
-# The bitstream and the time code don't depend on libobs, so the tests build
-# them without OBS.
-add_library(chronotv-bitstream STATIC src/bitstream.c src/timestamp.c)
-target_include_directories(chronotv-bitstream PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-bitstream)
-
-# The clock check reads Windows Time's settings and state without libobs, so
-# the tests build it too, and the installer's custom actions compile it in
-# (below). PDH reads Windows Time's performance counters.
-add_library(chronotv-timesync STATIC src/timesync.c)
-target_include_directories(chronotv-timesync PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(chronotv-timesync PUBLIC advapi32 pdh)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-timesync)
-
-# The clock source's format doesn't depend on libobs either, so the tests
-# build it too.
-add_library(chronotv-clock-format STATIC src/clock-format.c)
-target_include_directories(chronotv-clock-format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-clock-format)
-
 # sentry-native (third_party/sentry-native, MIT), Sentry's SDK for C, for the
 # diagnostics (AGENTS.md, "Diagnostics"). It's built as its own CMake project,
 # twice, as each DLL that links it is built: the plugin's with the C runtime's
@@ -72,18 +51,19 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-clock-format)
 # submodules, and never its screenshots. Its debug information goes in its
 # objects (/Z7), and from them into each DLL's PDB, which Sentry gets for a
 # release. Nothing of it may set the stack guarantee of the thread that starts
-# it, which is OBS's or Windows Installer's.
+# it, which is OBS's or Windows Installer's. Each build's sentry.lib is in
+# <its folder>/$<CONFIG>, where the diagnostics' crate takes it from
+# (crates/chronotv-diagnostics/build.rs).
 include(ExternalProject)
 set(_chronotv_sentry_source "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sentry-native")
 if(NOT EXISTS "${_chronotv_sentry_source}/CMakeLists.txt")
   message(FATAL_ERROR "third_party/sentry-native is missing: run git submodule update --init")
 endif()
 function(_chronotv_sentry_native target runtime_static flags)
-  set(_binary "${CMAKE_CURRENT_BINARY_DIR}/${target}")
   ExternalProject_Add(
     ${target}-build
     SOURCE_DIR "${_chronotv_sentry_source}"
-    BINARY_DIR "${_binary}"
+    BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/${target}"
     CMAKE_ARGS
       # Nothing is installed; given, so that CMake 4's CMP0225 needn't be.
       -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR> -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
@@ -95,16 +75,6 @@ function(_chronotv_sentry_native target runtime_static flags)
     BUILD_ALWAYS ON
     CONFIGURE_HANDLED_BY_BUILD ON
     INSTALL_COMMAND ""
-  )
-  add_library(${target} INTERFACE)
-  add_dependencies(${target} ${target}-build)
-  target_include_directories(${target} INTERFACE "${_chronotv_sentry_source}/include")
-  target_compile_definitions(${target} INTERFACE SENTRY_BUILD_STATIC)
-  # What sentry-native's CMakeLists links on Windows (_SENTRY_PLATFORM_LIBS),
-  # and advapi32, which it reads the registry with.
-  target_link_libraries(
-    ${target}
-    INTERFACE "${_binary}/$<CONFIG>/sentry.lib" dbghelp shlwapi version winhttp synchronization advapi32
   )
 endfunction()
 _chronotv_sentry_native(chronotv-sentry OFF "/arch:AVX2")
@@ -158,53 +128,85 @@ message(
   STATUS
   "Diagnostics: release ${_chronotv_release}, environment ${_chronotv_environment}, DSNs built in ${_chronotv_dsns}"
 )
-set(
-  _chronotv_diagnostics_definitions
-  CHRONOTV_RELEASE="${_chronotv_release}"
-  CHRONOTV_ENVIRONMENT="${_chronotv_environment}"
-  CHRONOTV_DSNS=${_chronotv_dsns}
+
+# The Rust (Cargo.toml, crates/), which Corrosion (third_party/corrosion, MIT)
+# has cargo build, as a target of this build: the plugin, a static library
+# that's linked into chronotv.dll below, and the installer's custom actions, a
+# DLL. Cargo builds both in one folder of its own, under this build's.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/corrosion/CMakeLists.txt")
+  message(FATAL_ERROR "third_party/corrosion is missing: run git submodule update --init")
+endif()
+add_subdirectory(third_party/corrosion EXCLUDE_FROM_ALL)
+corrosion_import_crate(MANIFEST_PATH Cargo.toml LOCKED CRATES chronotv-plugin chronotv-msi-ca)
+
+# libobs's bindings are generated from the headers of the OBS that this build
+# links (crates/chronotv-obs-sys/build.rs), which it finds through this list.
+set(_chronotv_obs_include "${CMAKE_CURRENT_BINARY_DIR}/obs-include.txt")
+set(_chronotv_obs_targets OBS::libobs)
+if(ENABLE_FRONTEND_API)
+  list(APPEND _chronotv_obs_targets OBS::obs-frontend-api)
+endif()
+set(_chronotv_obs_directories "")
+foreach(_chronotv_obs_target IN LISTS _chronotv_obs_targets)
+  list(APPEND _chronotv_obs_directories "$<TARGET_PROPERTY:${_chronotv_obs_target},INTERFACE_INCLUDE_DIRECTORIES>")
+endforeach()
+file(
+  GENERATE OUTPUT
+  "${_chronotv_obs_include}"
+  CONTENT "$<JOIN:$<REMOVE_DUPLICATES:${_chronotv_obs_directories}>,\n>\n"
 )
 
-# The diagnostics, which don't depend on libobs, so the tests build them too,
-# and the installer's custom actions compile them in (below).
-add_library(chronotv-diagnostics STATIC src/diagnostics.c)
-target_include_directories(chronotv-diagnostics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(chronotv-diagnostics PRIVATE ${_chronotv_diagnostics_definitions})
-target_link_libraries(chronotv-diagnostics PUBLIC chronotv-sentry chronotv-timesync)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE chronotv-diagnostics)
+# What both crates are built with: each one's build of sentry-native, which
+# has to be there first, and what the diagnostics name (above).
+foreach(_chronotv_crate IN ITEMS chronotv_plugin chronotv_msi_ca)
+  if(_chronotv_crate STREQUAL chronotv_plugin)
+    set(_chronotv_crate_sentry chronotv-sentry)
+  else()
+    set(_chronotv_crate_sentry chronotv-msi-ca-sentry)
+  endif()
+  add_dependencies(cargo-prebuild_${_chronotv_crate} ${_chronotv_crate_sentry}-build)
+  corrosion_set_env_vars(
+    ${_chronotv_crate}
+    "CHRONOTV_SENTRY_LIB_DIR=${CMAKE_CURRENT_BINARY_DIR}/${_chronotv_crate_sentry}/$<CONFIG>"
+    "CHRONOTV_RELEASE=${_chronotv_release}"
+    "CHRONOTV_ENVIRONMENT=${_chronotv_environment}"
+    "CHRONOTV_DSNS=${_chronotv_dsns}"
+  )
+  # Beside the rest of what this build makes, by configuration, where the
+  # installer takes them from (installer/src/main.rs).
+  set_target_properties(
+    ${_chronotv_crate}
+    PROPERTIES
+      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+      PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+endforeach()
 
-target_sources(
+# The plugin: x86-64-v3, as its C and C++ are (above).
+corrosion_set_env_vars(chronotv_plugin "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}")
+corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
+
+# chronotv.dll: OBS's module macros, which are C's (src/module.c), the status
+# bar's label, which is Qt's, so C++ (src/status-bar.cpp), and the Rust, which
+# brings sentry-native with it. What sentry-native's CMakeLists links on
+# Windows (_SENTRY_PLATFORM_LIBS) and advapi32, which it reads the registry
+# with, are this link's to name, since a static library names none.
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp)
+target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE
-    src/clock.c
-    src/clock-source.c
-    src/clock-status.c
-    src/dialog.c
-    src/plugin-main.c
-    src/status-bar.cpp
-    src/timesync-warning.c
+  PRIVATE chronotv_plugin dbghelp shlwapi version winhttp synchronization advapi32
 )
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CHRONOTV_DSNS=${_chronotv_dsns})
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 
 # The installer's custom actions, which Windows Installer loads from the
-# package, as ChronoTV is removed too, when the Visual C++ runtime may
-# be gone. So the C runtime is linked in, and the clock check and the
-# diagnostics compiled in with it: their libraries use the DLL runtime, as the
-# plugin does. They check for AVX2 too, so they're compiled without it: setup
-# runs them on processors the plugin can't run on, to say so.
-if(WIN32)
-  add_library(chronotv-msi-ca SHARED src/msi-ca.c src/timesync.c src/diagnostics.c)
-  set_target_properties(chronotv-msi-ca PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-  get_target_property(_chronotv_options chronotv-msi-ca COMPILE_OPTIONS)
-  list(REMOVE_ITEM _chronotv_options ${_chronotv_x86_64_v3})
-  set_target_properties(chronotv-msi-ca PROPERTIES COMPILE_OPTIONS "${_chronotv_options}")
-  target_compile_definitions(chronotv-msi-ca PRIVATE ${_chronotv_diagnostics_definitions})
-  target_link_libraries(chronotv-msi-ca PRIVATE advapi32 msi pdh chronotv-msi-ca-sentry)
-endif()
+# package, as ChronoTV is removed too, when the Visual C++ runtime may be
+# gone. So the C runtime is linked in. They check for AVX2 too, so they're
+# built without it: setup runs them on processors the plugin can't run on, to
+# say so.
+corrosion_add_target_rustflags(chronotv_msi_ca -Ctarget-feature=+crt-static)
 
-if(ENABLE_TESTS)
-  enable_testing()
-  add_subdirectory(test)
-endif()
+# The tests are cargo's, and CTest runs them (test/CMakeLists.txt).
+enable_testing()
+add_subdirectory(test)

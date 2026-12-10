@@ -16,7 +16,7 @@
 //!   Windows Time, where a note says so, and where the clock passes, where a
 //!   note in italics says its settings are sufficient (2026-12-05). Grayed
 //!   out, it's ticked where the clock passes, and unticked where it fails,
-//!   with the warning (2026-12-06). `CheckClock` (`src/msi-ca.c`) finds
+//!   with the warning (2026-12-06). `CheckClock` (`crates/chronotv-msi-ca`) finds
 //!   which, before the pages, and unticks it. Where the clock passes but
 //!   Windows Time doesn't use Cloudflare's server, and could, as after an
 //!   upgrade from a version that left Windows' own, a second checkbox,
@@ -106,7 +106,7 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     maintenance(&mut ui);
     ui.progress_page();
     // The Cancelled and Failed pages' Finish reports how setup ended, for the
-    // diagnostics (`src/msi-ca.c`), then ends it.
+    // diagnostics (`crates/chronotv-msi-ca`), then ends it.
     ui.ends(&Ends {
         installed: "ChronoTV is installed. OBS loads it the next time it starts, and from then on stamps \
                     every frame it streams with this computer's time.",

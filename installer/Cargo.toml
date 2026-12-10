@@ -3,11 +3,11 @@ name = "chronotv-msi"
 description = "Builds ChronoTV's MSI with Windows' own Windows Installer API and makecab, on fe-msi-kit"
 # The builder's own version, which nothing reads: the package's is the
 # plugin's (buildspec.json), read from the plugin DLL (`main.rs`).
-version = "0.0.0"
-edition = "2024"
-license = "AGPL-3.0-or-later"
-authors = ["Parker Wahle <regulad@regulad.xyz>"]
-publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
 
 [dependencies]
 # Pinned by commit, as its README asks.

@@ -44,16 +44,16 @@ static QBoxLayout *status_layout(QStatusBar *bar)
  * theme: Yami defines them, and its light variants inherit them
  * (UI/data/themes/Yami.obt). It has no blue one, so blue is drawn by the
  * label's own style sheet (level_style()). */
-static const char *level_class(enum chronotv_timesync_level level)
+static const char *level_class(enum chronotv_status_bar_level level)
 {
 	switch (level) {
-	case CHRONOTV_TIMESYNC_LEVEL_GOOD:
+	case CHRONOTV_STATUS_BAR_GOOD:
 		return "text-success";
-	case CHRONOTV_TIMESYNC_LEVEL_FAIR:
+	case CHRONOTV_STATUS_BAR_FAIR:
 		return "text-warning";
-	case CHRONOTV_TIMESYNC_LEVEL_BAD:
+	case CHRONOTV_STATUS_BAR_BAD:
 		return "text-danger";
-	case CHRONOTV_TIMESYNC_LEVEL_INFO:
+	case CHRONOTV_STATUS_BAR_INFO:
 		return "";
 	default:
 		return "text-muted";
@@ -64,9 +64,9 @@ static const char *level_class(enum chronotv_timesync_level level)
  * palette_ variables (OBSApp::SetTheme and PreparePalette,
  * UI/obs-app-theming.cpp), and Yami's
  * Link is its blue2 (--palette_link in UI/data/themes/Yami.obt). */
-static const char *level_style(enum chronotv_timesync_level level)
+static const char *level_style(enum chronotv_status_bar_level level)
 {
-	return level == CHRONOTV_TIMESYNC_LEVEL_INFO ? "color: palette(link);" : "";
+	return level == CHRONOTV_STATUS_BAR_INFO ? "color: palette(link);" : "";
 }
 
 /* OBS's setClasses() (shared/qt/wrappers/qt-wrappers.cpp), which isn't
@@ -116,7 +116,7 @@ bool chronotv_status_bar_create(void)
 	return true;
 }
 
-void chronotv_status_bar_set(enum chronotv_timesync_level level, const char *text, const char *tooltip)
+void chronotv_status_bar_set(enum chronotv_status_bar_level level, const char *text, const char *tooltip)
 {
 	if (!label || !item)
 		return;
