@@ -12,6 +12,8 @@ dialogs
 DSN
 eduroam
 FILETIME
+genlock
+genlocks
 gersemi
 gnulib
 GStreamer

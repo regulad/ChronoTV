@@ -1,66 +1,58 @@
 # ChronoTV for OBS
 
-An OBS Studio plugin that stamps every video frame OBS streams or records
-with the wall-clock time OBS rendered it, as a MISB ST 0604 Precision Time Stamp in the
-H.264 or HEVC bitstream. A receiver can then line up streams from separate OBS
-machines by time.
-
-- Made for OBS's SRT output. RTMP may work, but isn't supported.
-- H.264 and HEVC.
-- OBS's status bar shows how far off Windows Time reckons this computer's
-  clock is: green within half a frame, yellow within a frame, red beyond. It
-  shows `PENDING` in blue until Windows Time first syncs, and `AUX. CLOCK`
-  in blue where another time client keeps the clock. To its left go the time
-  of the frame OBS is rendering, in UTC, and how far that frame falls from
-  its place on the frame grid (below), in milliseconds: green on it, within
-  one line of the output's video by VESA's GTF timing, and red off it.
-- A source, ChronoTV Clock, shows each frame's stamp as text, in UTC: OBS's
-  Text (GDI+), with a date format in place of its text.
+An OBS Studio plugin that genlocks OBS to SMPTE ST 2059-1's frame grid and
+stamps every frame it streams or records with the time OBS rendered it, so
+that streams from separate machines line up frame for frame.
 
 ![OBS with a ChronoTV Clock source in its preview, showing the time in UTC,
 and the clock's offset at the right of its status
 bar](screenshots/obs-clock.png)
 
-It's in early development.
-
-## Standards
-
-- **The stamp** is MISB ST 0604's Precision Time Stamp, in ST 0603's MISP
-  time.
-- **The frame grid** is SMPTE ST 2059-1's: frame `n` belongs `n` frame
+- **Genlock.** ChronoTV steers OBS's clock, and its audio with it, until
+  every frame renders in its slot of the grid: frame `n` falls `n` frame
   periods after the SMPTE Epoch, 1970-01-01T00:00:00 TAI, at any frame rate,
-  59.94 (60000/1001) included. It's the project's reference for when frames
-  occur, on a machine that publishes and on one that composites alike. A
-  stream's frames can be counted on it from their stamps, and ChronoTV
-  steers OBS's clock, which paces its audio too, until OBS renders its frames
-  on it, to within about 0.2 ms, in the first half minute after OBS starts.
+  59.94 included. It locks within half a minute of OBS starting, then holds
+  each frame within about a microsecond of its slot. The grid is this
+  computer's clock's, so two machines line up as closely as their clocks
+  agree.
+- **Timestamps.** Each frame carries a MISB ST 0604 Precision Time Stamp, in
+  ST 0603's MISP time, in its H.264 or HEVC bitstream. Made for OBS's SRT
+  output; RTMP may work, but isn't supported.
+- **Status bar.** How far the frame being rendered is from its slot, green
+  within one line of video by VESA's GTF timing; the frame's time, in UTC;
+  and how far off Windows Time reckons the clock is, green within half a
+  frame, yellow within a frame, red beyond, `PENDING` in blue until Windows
+  Time first syncs, and `AUX. CLOCK` where another time client keeps the
+  clock.
+- **ChronoTV Clock,** a source that shows each frame's stamp as text: OBS's
+  Text (GDI+), with a date format in place of its text.
+
+It's in early development.
 
 ## Requirements
 
-- **An x86-64 PC whose processor has AVX2** (the x86-64-v3 level). Most
-  processors that Windows 11 supports have it, but some Intel Celeron and
-  Pentium models don't, and the installer won't install on those. PCs with
-  Arm processors aren't supported, even running OBS's x64 build under
-  emulation.
+- **An x86-64 processor with AVX2** (x86-64-v3). Some Intel Celeron and
+  Pentium models that run Windows 11 lack it, and the installer refuses
+  them. Arm PCs aren't supported, even under emulation.
 - **Windows 11.**
-- **OBS Studio 33.0 or later,** its x64 build.
-- **The Microsoft Visual C++ v14 Redistributable (x64),** recent enough for
-  the plugin; the installer names the version it needs if yours is older.
+- **OBS Studio 33.0 or later,** x64.
+- **The Microsoft Visual C++ v14 Redistributable (x64);** the installer
+  names the version it needs.
 
 ## Installing
 
-Download `ChronoTV-<version>-x64.msi` from the
-[latest release](https://github.com/regulad/ChronoTV/releases/latest)
-and run it; OBS loads the plugin the next time it starts. Unless you clear
+Run `ChronoTV-<version>-x64.msi` from the
+[latest release](https://github.com/regulad/ChronoTV/releases/latest); OBS
+loads the plugin at its next start. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
-synchronized, since the stamps are only as accurate as the clock.
+synchronized, since the genlock and the stamps are only as accurate as the
+clock.
 
 ## Privacy
 
 Releases send crash reports and diagnostics to Sentry, and nothing that
-identifies you; a build from source sends none.
-[PRIVACY.md](./PRIVACY.md) says what's sent, and how to turn it off with
-`DO_NOT_TRACK`.
+identifies you; builds from source send none. [PRIVACY.md](./PRIVACY.md)
+says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 
 ## License
 
