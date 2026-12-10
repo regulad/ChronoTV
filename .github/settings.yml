@@ -6,9 +6,9 @@ _extends: .github
 repository:
   name: ChronoTV
   description: >-
-    OBS Studio plugin that stamps every streamed video frame with the
-    wall-clock time OBS rendered it, as a MISB ST 0604 timestamp in the H.264
-    or HEVC bitstream.
+    OBS Studio plugin for productions crossing latency-variable networks:
+    genlock to the SMPTE ST 2059-1 frame grid, stamp outgoing streams with 
+    MISB ST 0604 timestamps, and align incoming streams with compatible stamps.
   homepage: ""
   private: false
   # Topics: comma-and-space separated string, NOT a YAML list.
