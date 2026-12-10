@@ -9,6 +9,7 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
 option(CHRONOTV_DISCIPLINED_CLOCK "Build the disciplined clock's prototype in, which steers OBS's clock" OFF)
+option(CHRONOTV_RECEIVER "Build the receiver source's prototype in, which links OBS's FFmpeg" OFF)
 
 include(compilerconfig)
 
@@ -198,6 +199,40 @@ corrosion_set_env_vars(
   "CHRONOTV_DISCIPLINED_CLOCK=${_chronotv_disciplined_clock}"
 )
 corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
+
+# FFmpeg, which the receiver decodes with (crates/chronotv-receive): obs-deps',
+# among the prefixes the bootstrap downloads, the build OBS ships. Its headers
+# are what ffmpeg-sys-next makes its bindings from, and its DLLs what the
+# crate's tests load (test/CMakeLists.txt).
+find_path(
+  _chronotv_ffmpeg_include
+  libavcodec/avcodec.h
+  PATHS ${CMAKE_PREFIX_PATH}
+  PATH_SUFFIXES include
+  NO_DEFAULT_PATH
+  REQUIRED
+)
+cmake_path(GET _chronotv_ffmpeg_include PARENT_PATH _chronotv_ffmpeg_dir)
+message(STATUS "FFmpeg: ${_chronotv_ffmpeg_dir}; receiver built in ${CHRONOTV_RECEIVER}")
+
+# The receiver source is a prototype, only in a DLL built with it (AGENTS.md,
+# "Receiving"): with it, chronotv.dll imports FFmpeg's DLLs by the names OBS
+# 33 has them under, which carry FFmpeg's major versions. A static library
+# names no libraries, so they're this link's to name.
+if(CHRONOTV_RECEIVER)
+  corrosion_set_features(chronotv_plugin FEATURES receiver)
+  corrosion_set_env_vars(chronotv_plugin "FFMPEG_DIR=${_chronotv_ffmpeg_dir}")
+  foreach(_chronotv_ffmpeg_library IN ITEMS avformat avcodec swscale avutil)
+    find_library(
+      _chronotv_${_chronotv_ffmpeg_library}
+      ${_chronotv_ffmpeg_library}
+      PATHS "${_chronotv_ffmpeg_dir}/lib"
+      NO_DEFAULT_PATH
+      REQUIRED
+    )
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE "${_chronotv_${_chronotv_ffmpeg_library}}")
+  endforeach()
+endif()
 
 # chronotv.dll: OBS's module macros, which are C's (src/module.c), the status
 # bar's label, which is Qt's, so C++ (src/status-bar.cpp), and the Rust, which

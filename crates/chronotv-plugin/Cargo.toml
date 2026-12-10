@@ -14,12 +14,18 @@ crate-type = ["staticlib"]
 test = false
 doctest = false
 
+[features]
+# The receiver source's prototype, which links OBS's FFmpeg (AGENTS.md,
+# "Receiving"): CMake's CHRONOTV_RECEIVER option.
+receiver = ["dep:chronotv-receive"]
+
 [dependencies]
 chronotv-clock-format.workspace = true
 chronotv-core.workspace = true
 chronotv-diagnostics.workspace = true
 chronotv-imports.workspace = true
 chronotv-obs-sys.workspace = true
+chronotv-receive = { workspace = true, optional = true }
 chronotv-timesync.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

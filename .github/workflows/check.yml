@@ -40,7 +40,8 @@ jobs:
       # for 0.20.2. Not CARGO_*: rust-cache's key takes those.
       DENY_VERSION: 0.20.2
       DENY_SHA256: 975a22143262fd27476d19ee00c7af67978426e40e1dee94eed6bbade1cf87dc
-      # An FFmpeg with libx264 and libx265, for the FFmpeg check: BtbN's
+      # An FFmpeg with libx264 and libx265, for the FFmpeg check, and SRT,
+      # which it sends the receiver's check a stream over: BtbN's
       # win64 GPL shared build of 9.1 from November 2026's last autobuild,
       # which that project keeps for two years (its README). The SHA-256 is
       # GitHub's digest of the asset, read through its API on 2026-12-04.
@@ -121,11 +122,14 @@ jobs:
           if (-not (Test-Path "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe")) {
             Get-Pinned "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE/$env:FFMPEG_BUILD.zip" $env:FFMPEG_SHA256
           }
-          # Without both encoders, the FFmpeg check would fail, not skip.
+          # Without both encoders, the FFmpeg check would fail, not skip, and
+          # so would the receiver's without SRT.
           $encoders = & "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe" -hide_banner -encoders
           foreach ($e in 'libx264', 'libx265') {
             if (-not ($encoders -match " $e ")) { throw "$env:FFMPEG_BUILD has no $e" }
           }
+          $protocols = & "$tools\$env:FFMPEG_BUILD\bin\ffmpeg.exe" -hide_banner -protocols
+          if (-not ($protocols -match '^\s*srt$')) { throw "$env:FFMPEG_BUILD has no SRT" }
           "$tools\$deny", "$tools\$env:FFMPEG_BUILD\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Save the tools
         if: github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
@@ -161,10 +165,10 @@ jobs:
       # (CMakeLists.txt).
       - name: Build
         run: cmake --build --preset windows-ci-x64
-      # Cargo's, the whole workspace's, and the FFmpeg check
+      # Cargo's, the whole workspace's, and the FFmpeg and receiver's checks
       # (test/CMakeLists.txt). The workspace's build scripts read what
-      # configure and the build have left: OBS's headers in .deps, for the
-      # bindings, and sentry-native's library (AGENTS.md, "Building").
+      # configure and the build have left: OBS's headers and FFmpeg in .deps,
+      # for the bindings, and sentry-native's library (AGENTS.md, "Building").
       - name: Tests
         run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
       # The hook left out above, which needs the same.

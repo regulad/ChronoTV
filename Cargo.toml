@@ -12,6 +12,7 @@ members = [
     "crates/chronotv-msi-ca",
     "crates/chronotv-obs-sys",
     "crates/chronotv-plugin",
+    "crates/chronotv-receive",
     "crates/chronotv-timesync",
     "installer",
 ]
@@ -31,6 +32,7 @@ chronotv-core = { path = "crates/chronotv-core" }
 chronotv-diagnostics = { path = "crates/chronotv-diagnostics" }
 chronotv-imports = { path = "crates/chronotv-imports" }
 chronotv-obs-sys = { path = "crates/chronotv-obs-sys" }
+chronotv-receive = { path = "crates/chronotv-receive" }
 chronotv-timesync = { path = "crates/chronotv-timesync" }
 
 # From crates.io, each pinned by its checksum in Cargo.lock, which the builds
@@ -38,6 +40,10 @@ chronotv-timesync = { path = "crates/chronotv-timesync" }
 bindgen = "0.72"
 bitflags = "2"
 cc = "1"
+# FFmpeg, for the receiver (AGENTS.md, "Receiving"), as Koala links it. Its
+# version is FFmpeg's own, not SemVer: 8.1 for the FFmpeg 8.1 that obs-deps
+# has, pinned exactly, and moved with buildspec.json's `prebuilt`.
+ffmpeg-next = { version = "=8.1.0", default-features = false, features = ["codec", "format", "software-scaling"] }
 windows-sys = "0.61"
 
 # The plugin's and the custom actions' debug information goes from their

@@ -130,6 +130,25 @@ pub const fn st0604_payload(status: u8, misp_us: u64) -> [u8; ST0604_PAYLOAD_SIZ
     [status, t[0], t[1], 0xff, t[2], t[3], 0xff, t[4], t[5], 0xff, t[6], t[7]]
 }
 
+/// The stamp that a `user_data_unregistered` message carries, or `None` if the
+/// message isn't ST 0604's. `user_data` is the message's payload without its
+/// emulation-prevention bytes, the UUID first: what FFmpeg's decoders attach
+/// to a frame as `AV_FRAME_DATA_SEI_UNREGISTERED` (`libavutil/frame.h`).
+///
+/// It takes either codec's UUID and any payload of 12 bytes or more, and
+/// doesn't check the `0xFF` bytes, as GStreamer's
+/// `gst_video_sei_user_data_unregistered_parse_precision_time_stamp` doesn't
+/// (`gst-libs/gst/video/video-sei.c`).
+pub fn st0604_stamp(user_data: &[u8]) -> Option<Stamp> {
+    let (uuid, payload) = user_data.split_at_checked(16)?;
+    if uuid != UUID_H264 && uuid != UUID_HEVC {
+        return None;
+    }
+    let p = payload.first_chunk::<ST0604_PAYLOAD_SIZE>()?;
+    let misp_us = u64::from_be_bytes([p[1], p[2], p[4], p[5], p[7], p[8], p[10], p[11]]);
+    Some(Stamp { status: p[0], misp_us, time_code: None })
+}
+
 /// Passes an RBSP to `put` with emulation-prevention bytes inserted (H.264
 /// 7.4.1, H.265 7.4.2).
 fn escape(rbsp: &[u8], mut put: impl FnMut(u8)) {
@@ -330,6 +349,21 @@ mod tests {
             st0604_payload(0x9f, 0x0123_4567_89ab_cdef),
             [0x9f, 0x01, 0x23, 0xff, 0x45, 0x67, 0xff, 0x89, 0xab, 0xff, 0xcd, 0xef]
         );
+    }
+
+    #[test]
+    fn a_stamp_reads_back_from_either_codecs_message() {
+        let stamp = Stamp { status: 0xdf, misp_us: 0x0123_4567_89ab_cdef, time_code: None };
+        for uuid in [UUID_H264, UUID_HEVC] {
+            let mut user_data = uuid.to_vec();
+            user_data.extend(st0604_payload(stamp.status, stamp.misp_us));
+            assert_eq!(st0604_stamp(&user_data), Some(stamp));
+            // Too short by a byte, and another message's UUID.
+            assert_eq!(st0604_stamp(&user_data[..user_data.len() - 1]), None);
+            user_data[0] ^= 1;
+            assert_eq!(st0604_stamp(&user_data), None);
+        }
+        assert_eq!(st0604_stamp(&[]), None);
     }
 
     #[test]

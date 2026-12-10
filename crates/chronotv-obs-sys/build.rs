@@ -11,20 +11,22 @@ const FUNCTIONS: &str = "\
     blog|bmalloc|bfree|os_gettime_ns\
     |obs_get_version_string|obs_current_module|obs_module_text|obs_module_get_config_path\
     |obs_queue_task|obs_in_task_thread|obs_get_video_info|obs_get_video_frame_time\
-    |obs_(add|remove)_tick_callback|obs_register_source_s\
+    |obs_(add|remove)_tick_callback|obs_register_source_s|obs_source_draw\
+    |obs_(enter|leave)_graphics|gs_texture_(create|destroy|set_image)\
     |obs_encoder_(get_codec|get_id|get_display_name|video|packet_release)|video_output_get_info\
     |obs_output_((add|remove)_packet_callback|get_name|get_id|release|get_video_encoder2)\
     |obs_source_(create_private|release|update|properties|video_render|get_width|get_height)\
     |obs_get_source_(properties|defaults)\
     |obs_data_(create|release|apply|erase|first|get_string|get_default_obj|array_release)\
-    |obs_data_set_(bool|string)|obs_data_set_default_(string|double|int|bool|obj|array)\
+    |obs_data_set_(bool|string)|obs_data_get_int|obs_data_set_default_(string|double|int|bool|obj|array)\
     |obs_data_item_(next|get_name|has_default_value|gettype|numtype)\
     |obs_data_item_get_default_(string|double|int|bool|obj|array)\
-    |obs_properties_(create|add_text|remove_by_name|add_group)|obs_property_set_long_description\
+    |obs_properties_(create|add_text|add_int|remove_by_name|add_group)|obs_property_set_long_description\
     |obs_frontend_(get_streaming_output|(add|remove)_event_callback|get_main_window_handle)";
 
 /// Constants that no function's types bring with them.
-const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)|OBS_SOURCE_(VIDEO|CUSTOM_DRAW|SRGB)|MAX_OUTPUT_VIDEO_ENCODERS";
+const CONSTANTS: &str =
+    "LOG_(ERROR|WARNING|INFO|DEBUG)|OBS_SOURCE_(VIDEO|CUSTOM_DRAW|SRGB)|MAX_OUTPUT_VIDEO_ENCODERS|GS_DYNAMIC";
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

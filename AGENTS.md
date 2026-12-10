@@ -38,7 +38,9 @@ stamps to line up streams from separate OBS machines.
   [the frame grid](#the-frame-grid). Until then only the relay did, and it
   failed in production on two counts: the receivers that pulled its streams
   didn't start them at the same moment, and each stream came over a UDP
-  socket of its own, so the jitter between them undid the alignment.
+  socket of its own, so the jitter between them undid the alignment. The
+  receiving side is an experiment so far, which no release has (see
+  [Receiving](#receiving)).
   - vMix ingest synchronization has been a project of its own since
     2026-12-09, as Parker decided, and it reads the same stamps, so
     [the bitstream contract](#the-bitstream-contract) is its interface too.
@@ -586,6 +588,121 @@ a breaking change (see [Versioning](#versioning)).
   same rule, in `mxlTimestampToIndex()` (`lib/include/mxl/time.h`), whose
   index 0 is at "the beginning of the epoch as defined by SMPTE ST 2059."
 
+## Receiving
+
+The receiving side is a source of ChronoTV's own, an experiment that only a
+DLL built with it has (below). How OBS 33.0.0 plays a stream today, read from
+its sources (2026-12-09), says why its Media Source can't line streams up,
+however well their stamps agree, and what such a source has to go by:
+
+- **The Media Source plays each stream from when it first decoded a
+  frame.** Its thread reads `os_gettime_ns()` once that frame is decoded
+  (`play_sys_ts`, in `mp_media_reset()`, in
+  `shared/media-playback/media-playback/media.c`), paces the rest by the
+  steps between their PTS values (`mp_media_calc_next_ns()`), and hands
+  libobs each frame with a timestamp of its PTS, less the first one, plus
+  that reading (`mp_media_next_video()`).
+- **libobs shows an asynchronous source's first frame at the first tick
+  that finds one queued,** whatever its timestamp (`get_closest_frame()` in
+  `libobs/obs-source.c`), and counts on from there by the render loop's own
+  steps (`ready_async_frame()`), until a gap of more than 2 s (`MAX_TS_VAR`)
+  starts it over. So the timestamps a source hands it set only how far
+  apart its frames are shown.
+- Neither reads a time the stream carries, so two Media Sources stay as
+  far apart as they happened to start: the first count on which the relay
+  failed (see [Scope](#scope)).
+- **A synchronous source draws what it chooses for each frame.** As
+  libobs ticks it, `obs_get_video_frame_time()` is the `cts` of the frame
+  about to be rendered, which the clock source goes by already (see
+  [The clock source](#the-clock-source)), so such a source can show each
+  stream's frame `n - L` in frame `n` (see
+  [The frame grid](#the-frame-grid)). `test/test-input/sync-pair-vid.c`, in
+  OBS's sources, picks what it draws that way.
+- **FFmpeg is there for a plugin to link,** in obs-deps, the package that
+  `buildspec.json` pins: n8.1.2, with headers and import libraries, built
+  with libsrt 1.5.2 (`avformat-62.dll`, `avcodec-62.dll`, `avutil-60.dll`,
+  `swscale-9.dll`, `srt.dll`). A decoded frame's `user_data_unregistered`
+  SEI is its `AV_FRAME_DATA_SEI_UNREGISTERED` side data, UUID first
+  (`libavutil/frame.h`); no packet side data carries one. Its H.264 decoder
+  attaches each such message unasked, as side data of its own, so a frame
+  with x264's own message has it before the one with the stamp (the probe,
+  2026-12-09). HEVC wasn't tried. The DLLs' names carry FFmpeg's
+  major versions, which a later OBS may move on from.
+
+### The receiver source
+
+- **It's an experiment, only in a DLL built with it,** as Parker agreed
+  (2026-12-09): CMake's `CHRONOTV_RECEIVER` option, off unless asked for,
+  which turns on the plugin crate's `receiver` feature and links FFmpeg's
+  import libraries. Built with it, `chronotv.dll` imports `avformat-62.dll`,
+  `avcodec-62.dll`, `swscale-9.dll` and `avutil-60.dll` by those names
+  (706,560 bytes, against 604,672 without), so OBS loads it only while its
+  FFmpeg has those major versions, where one build is to serve every OBS
+  from 33.0.0 on (see [Scope](#scope)). A release is built without it.
+- **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
+  plugin's crate) is a synchronous source, with a URL and a latency in
+  frames, 120 unless set. As libobs ticks it, it takes the `cts` of the
+  frame about to be rendered to UTC through the pairing of clocks that the
+  stamps use, counts it on [the frame grid](#the-frame-grid) as frame `n`,
+  and asks for the stream's frame `n - L`. It draws that frame, or keeps the
+  one before where that one hasn't come; it never draws a neighbor in its
+  place.
+- **`crates/chronotv-receive` reads and decodes the stream,** with no libobs
+  in it. One thread reads, so that nothing backs up into the network, and
+  queues the video's packets; another decodes them, only 8 frames past the
+  one last asked for (`AHEAD`), since a stream's frames come up to `L`
+  frames before their turn, and a decoded 1080p frame is 8 MB. Each decoded
+  frame goes on a shelf under the grid's frame that its stamp is nearest to
+  (`shelf.rs`). It decodes on the CPU, on one thread, and makes each frame
+  BGRA with swscale, by the stream's own matrix and range.
+- **It links FFmpeg through `ffmpeg-next`,** as Koala does: 8.1.0, for the
+  FFmpeg 8.1 in obs-deps, pinned exactly, since its version is FFmpeg's and
+  not SemVer, and moved with `buildspec.json`'s `prebuilt`. Its license,
+  WTFPL, is on `deny.toml`'s list as it is on Koala's (Parker, 2026-11-20,
+  for Koala). `rsmpeg`, the other maintained binding, depends on `paste`,
+  which an advisory marks unmaintained (crates.io, 2026-12-09).
+  `ffmpeg-next`'s `Frame::side_data()` gives only a frame's first side data
+  of a type, so the stamp is read from the frame's own list (`decode.rs`).
+- **Without OBS, it gave each frame its turn** (2026-12-09). The probe
+  (`chronotv-receive-probe`, an example of the crate) read the 3,853 stamps
+  of a capture the release test kept as FFmpeg's header trace reads them:
+  the first 0.211 ms after its alignment point, all within -0.141 to
+  +0.211 ms. And with FFmpeg sending such a stream over SRT at the pace of
+  its stamps, 30 fps, it got the frame it asked for in each of 397 frames
+  of its own, 90 frames behind, with none wrong and none missed
+  (`test/check-receive.ps1`).
+- **In OBS, taking its own stream in, the clocks were a latency apart**
+  (33.0.0 at 30 fps, 720p, x264, Windows Sandbox, 2026-12-09;
+  `test/sandbox/run.ps1 -Receive`). Its scene had the clock source and,
+  under it, the receiver source, 120 frames behind, listening for SRT where
+  OBS streamed to. In pictures of the scene, the receiver's clock read
+  exactly 4,000 ms before the scene's, and the clock in that picture's own
+  receiver 4,000 ms before that, five deep. Of the stream's 2,222 frames, it
+  showed 2,218, stamped 3,999.5 to 3,999.9 ms before the frames they were
+  shown in, but for one, at 4,033.3 ms (below). They came 1.9 to 2.6 s before
+  their turn: the encoder, SRT and the decoder took 1.4 to 2.1 s of the 4,
+  so 65 frames would have done there. OBS 33.0.3, the newest, loaded the
+  same DLL, so its FFmpeg has those major versions too, and showed all 2,225
+  of its stream's frames, stamped 3,998.2 to 4,001.3 ms before, with its
+  clocks as far apart in its pictures.
+- **A frame half a frame off the grid has two nearest frames.** That OBS's
+  frames slid against the grid, as an OBS that isn't on it does: from
+  14.4 ms before their alignment points to half a frame before, and on from
+  half a frame after (its clock ran 47 ppm against the stamps'). While they
+  were at the half, a frame counted as either neighbor, by the pairing's
+  noise: the source kept a frame twice, and showed the one stamped 121
+  frames before. So counting by the nearest frame is good to within a frame
+  and no closer, about once in 12 minutes at that rate. Frames on the grid
+  are never near the
+  half, which is what the disciplined clock is for; a receiver could also
+  keep to the count a stream is on until its frames are clearly nearer the
+  neighbor's.
+- **Left out, as an experiment:** the stream's audio; decoding on the GPU;
+  any color but 8-bit SDR; the diagnostics' crash filter around its two
+  threads; and what happens when the source isn't shown, which it decodes
+  through. Not tried: two computers, HEVC, 59.94 and 60 fps, and a stream
+  at another rate than OBS's.
+
 ## The hook
 
 - `obs_output_add_packet_callback()` (`libobs/obs.h`) registers a function
@@ -890,6 +1007,10 @@ a breaking change (see [Versioning](#versioning)).
     address table, and puts another function in its place, for the
     disciplined clock (see [The frame grid](#the-frame-grid)), with no
     libobs in it, so its tests run on the test program's own imports;
+  - `chronotv-receive` is the receiving side's reader: it takes a stream in
+    and decodes it with OBS's FFmpeg, and hands out the frame that belongs to
+    each frame of the grid, with no libobs in it, so it's tried without OBS
+    (see [Receiving](#receiving));
   - `chronotv-obs-sys` declares libobs and OBS's frontend API, as `bindgen`
     reads them from the headers of the OBS that `buildspec.json` pins, so
     that every structure is laid out as that OBS lays it out. The crates
@@ -904,9 +1025,10 @@ a breaking change (see [Versioning](#versioning)).
     source (see [The clock source](#the-clock-source)),
     `timesync_warning.rs` reports the check in OBS, `clock_status.rs` reads
     the clock for the status bar (see [The status bar](#the-status-bar)),
-    `dialog.rs` shows the plugin's warnings over OBS's window, and
+    `dialog.rs` shows the plugin's warnings over OBS's window,
     `disciplined_clock.rs` is the disciplined clock's prototype (see
-    [The frame grid](#the-frame-grid));
+    [The frame grid](#the-frame-grid)), and `receiver_source.rs` is the
+    receiver source, an experiment (see [Receiving](#receiving));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
@@ -958,6 +1080,16 @@ a breaking change (see [Versioning](#versioning)).
     syntax element of every NAL unit, and the whole trace of a 129 s
     capture, held in PowerShell, took 59 GB (2026-12-09), against 272 MB
     for the SEI's alone, read a line at a time.
+  - `test/check-receive.ps1` has FFmpeg send a stamped stream over SRT, at
+    the pace of its stamps, to `chronotv-receive-probe`, an example of the
+    receiver's crate. The probe asks for one frame of the grid in each frame
+    of its own, a latency behind, as the receiver source does in OBS, and
+    the check passes when it got the frame it asked for, every time. It
+    counts its frames on from the grid's frame as it starts, as OBS counts
+    its own: while it read the clock for each, a wake-up a frame late asked
+    for one frame twice and skipped the next, which failed a run with 2 of
+    its 401 frames missed (2026-12-09). The FFmpeg on `PATH` sends, so it
+    has to have libx264 and SRT; the probe runs on the one in obs-deps.
   - `chronotv-timesync-probe`, an example of the clock check's crate, prints
     what the check reads on the computer it runs on, and what the status
     bar would show there. CTest's `timesync-read` runs it, and the release
@@ -966,7 +1098,10 @@ a breaking change (see [Versioning](#versioning)).
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
   OBS; `run.ps1` says how to run it and what it depends on. Its
   `analyze.ps1` also says where the stamps fell on
-  [the frame grid](#the-frame-grid), as a receiver would count them.
+  [the frame grid](#the-frame-grid), as a receiver would count them. With
+  `-Receive`, for a plugin built with the receiver source, OBS takes its own
+  stream in instead (`loopback.ps1`, `analyze-loopback.ps1`; see
+  [Receiving](#receiving)).
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
   sandbox: the installer's pages, which it drives through Windows' own
   messages, since Windows Installer's controls offer UI Automation nothing
@@ -1034,9 +1169,10 @@ a breaking change (see [Versioning](#versioning)).
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin's C and C++ with `/arch:AVX2`, and
     adds the two builds of sentry-native, Corrosion and the two crates it
-    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS` and
-    `CHRONOTV_DISCIPLINED_CLOCK` options (see [Building](#building),
-    [Diagnostics](#diagnostics) and [The frame grid](#the-frame-grid));
+    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS`,
+    `CHRONOTV_DISCIPLINED_CLOCK` and `CHRONOTV_RECEIVER` options (see
+    [Building](#building), [Diagnostics](#diagnostics),
+    [The frame grid](#the-frame-grid) and [Receiving](#receiving));
   - the template's `plugin-main.c` gave way to `module.c`, and the
     placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
@@ -1061,8 +1197,12 @@ a breaking change (see [Versioning](#versioning)).
   `installer/` share only the root); `rustfmt.toml` (rustfmt searches upward
   from each file, as the formatters above do); `deny.toml` (beside
   `Cargo.toml`, where `cargo deny` looks for it, as it is in Koala and
-  Warlock); and `PRIVACY.md`, beside `LICENSE.md` and `README.md`, where
-  GitHub shows it and the installer and winget's `PrivacyUrl` take it from.
+  Warlock); `.cargo/config.toml` (Cargo reads it from the folder it runs in
+  and those above it; it names the folder of obs-deps for
+  `ffmpeg-sys-next`, as Koala's names its FFmpeg, see
+  [Building](#building)); and
+  `PRIVACY.md`, beside `LICENSE.md` and `README.md`, where GitHub shows it
+  and the installer and winget's `PrivacyUrl` take it from.
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`
@@ -1103,6 +1243,15 @@ a breaking change (see [Versioning](#versioning)).
   `CHRONOTV_SENTRY_LIB_DIR`). Cargo by hand, from the root and into
   `target/`, takes them from where the `windows-x64` preset leaves them, so
   CMake's build comes first.
+- **The receiver's crate is built on the FFmpeg in obs-deps** (see
+  [Receiving](#receiving)): `ffmpeg-sys-next`'s build script takes its
+  folder from `FFMPEG_DIR`, reads its headers with `bindgen` and links its
+  import libraries. `.cargo/config.toml` sets `FFMPEG_DIR` for cargo by
+  hand, to the folder in `.deps` that `buildspec.json`'s `prebuilt` names,
+  and CMake sets it for the plugin's crate, built with `CHRONOTV_RECEIVER`.
+  Both move with `prebuilt`. What's built on it loads FFmpeg's DLLs as it
+  starts, so the crate's tests and its probe need that folder's `bin` on
+  `PATH`: CTest puts it there, and `cargo test` by hand needs it put there.
 - OBS builds itself with warnings as errors
   (`cmake/common/compiler_common.cmake` in its sources), and compilers newer
   than its release warn in it: MSVC 14.52 (Visual Studio 18.12, on GitHub's
@@ -1170,8 +1319,11 @@ a breaking change (see [Versioning](#versioning)).
 - `.github/workflows/check.yml` checks every pull request and every push to
   `master`: the hooks over the whole tree, but for Clippy; the
   `windows-ci-x64` preset's build, in which cargo builds the crates; the
-  tests, through CTest, the FFmpeg check among them; Clippy, which needs
-  that build (see [Building](#building)); and the installer's package.
+  tests, through CTest, the FFmpeg check and the receiver's among them;
+  Clippy, which needs that build (see [Building](#building)); and the
+  installer's package. The FFmpeg it downloads for those two checks has to
+  have libx264, libx265 and SRT: the Tools step fails, naming what's
+  missing, before a check could fail for want of it.
   LTeX+ and Codebook are skipped (`SKIP=ltex-plus,codebook`): CI doesn't
   have the settings they run with.
 - `.github/workflows/build.yml` builds, signs and packages, as Warlock's and

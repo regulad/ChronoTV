@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Where a stream's decoded frames wait for their turn: each under the frame
+//! of the compositor's grid that it belongs to, by its stamp.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use chronotv_core::FrameRate;
+use chronotv_core::bitstream::Stamp;
+use chronotv_core::grid;
+
+use crate::AHEAD;
+
+/// What has come of a stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Times the stream opened.
+    pub connections: u64,
+    /// Video packets read.
+    pub packets: u64,
+    /// Packets let go because nobody asked for frames while they piled up.
+    pub overflowed: u64,
+    /// Packets the decoder refused.
+    pub refused: u64,
+    /// Frames decoded with a stamp.
+    pub stamped: u64,
+    /// Frames decoded without one, which have no place on the grid.
+    pub unstamped: u64,
+    /// Stamped frames decoded after their frame of the grid was asked for:
+    /// they came too late for the latency asked of them.
+    pub late: u64,
+    /// Frames shelved that were never asked for: the compositor skipped
+    /// their frame of the grid, or two of the stream's frames fell on one.
+    pub unasked: u64,
+    /// The least and the most time, in nanoseconds, between a frame's
+    /// arrival and its turn, over every stamped frame: negative for a late
+    /// one. The latency asked for could come down by the least of them.
+    pub margin_ns: Option<(i64, i64)>,
+}
+
+/// A stream's decoded frames, by the frame of the grid each belongs to.
+pub struct Shelf<T> {
+    frames: BTreeMap<i64, T>,
+    rate: Option<FrameRate>,
+    /// The frame of the grid last asked for, and when.
+    asked: Option<(i64, Instant)>,
+    /// The newest frame decoded since the stream opened.
+    newest: Option<i64>,
+    pub counts: Counts,
+}
+
+impl<T> Default for Shelf<T> {
+    fn default() -> Self {
+        Self { frames: BTreeMap::new(), rate: None, asked: None, newest: None, counts: Counts::default() }
+    }
+}
+
+/// `later - earlier`, in nanoseconds.
+fn since(earlier: Instant, later: Instant) -> i64 {
+    let ns = |d: std::time::Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
+    if later >= earlier { ns(later - earlier) } else { -ns(earlier - later) }
+}
+
+impl<T> Shelf<T> {
+    /// The frame for one frame of the grid at `rate`, asked for at `now`.
+    /// Every frame before it is let go.
+    pub fn ask(&mut self, rate: FrameRate, index: i64, now: Instant) -> Option<T> {
+        if self.rate != Some(rate) {
+            // Frames placed on another rate's grid have no place on this one.
+            self.frames.clear();
+            self.newest = None;
+            self.rate = Some(rate);
+        }
+        self.asked = Some((index, now));
+        let kept = self.frames.split_off(&index);
+        self.counts.unasked += self.frames.len() as u64;
+        self.frames = kept;
+        self.frames.remove(&index)
+    }
+
+    /// Whether the decoder should go on: until it's [`AHEAD`] frames past
+    /// the one last asked for, and not at all before the first is.
+    pub fn wants_more(&self) -> bool {
+        match (self.asked, self.newest) {
+            (Some((asked, _)), Some(newest)) => newest < asked.saturating_add(AHEAD),
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// Where a frame that arrived at `arrived` goes, by its stamp: the frame
+    /// of the grid it belongs to, or `None` for a frame without a stamp, and
+    /// for one whose turn has passed.
+    pub fn place(&mut self, stamp: Option<&Stamp>, arrived: Instant) -> Option<i64> {
+        let (Some(rate), Some((asked, asked_at))) = (self.rate, self.asked) else { return None };
+        let Some(ptp_ns) = stamp.and_then(|stamp| grid::ptp_ns_from_misp(stamp.misp_us)) else {
+            self.counts.unstamped += 1;
+            return None;
+        };
+        let index = grid::index(rate, ptp_ns);
+        self.counts.stamped += 1;
+        self.newest = Some(self.newest.map_or(index, |newest| newest.max(index)));
+
+        // Its turn comes as many frames after the one last asked for as its
+        // index is past that one's.
+        let period_ns = i128::from(rate.den()) * 1_000_000_000 / i128::from(rate.num());
+        let turn_ns = i64::try_from(i128::from(index.saturating_sub(asked)) * period_ns).unwrap_or(i64::MAX);
+        let margin = turn_ns.saturating_sub(since(asked_at, arrived));
+        self.counts.margin_ns =
+            Some(self.counts.margin_ns.map_or((margin, margin), |(least, most)| (least.min(margin), most.max(margin))));
+
+        if index <= asked {
+            self.counts.late += 1;
+            return None;
+        }
+        Some(index)
+    }
+
+    /// Shelves a frame. A second for the same frame of the grid takes the
+    /// first's place.
+    pub fn put(&mut self, index: i64, frame: T) {
+        if self.frames.insert(index, frame).is_some() {
+            self.counts.unasked += 1;
+        }
+    }
+
+    /// The stream opened again: what's decoded from here on is counted from
+    /// its own first frame.
+    pub fn restart(&mut self) {
+        self.newest = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use chronotv_core::timestamp::TAI_MINUS_MISP_US;
+
+    use super::*;
+
+    fn rate() -> FrameRate {
+        FrameRate::new(30, 1).unwrap()
+    }
+
+    /// The stamp of a frame rendered `off_us` after the alignment point of
+    /// the grid's frame `index`, at 30 frames per second.
+    fn stamp(index: i64, off_us: i64) -> Stamp {
+        let ptp_us = index * 1_000_000 / 30 + off_us;
+        Stamp { status: 0x9f, misp_us: u64::try_from(ptp_us - TAI_MINUS_MISP_US).unwrap(), time_code: None }
+    }
+
+    const FIRST: i64 = 53_000_000_000;
+
+    #[test]
+    fn nothing_is_decoded_until_a_frame_is_asked_for() {
+        let mut shelf = Shelf::<u8>::default();
+        let now = Instant::now();
+        assert!(!shelf.wants_more());
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), now), None);
+        assert_eq!(shelf.counts, Counts::default());
+
+        assert_eq!(shelf.ask(rate(), FIRST, now), None);
+        assert!(shelf.wants_more());
+    }
+
+    #[test]
+    fn each_frame_is_handed_out_for_its_own_frame_of_the_grid_only() {
+        let mut shelf = Shelf::default();
+        let start = Instant::now();
+        assert_eq!(shelf.ask(rate(), FIRST, start), None);
+
+        // Frames up to a third of a frame off the grid, either way.
+        for (k, off_us) in [(1, 0), (2, 11_000), (3, -11_000)] {
+            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), start).unwrap();
+            assert_eq!(index, FIRST + k);
+            shelf.put(index, k);
+        }
+        let frame = Duration::from_nanos(33_333_333);
+        assert_eq!(shelf.ask(rate(), FIRST + 1, start + frame), Some(1));
+        assert_eq!(shelf.ask(rate(), FIRST + 1, start + frame), None);
+        assert_eq!(shelf.ask(rate(), FIRST + 3, start + 3 * frame), Some(3));
+        // Frame 2's turn was skipped.
+        assert_eq!(shelf.counts.unasked, 1);
+        assert_eq!(shelf.counts.stamped, 3);
+        assert_eq!(shelf.counts.late, 0);
+    }
+
+    #[test]
+    fn the_decoder_stays_a_few_frames_ahead() {
+        let mut shelf = Shelf::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        for k in 1..=AHEAD {
+            assert!(shelf.wants_more(), "before frame {k}");
+            let index = shelf.place(Some(&stamp(FIRST + k, 0)), now).unwrap();
+            shelf.put(index, ());
+        }
+        assert!(!shelf.wants_more());
+        shelf.ask(rate(), FIRST + 1, now);
+        assert!(shelf.wants_more());
+    }
+
+    #[test]
+    fn a_frame_that_comes_after_its_turn_is_late_and_one_without_a_stamp_has_no_place() {
+        let mut shelf = Shelf::<()>::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), now), None);
+        assert_eq!(shelf.place(None, now), None);
+        assert_eq!((shelf.counts.late, shelf.counts.unstamped, shelf.counts.stamped), (2, 1, 2));
+    }
+
+    #[test]
+    fn the_margin_is_the_time_between_a_frames_arrival_and_its_turn() {
+        let mut shelf = Shelf::<()>::default();
+        let asked_at = Instant::now();
+        shelf.ask(rate(), FIRST, asked_at);
+        // Three frames ahead, arrived 10 ms after the last frame was asked
+        // for: 100 ms to its turn, less those 10.
+        shelf.place(Some(&stamp(FIRST + 3, 0)), asked_at + Duration::from_millis(10));
+        // Two frames behind, arrived then too.
+        shelf.place(Some(&stamp(FIRST - 2, 0)), asked_at + Duration::from_millis(10));
+        let (least, most) = shelf.counts.margin_ns.unwrap();
+        assert_eq!(most, 3 * 33_333_333 - 10_000_000);
+        assert_eq!(least, -2 * 33_333_333 - 10_000_000);
+    }
+
+    #[test]
+    fn another_rate_starts_the_shelf_over() {
+        let mut shelf = Shelf::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        let index = shelf.place(Some(&stamp(FIRST + 1, 0)), now).unwrap();
+        shelf.put(index, ());
+        assert_eq!(shelf.ask(FrameRate::new(60, 1).unwrap(), FIRST + 1, now), None);
+        assert!(shelf.wants_more());
+    }
+}

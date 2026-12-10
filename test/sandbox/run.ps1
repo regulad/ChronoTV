@@ -5,7 +5,7 @@
 # 7:
 #
 #   pwsh test/sandbox/run.ps1 [-Obs 33.0.0,latest] [-Msi <path>] [-From <path>]
-#       [-Seconds 30]
+#       [-Seconds 30] [-Receive [-Latency 120]]
 #
 # It runs out of sight: it starts itself again on a desktop that nothing
 # shows, where Windows Sandbox's window opens too (host.ps1), and stops what
@@ -29,6 +29,13 @@
 # (-DCHRONOTV_DISCIPLINED_CLOCK=ON), which takes up to half a minute to lock
 # at 30 fps, give the stream longer: -Seconds 120.
 #
+# With -Receive, for a plugin built with the receiver source
+# (-DCHRONOTV_RECEIVER=ON, AGENTS.md, "Receiving"), OBS takes its own stream
+# in instead: loopback.ps1 puts the clock source and the receiver source in
+# its scene and streams to that source, and analyze-loopback.ps1 goes by the
+# source's own account of its frames, in OBS's log. Nothing is captured, so
+# no stamp is read back. Give it a minute or more: -Seconds 60.
+#
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);
 # - FFmpeg on PATH. Its folder is mapped into the sandbox, so a build that
@@ -43,7 +50,11 @@ param(
     # An older release's MSI, to upgrade from.
     [string] $From,
     # How long OBS streams, after its first 15 s.
-    [int] $Seconds = 30
+    [int] $Seconds = 30,
+    # OBS takes its own stream in, with the receiver source.
+    [switch] $Receive,
+    # The receiver source's latency, in frames.
+    [int] $Latency = 120
 )
 
 . (Join-Path $PSScriptRoot 'host.ps1')
@@ -60,18 +71,23 @@ $kit = Resolve-Kit $Msi
 function Test-Obs($installer, [string] $out) {
     New-Item -ItemType Directory $out | Out-Null
     $id = Start-ChronoTVSandbox -Installer $installer -Kit $kit -Dl $dl -Out $out -FFmpeg $ffmpeg -From $older
+    $name, $arguments = $Receive ? ('loopback', "-Seconds $Seconds -Latency $Latency") : ('stream', "-Seconds $Seconds")
     try {
-        wsb exec --id $id -r ExistingLogin -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\stream.ps1 -Seconds $Seconds" | Out-Null
-        if (-not (Wait-File "$out\stream.done" ([math]::Ceiling($Seconds / 60) + 6))) { throw 'The stream never finished.' }
-        Get-Content "$out\stream.txt" |
-            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|stream finished|FAILED' |
+        wsb exec --id $id -r ExistingLogin -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\$name.ps1 $arguments" | Out-Null
+        if (-not (Wait-File "$out\$name.done" ([math]::Ceiling($Seconds / 60) + 6))) { throw 'The stream never finished.' }
+        Get-Content "$out\$name.txt" |
+            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|loopback-|(stream|loopback) finished|FAILED' |
             Out-Host
         Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern '\[chronotv\]|==== Streaming (Start|Stop)' |
             ForEach-Object { "$($_.Filename): $($_.Line)" } | Out-Host
     } finally {
         Stop-Sandbox $id
     }
-    & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host
+    $(if ($Receive) {
+            & (Join-Path $PSScriptRoot 'analyze-loopback.ps1') -Out $out -Seconds $Seconds -Latency $Latency
+        } else {
+            & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out
+        }) | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host
     $LASTEXITCODE -eq 0
 }
 

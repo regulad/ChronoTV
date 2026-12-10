@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The receiver source, an experiment, which only a DLL built with CMake's
+//! `CHRONOTV_RECEIVER` option has (AGENTS.md, "Receiving"): **ChronoTV
+//! Receiver** (`chronotv_receiver`) takes a stamped stream in, and shows, in
+//! each frame OBS renders, the stream's frame a set number of frames before
+//! it on the frame grid, however long the stream took to come.
+//!
+//! It's a synchronous source, which draws what it chooses for each frame:
+//! libobs shows an asynchronous source's frames from whenever the first one
+//! came. As libobs ticks it, `obs_get_video_frame_time()` is the `cts` of the
+//! frame about to be rendered, the instant that frame's stamp will carry if
+//! OBS streams it. Through the pairing of clocks that the stamps use
+//! (`clock.rs`), that's a frame `n` of the grid, and the source shows the
+//! stream's frame `n - L`, where `L` is its latency in frames, or keeps the
+//! frame before where that one hasn't come.
+//!
+//! `chronotv-receive` reads and decodes the stream, with the FFmpeg that OBS
+//! ships, on two threads of its own. They run outside the diagnostics' crash
+//! filter, which a release would have to change, as it would the rest of
+//! what this leaves out: the stream's audio, decoding on the GPU, and any
+//! color but 8-bit SDR.
+
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr;
+use std::sync::Mutex;
+
+use chronotv_core::grid;
+use chronotv_receive::{Counts, Picture, Receiver};
+
+use crate::{clock, diagnostics, obs, sys};
+
+const S_URL: &CStr = c"url";
+const S_LATENCY: &CStr = c"latency";
+
+/// The latency a new source starts with, in frames: Parker's example of one
+/// (AGENTS.md, "Scope").
+const DEFAULT_LATENCY: i64 = 120;
+
+/// The most latency the source's properties offer, in frames: 10 s at 60
+/// frames per second.
+const LATENCY_MAX: i32 = 600;
+
+/// How many frames of OBS's go between the source's lines in the log.
+const REPORT_FRAMES: u64 = 600;
+
+/// The texture the stream's frame is drawn from, and that frame's size.
+struct Texture {
+    texture: *mut sys::gs_texture_t,
+    width: u32,
+    height: u32,
+}
+
+impl Texture {
+    const fn none() -> Self {
+        Self { texture: ptr::null_mut(), width: 0, height: 0 }
+    }
+
+    /// Puts a picture in the texture, which is made again for a picture of
+    /// another size.
+    fn show(&mut self, picture: &Picture) {
+        let Ok(stride) = u32::try_from(picture.stride()) else { return };
+        let (width, height) = (picture.width(), picture.height());
+
+        // SAFETY: between entering and leaving the graphics context, which a
+        // tick doesn't hold. The texture is null or one made here, and
+        // libobs copies `height` rows of `stride` bytes from the picture,
+        // which has them (`Picture::data`).
+        unsafe {
+            sys::obs_enter_graphics();
+            if self.texture.is_null() || (self.width, self.height) != (width, height) {
+                if !self.texture.is_null() {
+                    sys::gs_texture_destroy(self.texture);
+                }
+                self.texture = sys::gs_texture_create(width, height, sys::GS_BGRA, 1, ptr::null_mut(), sys::GS_DYNAMIC);
+                (self.width, self.height) = (width, height);
+            }
+            if !self.texture.is_null() {
+                sys::gs_texture_set_image(self.texture, picture.data().as_ptr(), stride, false);
+            }
+            sys::obs_leave_graphics();
+        }
+    }
+
+    fn free(&mut self) {
+        if self.texture.is_null() {
+            return;
+        }
+        // SAFETY: as in show(); nothing draws from a source being destroyed.
+        unsafe {
+            sys::obs_enter_graphics();
+            sys::gs_texture_destroy(self.texture);
+            sys::obs_leave_graphics();
+        }
+        *self = Self::none();
+    }
+}
+
+/// What the source counts of its own frames: those it asked the stream for,
+/// those it got, and those it held the frame before for, since the first one
+/// it got.
+#[derive(Clone, Copy, Default)]
+struct Tally {
+    asked: u64,
+    shown: u64,
+    held: u64,
+    /// The least and the most that a frame it showed was stamped before the
+    /// frame of OBS's it was shown in, in nanoseconds: the latency, give or
+    /// take where the stream's frames and OBS's fall on the grid.
+    behind_ns: Option<(i64, i64)>,
+}
+
+impl Tally {
+    /// Counts a frame shown, stamped `behind_ns` before OBS's.
+    fn show(&mut self, behind_ns: Option<i64>) {
+        self.shown += 1;
+        if let Some(behind_ns) = behind_ns {
+            let (least, most) = self.behind_ns.unwrap_or((behind_ns, behind_ns));
+
+            self.behind_ns = Some((least.min(behind_ns), most.max(behind_ns)));
+        }
+    }
+}
+
+struct Showing {
+    url: String,
+    /// In frames.
+    latency: i64,
+    receiver: Option<Receiver>,
+    texture: Texture,
+    /// The clocks' last pairing, kept through a failed one.
+    offset_ns: Option<i64>,
+    tally: Tally,
+}
+
+struct Source {
+    showing: Mutex<Showing>,
+}
+
+/// A line for the log: how the source's frames came.
+fn report(showing: &Showing, counts: Counts) -> String {
+    let Tally { asked, shown, held, behind_ns } = showing.tally;
+    let behind = behind_ns.map_or_else(String::new, |(least, most)| {
+        format!(
+            ", stamped {:.3} to {:.3} ms before the frames they were shown in",
+            least as f64 / 1e6,
+            most as f64 / 1e6
+        )
+    });
+    let margin = counts.margin_ns.map_or_else(String::new, |(least, most)| {
+        format!("; they came {:.1} to {:.1} ms before their turn", least as f64 / 1e6, most as f64 / 1e6)
+    });
+
+    format!(
+        "the receiver of {} asked for {asked} frames, each {} behind the grid's: it showed {shown}{behind}, and held \
+         the frame before for {held} since its first; the stream opened {} times, and had {} packets, {} frames with \
+         a stamp and {} without, {} of them too late{margin}",
+        showing.url, showing.latency, counts.connections, counts.packets, counts.stamped, counts.unstamped, counts.late,
+    )
+}
+
+/// Starts receiving a URL, or nothing for an empty one.
+fn receive(url: &str) -> Option<Receiver> {
+    if url.is_empty() {
+        return None;
+    }
+    obs::info(&format!("a receiver source takes {url} in"));
+    Some(Receiver::start(url, Box::new(|line| obs::info(&format!("receiver: {line}")))))
+}
+
+/// A source's URL and latency, from its settings.
+///
+/// # Safety
+///
+/// `settings` must be a source's settings.
+unsafe fn settings_of(settings: *mut sys::obs_data_t) -> (String, i64) {
+    // SAFETY: the names are terminated, and libobs returns a terminated
+    // string, which is copied before the settings change.
+    unsafe {
+        let url = obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())).unwrap_or_default();
+        let latency = sys::obs_data_get_int(settings, S_LATENCY.as_ptr());
+
+        (url.trim().to_owned(), latency.clamp(0, LATENCY_MAX.into()))
+    }
+}
+
+fn tick(source: &Source) {
+    let mut showing = obs::lock(&source.showing);
+    let showing = &mut *showing;
+
+    // Paired on every frame, as the stamps are (hook.rs).
+    if let Some(offset_ns) = clock::offset() {
+        showing.offset_ns = Some(offset_ns);
+    }
+    let (Some(offset_ns), Some(rate), Some(receiver)) = (showing.offset_ns, obs::frame_rate(), &showing.receiver)
+    else {
+        return;
+    };
+    // SAFETY: it takes no arguments, and reads the frame's time.
+    let utc_ns = unsafe { sys::obs_get_video_frame_time() }.cast_signed().wrapping_add(offset_ns);
+    let ptp_ns = grid::ptp_ns_from_utc(utc_ns);
+    let want = grid::index(rate, ptp_ns).saturating_sub(showing.latency);
+
+    showing.tally.asked += 1;
+    match receiver.take(rate, want) {
+        Some(picture) => {
+            let stamped = grid::ptp_ns_from_misp(picture.stamp().misp_us);
+
+            showing.tally.show(stamped.map(|stamped| ptp_ns.saturating_sub(stamped)));
+            showing.texture.show(&picture);
+        }
+        None if showing.tally.shown > 0 => showing.tally.held += 1,
+        None => {}
+    }
+    if showing.tally.asked.is_multiple_of(REPORT_FRAMES) {
+        obs::info(&report(showing, receiver.counts()));
+    }
+}
+
+unsafe extern "C" fn on_tick(data: *mut c_void, _seconds: f32) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || tick(source));
+}
+
+unsafe extern "C" fn name(_type_data: *mut c_void) -> *const c_char {
+    obs::text_ptr(c"ReceiverSource.Name")
+}
+
+unsafe extern "C" fn create(settings: *mut sys::obs_data_t, _source: *mut sys::obs_source_t) -> *mut c_void {
+    diagnostics::guard(ptr::null_mut(), || {
+        // SAFETY: libobs passes the new source's settings.
+        let (url, latency) = unsafe { settings_of(settings) };
+        let receiver = receive(&url);
+        let showing =
+            Showing { url, latency, receiver, texture: Texture::none(), offset_ns: None, tally: Tally::default() };
+
+        Box::into_raw(Box::new(Source { showing: Mutex::new(showing) })).cast()
+    })
+}
+
+unsafe extern "C" fn destroy(data: *mut c_void) {
+    diagnostics::guard((), || {
+        // SAFETY: data is the source create() made, which nothing uses after
+        // this.
+        let source = unsafe { Box::from_raw(data.cast::<Source>()) };
+        let mut showing = obs::lock(&source.showing);
+
+        if let Some(receiver) = showing.receiver.take() {
+            obs::info(&report(&showing, receiver.counts()));
+            // Its threads end here.
+            drop(receiver);
+        }
+        showing.texture.free();
+    });
+}
+
+/// libobs defers it to the source's own tick, on the graphics thread.
+unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        // SAFETY: libobs passes the source's settings.
+        let (url, latency) = unsafe { settings_of(settings) };
+        let mut showing = obs::lock(&source.showing);
+
+        showing.latency = latency;
+        if url != showing.url {
+            // The old stream's threads end before the new one's start, so a
+            // port is free to listen on again.
+            drop(showing.receiver.take());
+            showing.receiver = receive(&url);
+            showing.url = url;
+            showing.tally = Tally::default();
+        }
+    });
+}
+
+unsafe extern "C" fn defaults(settings: *mut sys::obs_data_t) {
+    // SAFETY: libobs passes the settings to fill in, and the names and the
+    // string are terminated.
+    unsafe {
+        sys::obs_data_set_default_string(settings, S_URL.as_ptr(), c"".as_ptr());
+        sys::obs_data_set_default_int(settings, S_LATENCY.as_ptr(), DEFAULT_LATENCY);
+    }
+}
+
+unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_t {
+    diagnostics::guard(ptr::null_mut(), || {
+        // SAFETY: the properties are made here and returned to libobs, which
+        // frees them; every string is terminated, and copied.
+        unsafe {
+            let properties = sys::obs_properties_create();
+            let url = sys::obs_properties_add_text(
+                properties,
+                S_URL.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.Url"),
+                sys::OBS_TEXT_DEFAULT,
+            );
+            let latency = sys::obs_properties_add_int(
+                properties,
+                S_LATENCY.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.Latency"),
+                0,
+                LATENCY_MAX,
+                1,
+            );
+
+            sys::obs_property_set_long_description(url, obs::text_ptr(c"ReceiverSource.UrlHelp"));
+            sys::obs_property_set_long_description(latency, obs::text_ptr(c"ReceiverSource.LatencyHelp"));
+            properties
+        }
+    })
+}
+
+/// libobs calls it inside its default effect's pass, which a source that
+/// doesn't draw for itself (`OBS_SOURCE_CUSTOM_DRAW`) is rendered in.
+unsafe extern "C" fn render(data: *mut c_void, _effect: *mut sys::gs_effect_t) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        let texture = obs::lock(&source.showing).texture.texture;
+
+        if !texture.is_null() {
+            // SAFETY: the texture is the one show() filled, on this thread;
+            // zeros for the size draw it at its own.
+            unsafe { sys::obs_source_draw(texture, 0, 0, 0, 0, false) };
+        }
+    });
+}
+
+unsafe extern "C" fn width(data: *mut c_void) -> u32 {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard(0, || obs::lock(&source.showing).texture.width)
+}
+
+unsafe extern "C" fn height(data: *mut c_void) -> u32 {
+    // SAFETY: as in width().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard(0, || obs::lock(&source.showing).texture.height)
+}
+
+/// Registers the source with libobs, as the module loads.
+pub fn register() {
+    let info = sys::obs_source_info {
+        id: c"chronotv_receiver".as_ptr(),
+        type_: sys::OBS_SOURCE_TYPE_INPUT,
+        output_flags: sys::OBS_SOURCE_VIDEO,
+        icon_type: sys::OBS_ICON_TYPE_MEDIA,
+        get_name: Some(name),
+        create: Some(create),
+        destroy: Some(destroy),
+        update: Some(update),
+        get_defaults: Some(defaults),
+        get_properties: Some(properties),
+        video_tick: Some(on_tick),
+        video_render: Some(render),
+        get_width: Some(width),
+        get_height: Some(height),
+        ..Default::default()
+    };
+
+    // SAFETY: as in clock_source.rs's register().
+    unsafe { sys::obs_register_source_s(&raw const info, size_of::<sys::obs_source_info>()) };
+    obs::info("this build has the receiver source's prototype (CHRONOTV_RECEIVER)");
+}

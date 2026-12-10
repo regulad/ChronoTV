@@ -1,4 +1,5 @@
 anycast
+bgra
 bitstream
 blogva
 Celeron
@@ -45,6 +46,7 @@ rustfmt
 SEI
 SMPTE
 subkey
+swscale
 timecode
 timesync
 toolset

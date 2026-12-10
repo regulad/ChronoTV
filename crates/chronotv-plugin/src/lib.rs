@@ -15,7 +15,11 @@
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
 //! - `disciplined_clock.rs` is a prototype that steers OBS's clock until its
 //!   frames fall on the frame grid, in a DLL built with CMake's
-//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid").
+//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid");
+//! - `receiver_source.rs` is a prototype of a source that shows a stamped
+//!   stream's frames by their stamps, in a DLL built with CMake's
+//!   `CHRONOTV_RECEIVER` option only, which gives this crate its `receiver`
+//!   feature (AGENTS.md, "Receiving").
 //!
 //! Every entry point from OBS, and every thread of the plugin's own, runs
 //! its body under the diagnostics' crash filter
@@ -32,6 +36,8 @@ mod dialog;
 mod disciplined_clock;
 mod hook;
 mod obs;
+#[cfg(feature = "receiver")]
+mod receiver_source;
 mod shell;
 mod timesync_warning;
 
@@ -144,6 +150,8 @@ fn start_diagnostics() {
 fn load() {
     start_diagnostics();
     clock_source::register();
+    #[cfg(feature = "receiver")]
+    receiver_source::register();
     // SAFETY: the callback is removed, with the same null param, as the
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };

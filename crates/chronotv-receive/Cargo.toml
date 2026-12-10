@@ -1,0 +1,21 @@
+[package]
+name = "chronotv-receive"
+description = "Reads a stream's stamped frames with FFmpeg, and hands out the one that belongs to each frame of the grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+chronotv-core.workspace = true
+ffmpeg-next.workspace = true
+
+# Receives a stream as a compositing OBS would, without OBS, and says how its
+# frames came: usage in examples/probe.rs.
+[[example]]
+name = "chronotv-receive-probe"
+path = "examples/probe.rs"

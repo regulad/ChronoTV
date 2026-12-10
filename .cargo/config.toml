@@ -1,0 +1,7 @@
+[env]
+# The FFmpeg that ffmpeg-sys-next reads its headers from and links: obs-deps',
+# which CMake's configure downloads into .deps (AGENTS.md, "Receiving"). The
+# folder is named for buildspec.json's `prebuilt` version, and moves with it.
+# This is for cargo by hand: CMake's build names the folder itself
+# (CMakeLists.txt), and a variable that's set already stays as it is.
+FFMPEG_DIR = { value = ".deps/obs-deps-2026-10-23-x64", relative = true }

@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The receiving side's reader, an experiment (AGENTS.md, "Receiving"): it
+//! takes a stream in with FFmpeg, reads the ST 0604 stamp of each frame it
+//! decodes, and hands a compositor the frame that belongs to each frame of
+//! the compositor's own grid.
+//!
+//! A compositor shows, in its frame `n`, a stream's frame `n - L`, where `L`
+//! is its target latency in frames (AGENTS.md, "The frame grid"). So it asks
+//! a [`Receiver`] for one frame of the grid at a time, by its index
+//! ([`Receiver::take`]), and gets that frame or nothing: never a neighbor.
+//!
+//! FFmpeg is the one OBS ships, which the plugin links as OBS's own plugins
+//! do, through `ffmpeg-next`, as Koala links its FFmpeg. Nothing here uses
+//! libobs, so it runs without OBS: `examples/probe.rs`.
+//!
+//! # Decoding just in time
+//!
+//! A stream's frames arrive `L` frames before they're shown, less the time
+//! they took to come, and a decoded frame is large: 8 MB at 1080p. So frames
+//! wait as packets, as they came, and are decoded only a few frames ahead of
+//! the one asked for ([`AHEAD`]). One thread reads the stream, so that
+//! nothing backs up into the network, and another decodes.
+
+mod decode;
+mod shelf;
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use chronotv_core::FrameRate;
+use ffmpeg_next as ffmpeg;
+use ffmpeg_next::codec::Parameters;
+use ffmpeg_next::{Packet, media};
+
+pub use crate::decode::{Decoder, Picture};
+pub use crate::shelf::Counts;
+use crate::shelf::Shelf;
+
+/// How many frames past the one asked for are decoded ahead of time. A
+/// decoder gives its frames out in bursts as it reorders them, and the
+/// compositor mustn't wait on it, so this is more than x264's 3 B-frames and
+/// a frame of slack; it holds 8 decoded frames at most, 66 MB at 1080p.
+pub const AHEAD: i64 = 8;
+
+/// How many packets wait to be decoded, at most: 50 s of video at 60 frames
+/// per second, far past any latency worth asking for. Past it, the stream is
+/// decoded again from its next keyframe.
+const QUEUE_MAX: usize = 3000;
+
+/// How long the reader waits before it opens a stream again that ended or
+/// wouldn't open.
+const RETRY: Duration = Duration::from_millis(500);
+
+/// What the receiver says of its stream, for its user's log.
+pub type Log = Box<dyn Fn(String) + Send + Sync>;
+
+/// What the reader hands the decoder.
+enum Item {
+    /// A stream opened: what its video is, to decode it by.
+    Open(Parameters),
+    /// One of its packets, and when it came.
+    Packet(Packet, Instant),
+}
+
+struct State {
+    queue: VecDeque<Item>,
+    shelf: Shelf<Arc<Picture>>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// Wakes the decoder for a packet or for room on the shelf, and either
+    /// thread to stop.
+    wake: Condvar,
+    stop: AtomicBool,
+    log: Log,
+}
+
+impl Shared {
+    /// The state, even after a thread panicked while it held it: every
+    /// change to it is whole before its lock is let go.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Puts an item in the decoder's queue. Past [`QUEUE_MAX`], which only a
+    /// stream nobody asks frames of reaches, everything waiting goes, and the
+    /// stream is opened for the decoder again, to start from its next
+    /// keyframe.
+    fn queue(&self, item: Item, parameters: &Parameters) {
+        let mut state = self.state();
+        if state.queue.len() >= QUEUE_MAX {
+            let dropped = state.queue.iter().filter(|item| matches!(item, Item::Packet(..))).count();
+            state.shelf.counts.overflowed += dropped as u64;
+            state.queue.clear();
+            state.queue.push_back(Item::Open(parameters.clone()));
+        }
+        state.queue.push_back(item);
+        drop(state);
+        self.wake.notify_all();
+    }
+}
+
+/// A stream being received, until it's dropped.
+pub struct Receiver {
+    shared: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Receiver {
+    /// Starts receiving `url`, which is anything FFmpeg opens: for SRT,
+    /// `srt://host:port`, with `?mode=listener` to wait for the publisher's
+    /// call. It keeps trying until the stream opens, and opens it again when
+    /// it ends.
+    pub fn start(url: &str, log: Log) -> Self {
+        // Registers nothing since FFmpeg 5; the network is Winsock's start-up.
+        let _ = ffmpeg::init();
+        ffmpeg::format::network::init();
+
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State { queue: VecDeque::new(), shelf: Shelf::default() }),
+            wake: Condvar::new(),
+            stop: AtomicBool::new(false),
+            log,
+        });
+        let reader = {
+            let (shared, url) = (Arc::clone(&shared), url.to_owned());
+            thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url))
+        };
+        let decoder = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new().name("chronotv receive: decode".into()).spawn(move || decode(&shared))
+        };
+        let threads = [reader, decoder]
+            .into_iter()
+            .filter_map(|thread| thread.map_err(|error| (shared.log)(format!("no thread: {error}"))).ok())
+            .collect();
+        Self { shared, threads }
+    }
+
+    /// The stream's frame for one frame of the grid at `rate`, by its index,
+    /// if it has come and been decoded. Meant to be called once for each
+    /// frame the compositor renders, with rising indices: frames of the
+    /// stream before `index` are let go, and the decoder is told how far to
+    /// go on.
+    pub fn take(&self, rate: FrameRate, index: i64) -> Option<Arc<Picture>> {
+        let picture = self.shared.state().shelf.ask(rate, index, Instant::now());
+        self.shared.wake.notify_all();
+        picture
+    }
+
+    /// What has come of the stream so far.
+    pub fn counts(&self) -> Counts {
+        self.shared.state().shelf.counts
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.wake.notify_all();
+        for thread in self.threads.drain(..) {
+            // A panic there has been reported already, by the panic hook.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The reader's thread: opens the stream, and again whenever it ends.
+fn read(shared: &Arc<Shared>, url: &str) {
+    while !shared.stopped() {
+        match session(shared, url) {
+            Ok(()) => (shared.log)(format!("{url} ended")),
+            Err(ffmpeg::Error::Exit) => {}
+            Err(error) => (shared.log)(format!("{url}: {error}")),
+        }
+        let state = shared.state();
+        let _ = shared.wake.wait_timeout_while(state, RETRY, |_| !shared.stopped());
+    }
+}
+
+/// One connection: every packet of its video goes to the decoder, until the
+/// stream ends or fails, or the receiver stops.
+fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
+    // FFmpeg asks this while it waits, on the network above all, and gives
+    // up with `Exit` once it's true.
+    let interrupt = {
+        let shared = Arc::clone(shared);
+        move || shared.stopped()
+    };
+    let mut input = ffmpeg::format::input_with_interrupt(url, interrupt)?;
+    let (index, parameters) = {
+        let stream = input.streams().best(media::Type::Video).ok_or(ffmpeg::Error::StreamNotFound)?;
+        (stream.index(), stream.parameters())
+    };
+    (shared.log)(format!("{url} opened: its video is {:?}", parameters.id()));
+    shared.state().shelf.counts.connections += 1;
+    shared.queue(Item::Open(parameters.clone()), &parameters);
+
+    while !shared.stopped() {
+        let mut packet = Packet::empty();
+        match packet.read(&mut input) {
+            Ok(()) if packet.stream() == index => {
+                shared.state().shelf.counts.packets += 1;
+                shared.queue(Item::Packet(packet, Instant::now()), &parameters);
+            }
+            Ok(()) => {}
+            Err(ffmpeg::Error::Eof) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// The decoder's thread: decodes what the reader queued, as far ahead as the
+/// shelf wants, and shelves each stamped frame by its place on the grid.
+fn decode(shared: &Shared) {
+    let mut decoder: Option<Decoder> = None;
+    loop {
+        let item = {
+            let mut state = shared.state();
+            loop {
+                if shared.stopped() {
+                    return;
+                }
+                // A newly opened stream is taken up at once: its packets'
+                // frames are placed against it, not the one before.
+                let ready = match state.queue.front() {
+                    Some(Item::Open(_)) => true,
+                    Some(Item::Packet(..)) => state.shelf.wants_more(),
+                    None => false,
+                };
+                if ready && let Some(item) = state.queue.pop_front() {
+                    break item;
+                }
+                state = shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        match item {
+            Item::Open(parameters) => {
+                shared.state().shelf.restart();
+                decoder = Decoder::new(parameters).map_err(|error| (shared.log)(format!("no decoder: {error}"))).ok();
+            }
+            Item::Packet(packet, arrived) => {
+                let Some(decoder) = decoder.as_mut() else { continue };
+                if let Err(error) = frames(shared, decoder, &packet, arrived) {
+                    shared.state().shelf.counts.refused += 1;
+                    (shared.log)(format!("a packet wouldn't decode: {error}"));
+                }
+            }
+        }
+    }
+}
+
+/// Decodes one packet, and shelves the frames that come of it.
+fn frames(shared: &Shared, decoder: &mut Decoder, packet: &Packet, arrived: Instant) -> Result<(), ffmpeg::Error> {
+    decoder.feed(
+        packet,
+        // Only a frame that's still to be shown is converted: one whose turn
+        // has passed is counted, and left.
+        |stamp| shared.state().shelf.place(stamp, arrived),
+        |picture| shared.state().shelf.put(picture.index(), Arc::new(picture)),
+    )
+}

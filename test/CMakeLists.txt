@@ -30,6 +30,18 @@ add_test(
 set_tests_properties(stamp-file PROPERTIES FIXTURES_SETUP stamp-file)
 list(APPEND _chronotv_cargo_tests stamp-file)
 
+# Receives a stream without OBS, for the check below.
+add_test(
+  NAME receive-probe
+  COMMAND "${_chronotv_cargo}" build --locked --package chronotv-receive --example chronotv-receive-probe
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+set_tests_properties(receive-probe PROPERTIES FIXTURES_SETUP receive-probe)
+list(APPEND _chronotv_cargo_tests receive-probe)
+
+# The receiver's tests load FFmpeg's DLLs, which are obs-deps' (CMakeLists.txt).
+set_tests_properties(cargo PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_chronotv_ffmpeg_dir}/bin")
+
 # One cargo at a time: each waits for the others' lock on target/ anyway.
 set_tests_properties(${_chronotv_cargo_tests} PROPERTIES RESOURCE_LOCK cargo)
 
@@ -42,3 +54,16 @@ add_test(
     "${PROJECT_SOURCE_DIR}/target/debug/examples/chronotv-stamp-file.exe" -WorkDir "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg"
 )
 set_tests_properties(ffmpeg PROPERTIES FIXTURES_REQUIRED stamp-file SKIP_RETURN_CODE 77)
+
+# The receiver against a live stream, which FFmpeg sends it over SRT, without
+# OBS. Needs PowerShell 7 and FFmpeg with libx264 and SRT; skipped without
+# FFmpeg.
+add_test(
+  NAME receive
+  COMMAND
+    pwsh -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/check-receive.ps1" -StampFile
+    "${PROJECT_SOURCE_DIR}/target/debug/examples/chronotv-stamp-file.exe" -Probe
+    "${PROJECT_SOURCE_DIR}/target/debug/examples/chronotv-receive-probe.exe" -FFmpegBin "${_chronotv_ffmpeg_dir}/bin"
+    -WorkDir "${CMAKE_CURRENT_BINARY_DIR}/receive"
+)
+set_tests_properties(receive PROPERTIES FIXTURES_REQUIRED "stamp-file;receive-probe" SKIP_RETURN_CODE 77)

@@ -73,38 +73,6 @@ function Complete-Setup([Diagnostics.Process] $Setup, [IntPtr] $Clock, [string] 
     if ($Setup.ExitCode -ne 0) { throw "setup ended with $($Setup.ExitCode)" }
 }
 
-# One obs-websocket request, which has to succeed. Returns its data.
-function Send-Obs([string] $RequestType, [hashtable] $RequestData = @{}) {
-    $d = (Invoke-Obs $RequestType $RequestData | ConvertFrom-Json).d
-    if (-not $d.requestStatus.result) { throw "$RequestType failed: $($d.requestStatus.code) $($d.requestStatus.comment)" }
-    $d.responseData
-}
-
-# Waits for a visible top-level window of a process, whose title is like
-# $Title.
-function Wait-Window([int] $ProcessId, [string] $Title, [int] $Seconds = 60) {
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $w = Find-Window $ProcessId $Title
-        if ($null -ne $w) { return $w }
-        Start-Sleep -Milliseconds 500
-    } while ($sw.Elapsed.TotalSeconds -lt $Seconds)
-    throw "no window like $Title"
-}
-
-# OBS, started, once its main window shows and obs-websocket answers.
-# Returns the process and its main window.
-function Open-Obs {
-    $obs = Start-Obs
-    $main = Wait-Window $obs.Id 'OBS *'
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    while ($true) {
-        try { Send-Obs 'GetVersion' | Out-Null; break } catch { if ($sw.Elapsed.TotalSeconds -gt 60) { throw } }
-        Start-Sleep -Seconds 2
-    }
-    $obs, $main
-}
-
 try {
     # So that a release's plugin reports nothing to Sentry (setup.ps1).
     $env:DO_NOT_TRACK = '1'
