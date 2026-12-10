@@ -197,9 +197,18 @@ function Start-Obs([string[]] $Arguments = @()) {
     Start-Process "$ObsBin\obs64.exe" -WorkingDirectory $ObsBin -PassThru -ArgumentList ($ObsArgs + $Arguments)
 }
 
+# The host fails a run whose OBS had to be killed (run.ps1), by this line.
 function Stop-Obs([Diagnostics.Process] $Obs, [string] $Name) {
     $Obs.CloseMainWindow() | Out-Null
     if (-not $Obs.WaitForExit(30000)) { "$Name did not exit; killing it"; Save-Screen "screen-$Name-stuck"; $Obs.Kill() }
+}
+
+# OBS's logs, and its crash reports where it crashed, for the host to read.
+# OBS's crash dialog says it saves the report whatever the answer, so it
+# should be there while the dialog waits, which no run has shown yet.
+function Save-ObsLogs {
+    Copy-Item "$env:APPDATA\obs-studio\logs\*.txt" $out -ErrorAction SilentlyContinue
+    Copy-Item "$env:APPDATA\obs-studio\crashes\*.txt" $out -ErrorAction SilentlyContinue
 }
 
 # First start: OBS makes its default scene collection, then closes. It acts

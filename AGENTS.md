@@ -1145,9 +1145,15 @@ however well their stamps agree, and what such a source has to go by:
     test takes it into its sandbox.
 - `test/sandbox/` is the release test (see [Scope](#scope)), started by hand
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
-  OBS; `run.ps1` says how to run it and what it depends on. Its
-  `analyze.ps1` also says where the stamps fell on
-  [the frame grid](#the-frame-grid), as a receiver would count them. With
+  OBS; `run.ps1` says how to run it and what it depends on. A run fails
+  where OBS crashed, or had to be killed when it was closed, whatever its
+  stream did: one OBS crashed as it closed, after a stream that passed
+  (2026-12-09). So the sandbox copies OBS's crash reports out with its logs
+  (`Save-ObsLogs` in `guest.ps1`). OBS's crash dialog says it saves the
+  report whatever the answer, so it should be there while the dialog waits,
+  though no run has shown that yet. Its `analyze.ps1` also says where the
+  stamps fell on [the frame grid](#the-frame-grid), as a receiver would
+  count them. With
   `-Receive`, for an MSI that has the receiver's module, OBS takes its own
   stream in instead (`loopback.ps1`, `analyze-loopback.ps1`; see
   [Receiving](#receiving)).

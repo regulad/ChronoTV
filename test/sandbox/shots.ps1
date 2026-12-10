@@ -144,7 +144,7 @@ try {
     "FAILED: $_"
     try { Save-Screen 'screen-failed' } catch {}
 } finally {
-    Copy-Item "$env:APPDATA\obs-studio\logs\*.txt" $out -ErrorAction SilentlyContinue
+    Save-ObsLogs
     Stop-Transcript | Out-Null
     New-Item -ItemType File -Force "$out\shots.done" | Out-Null
 }

@@ -89,7 +89,19 @@ function Test-Obs($installer, [string] $out) {
         } else {
             & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out
         }) | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host
-    $LASTEXITCODE -eq 0
+    $passed = $LASTEXITCODE -eq 0
+    # An OBS that crashed, or had to be killed, fails whatever its stream did:
+    # one crashed as it closed, after a stream that passed (2026-12-09).
+    foreach ($crash in Get-ChildItem $out -Filter 'Crash *.txt') {
+        "FAIL: OBS crashed ($($crash.Name)):" | Out-Host
+        Get-Content $crash.FullName -TotalCount 60 | Out-Host
+        $passed = $false
+    }
+    if (Select-String -Path "$out\$name.txt" -Pattern '^(OBS|first) did not exit' -Quiet) {
+        "FAIL: OBS didn't exit when it was closed, and was killed" | Out-Host
+        $passed = $false
+    }
+    $passed
 }
 
 $work = [IO.Directory]::CreateTempSubdirectory('chronotv-sandbox-').FullName
