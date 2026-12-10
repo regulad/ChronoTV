@@ -31,9 +31,7 @@ bar](screenshots/obs-clock.png)
   Text (GDI+), with a date format in place of its text.
 - **ChronoTV Receiver,** a source that takes in a stream another OBS with
   ChronoTV sends, and shows each of its frames in its slot of the grid (see
-  [Receiving streams](#receiving-streams)). It's an experiment.
-
-It's in early development.
+  [Receiving streams](#receiving-streams)).
 
 ## Requirements
 
@@ -56,11 +54,12 @@ clock.
 
 ## Receiving streams
 
-ChronoTV Receiver takes in a stream that another OBS with ChronoTV sends, and
+ChronoTV Receiver takes in a stream that includes MISB ST 0604 timestamps, and
 shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
-with the others, and with this OBS's own sources. It's an experiment: video
-only, decoded on the CPU, in 8-bit SDR.
+with the others, and with this OBS's own sources. 
+
+WIP: video only, decoded on the CPU, in 8-bit SDR.
 
 On each OBS that sends:
 
