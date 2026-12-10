@@ -6,7 +6,7 @@ _extends: .github
 repository:
   name: ChronoTV
   description: >-
-    OBS Studio plugin containing chromometry features for productions crossing
+    OBS Studio plugin containing chronometry features for productions crossing
     latency-variable networks: genlock to the SMPTE ST 2059-1 frame grid, stamp
     outgoing streams with MISB ST 0604 timestamps, and align incoming streams
     containing compatible stamps.
