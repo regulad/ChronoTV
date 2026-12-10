@@ -52,7 +52,15 @@ param(
     # OBS takes its own stream in, with the receiver source.
     [switch] $Receive,
     # The receiver source's latency, in frames.
-    [int] $Latency = 120
+    [int] $Latency = 120,
+    # How many times OBS starts, streams and closes, in one sandbox
+    # (loopback.ps1, stream.ps1).
+    [int] $Cycles = 1,
+    # Without -Receive: the clock source in OBS's scene too (stream.ps1).
+    [switch] $Clock,
+    # With -Receive: for how many seconds of each stream obs-websocket renders
+    # the scene again and again (loopback.ps1).
+    [int] $Stress = 0
 )
 
 . (Join-Path $PSScriptRoot 'host.ps1')
@@ -69,12 +77,15 @@ $kit = Resolve-Kit $Msi
 function Test-Obs($installer, [string] $out) {
     New-Item -ItemType Directory $out | Out-Null
     $id = Start-ChronoTVSandbox -Installer $installer -Kit $kit -Dl $dl -Out $out -FFmpeg $ffmpeg -From $older
-    $name, $arguments = $Receive ? ('loopback', "-Seconds $Seconds -Latency $Latency") : ('stream', "-Seconds $Seconds")
+    $name, $arguments = $Receive ? ('loopback', "-Seconds $Seconds -Latency $Latency -Cycles $Cycles -Stress $Stress") : ('stream', "-Seconds $Seconds -Cycles $Cycles$($Clock ? ' -Clock' : '')")
+    # A cycle after the first takes OBS's start, its stream and its close.
+    $minutes = [math]::Ceiling($Seconds / 60) + 6 + ($Cycles - 1) * [math]::Ceiling(($Seconds + 60) / 60)
+    if ($Receive) { $minutes += $Cycles * [math]::Ceiling($Stress / 60) }
     try {
         wsb exec --id $id -r ExistingLogin -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\$name.ps1 $arguments" | Out-Null
-        if (-not (Wait-File "$out\$name.done" ([math]::Ceiling($Seconds / 60) + 6))) { throw 'The stream never finished.' }
+        if (-not (Wait-File "$out\$name.done" $minutes)) { throw 'The stream never finished.' }
         Get-Content "$out\$name.txt" |
-            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|loopback-|(stream|loopback) finished|FAILED' |
+            Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|loopback-|cycle |stress:|\.dmp |no dump|(stream|loopback) finished|FAILED' |
             Out-Host
         # The plugin's lines, and libobs's own if it couldn't load it, as where
         # OBS's FFmpeg isn't the one it links.
@@ -98,6 +109,12 @@ function Test-Obs($installer, [string] $out) {
     }
     if (Select-String -Path "$out\$name.txt" -Pattern '^(OBS|first) did not exit' -Quiet) {
         "FAIL: OBS didn't exit when it was closed, and was killed" | Out-Host
+        $passed = $false
+    }
+    # OBS stopped answering obs-websocket, and was dumped (obs-hung.dmp) and
+    # killed (guest.ps1's Stop-HungObs).
+    if (Select-String -Path "$out\$name.txt" -Pattern '^OBS hung' -Quiet) {
+        "FAIL: OBS hung, and was killed" | Out-Host
         $passed = $false
     }
     $passed

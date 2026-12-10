@@ -198,9 +198,9 @@ function Start-Obs([string[]] $Arguments = @()) {
 }
 
 # The host fails a run whose OBS had to be killed (run.ps1), by this line.
-function Stop-Obs([Diagnostics.Process] $Obs, [string] $Name) {
+function Stop-Obs([Diagnostics.Process] $Obs, [string] $Name, [string] $Shot = "screen-$Name-stuck") {
     $Obs.CloseMainWindow() | Out-Null
-    if (-not $Obs.WaitForExit(30000)) { "$Name did not exit; killing it"; Save-Screen "screen-$Name-stuck"; $Obs.Kill() }
+    if (-not $Obs.WaitForExit(30000)) { "$Name did not exit; killing it"; Save-Screen $Shot; $Obs.Kill() }
 }
 
 # OBS's logs, and its crash reports where it crashed, for the host to read.
@@ -224,17 +224,27 @@ function Initialize-Obs {
     Stop-Obs $first 'first'
 }
 
+# Waits for a step of an obs-websocket request, and fails it if OBS doesn't
+# answer in 30 s. Without a limit, an OBS whose graphics thread had stopped
+# held the script until the host gave up on the run and stopped the sandbox,
+# with OBS's logs still in it (2026-12-09).
+function Wait-Obs([Threading.Tasks.Task] $Task, [string] $What) {
+    if (-not $Task.Wait(30000)) { throw "OBS didn't answer $What in 30 s" }
+}
+
 # One obs-websocket 5 request, with no events subscribed. Returns the
 # response's JSON.
 function Invoke-Obs([string] $RequestType, [hashtable] $RequestData = @{}) {
     $ct = [Threading.CancellationToken]::None
     $ws = New-Object System.Net.WebSockets.ClientWebSocket
-    $ws.ConnectAsync([Uri]'ws://127.0.0.1:4455', $ct).Wait()
+    Wait-Obs ($ws.ConnectAsync([Uri]'ws://127.0.0.1:4455', $ct)) "$RequestType's connection"
     $buf = New-Object byte[] 65536
     $receive = {
         $text = ''
         do {
-            $r = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $ct).Result
+            $task = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $ct)
+            Wait-Obs $task $RequestType
+            $r = $task.Result
             $text += [Text.Encoding]::UTF8.GetString($buf, 0, $r.Count)
         } until ($r.EndOfMessage)
         $text
@@ -242,7 +252,7 @@ function Invoke-Obs([string] $RequestType, [hashtable] $RequestData = @{}) {
     $send = {
         param([string] $s)
         $b = [Text.Encoding]::UTF8.GetBytes($s)
-        $ws.SendAsync([ArraySegment[byte]]::new($b), 'Text', $true, $ct).Wait()
+        Wait-Obs ($ws.SendAsync([ArraySegment[byte]]::new($b), 'Text', $true, $ct)) $RequestType
     }
     & $receive | Out-Null
     & $send '{"op":1,"d":{"rpcVersion":1,"eventSubscriptions":0}}'
@@ -250,8 +260,45 @@ function Invoke-Obs([string] $RequestType, [hashtable] $RequestData = @{}) {
     $request = @{ op = 6; d = @{ requestType = $RequestType; requestId = '1'; requestData = $RequestData } }
     & $send (ConvertTo-Json $request -Compress -Depth 10)
     $response = & $receive
-    $ws.CloseAsync('NormalClosure', '', $ct).Wait()
+    Wait-Obs ($ws.CloseAsync('NormalClosure', '', $ct)) "$RequestType's closing"
     $response
+}
+
+# A full dump of a process, $Name.dmp in C:\out, for its threads' stacks:
+# OBS's crash handler writes a report but no dump, and a hung OBS writes
+# nothing. Windows' own MiniDumpWriteDump, as procdump uses.
+function Save-Dump([Diagnostics.Process] $Process, [string] $Name) {
+    if (-not ('ChronoTVDump' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ChronoTVDump {
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    public static extern bool MiniDumpWriteDump(IntPtr process, uint processId, SafeHandle file, uint type, IntPtr exception, IntPtr userStream, IntPtr callback);
+}
+'@
+    }
+    $file = [IO.File]::Create("$out\$Name.dmp")
+    try {
+        # MiniDumpWithFullMemory, MiniDumpWithHandleData,
+        # MiniDumpWithUnloadedModules and MiniDumpWithThreadInfo.
+        if (-not [ChronoTVDump]::MiniDumpWriteDump($Process.Handle, [uint32] $Process.Id, $file.SafeFileHandle, 0x1026, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            throw "MiniDumpWriteDump failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+        }
+    } finally {
+        $file.Dispose()
+    }
+    "$Name.dmp written"
+}
+
+# After a failure: an OBS still running is dumped, then ended, which the host
+# fails the run for (run.ps1).
+function Stop-HungObs([Diagnostics.Process] $Obs) {
+    if (-not $Obs -or $Obs.HasExited) { return }
+    try { Save-Dump $Obs 'obs-hung' } catch { "no dump: $_" }
+    'OBS hung; killing it'
+    $Obs.Kill()
 }
 
 # One obs-websocket request, which has to succeed. Returns its data.
