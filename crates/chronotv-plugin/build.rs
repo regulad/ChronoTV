@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Declares the plugin's own C++ (`src/status-bar.cpp` and
-//! `src/settings-dialog.cpp`), which CMake links this crate beside, from
+//! Declares the plugin's own C++ (`src/status-bar.cpp`,
+//! `src/settings-dialog.cpp` and `src/title-bar.cpp`), which CMake links this
+//! crate beside, from
 //! their headers, so that each is declared once.
 
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let mut includes = String::new();
 
-    for name in ["status-bar.h", "settings-dialog.h"] {
+    for name in ["status-bar.h", "settings-dialog.h", "title-bar.h"] {
         let header = manifest.join("../../src").join(name);
 
         println!("cargo::rerun-if-changed={}", header.display());
@@ -24,7 +25,7 @@ fn main() {
 
     bindgen::Builder::default()
         .header_contents("chronotv-shell.h", &includes)
-        .allowlist_function("chronotv_(status_bar|settings)_.*")
+        .allowlist_function("chronotv_(status_bar|settings|title_bar)_.*")
         // An enum's values as constants, under the names the header gives
         // them.
         .default_enum_style(bindgen::EnumVariation::Consts)

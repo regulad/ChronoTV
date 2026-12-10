@@ -1225,7 +1225,8 @@ however well their stamps agree, and what such a source has to go by:
 - **The plugin is Rust,** as Parker decided (2026-12-09): new code by his
   rule for new low-level code, and the C ported with it, in one move,
   calling libobs through FFI. It was C up to 0.2.0, like libobs. Four
-  things still aren't Rust: `status-bar.cpp`, since Qt is C++; the `__try`
+  things still aren't Rust: what goes through Qt, which is C++
+  (`status-bar.cpp`, `settings-dialog.cpp` and `title-bar.cpp`); the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
   which Rust has no syntax for; the module's `module.c`, since OBS's macros
   that declare a module are C's; and sentry-native, another project's C.
@@ -1679,13 +1680,22 @@ however well their stamps agree, and what such a source has to go by:
     on a day has no number. Parker's rule asks him first.
 - **The same string everywhere:** the tag, `v33.2026.12.10`; the package,
   `ChronoTV-33.2026.12.10-x64.msi`; winget's version; Sentry's release,
-  `chronotv@33.2026.12.10`; and OBS's log.
+  `chronotv@33.2026.12.10`; OBS's log; and OBS's title bar.
   - Windows Installer can't hold a year in its version, so the package's
     `ProductVersion` is `33.26.1210` (`date_product_version` in `fe-msi-kit`:
     the major, the year less 2000, and the month times 100 plus the day),
     which Settings' installed apps show. It's above 0.2.0's, so an upgrade
     from 0.2.0 replaces it. The version itself is the package's
     `ChronoTVVersion` property, which winget's manifests carry.
+- **OBS's title bar shows it after OBS's own,** as Parker asked
+  (2026-12-10): `OBS 33.0.3 - ChronoTV 33.2026.12.10 - Profile: ... -
+  Scenes: ...` (`src/title-bar.cpp`). OBS's frontend API has nothing for the
+  title, so it goes through Qt, as the status bar does, and OBS sets its
+  title again whenever the profile or the scene collection changes
+  (`OBSBasic::UpdateTitleBar` in 33.0.0's
+  `frontend/widgets/OBSBasic.cpp`): a filter on the window's events puts
+  the version back each time. A title laid out otherwise gets it at its
+  end.
 
 ## Commits
 

@@ -86,6 +86,10 @@ fn frontend_event(event: sys::obs_frontend_event) {
             timesync_warning::warn();
             clock_status::start();
             frame_status::start();
+            let version = obs::c_string(&obs::version());
+            // SAFETY: this is the UI thread, as the frontend's events are, and
+            // the version is a terminated string, which the title bar copies.
+            unsafe { shell::chronotv_title_bar_start(version.as_ptr()) };
         }
         // Each before the frontend starts its output.
         sys::OBS_FRONTEND_EVENT_STREAMING_STARTING => {
@@ -103,6 +107,8 @@ fn frontend_event(event: sys::obs_frontend_event) {
             hook::unhook_all();
             frame_status::stop();
             clock_status::stop();
+            // SAFETY: this is the UI thread.
+            unsafe { shell::chronotv_title_bar_stop() };
             disciplined_clock::stop();
         }
         _ => {}
@@ -180,6 +186,8 @@ fn unload() {
     hook::unhook_all();
     frame_status::stop();
     clock_status::stop();
+    // SAFETY: OBS unloads its modules on its UI thread.
+    unsafe { shell::chronotv_title_bar_stop() };
     // After libobs's graphics thread has stopped, when OBS's own frontend
     // sent no exit event: the tick callbacks outlive the modules
     // (`obs_shutdown()` in `libobs/obs.c`).

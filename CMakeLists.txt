@@ -212,8 +212,9 @@ corrosion_set_env_vars(
 corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
 
 # chronotv.dll: OBS's module macros, which are C's (src/module.c), the status
-# bar's labels and the settings dialog, which are Qt's, so C++
-# (src/status-bar.cpp, src/settings-dialog.cpp), and the Rust, which brings
+# bar's labels, the settings dialog and the title bar's version, which are
+# Qt's, so C++ (src/status-bar.cpp, src/settings-dialog.cpp,
+# src/title-bar.cpp), and the Rust, which brings
 # sentry-native with it. What sentry-native's CMakeLists
 # links on Windows (_SENTRY_PLATFORM_LIBS) and advapi32, which it reads the
 # registry with, are this link's to name, since a static library names none,
@@ -221,7 +222,7 @@ corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
 # OBS 33 has them under, which carry FFmpeg's major versions, so an OBS with
 # another FFmpeg can't load the plugin, as Parker accepted (2026-12-10;
 # AGENTS.md, "Receiving").
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp src/settings-dialog.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp src/settings-dialog.cpp src/title-bar.cpp)
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
   PRIVATE chronotv_plugin dbghelp shlwapi version winhttp synchronization advapi32
