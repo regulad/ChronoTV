@@ -619,9 +619,18 @@ a breaking change (see [Versioning](#versioning)).
     proportional servo locked from 4.515 ms after in 529 frames, 8.8 s, and
     held every frame of the 40,108 after, 11 minutes, within -39 to +100 us,
     pairing the clocks for every one.
+  - The PI servo, in the same OBS (2026-12-10), started 2.777 ms before
+    its alignment point, came within a line, 11.122 us, after 429 frames,
+    and overshot by 45 us or more. It held within a line from frame 890,
+    14.8 s on, which Parker saw as the status bar turning green about 20 s
+    after he started OBS, with its integral at `-38.581 ppm` in its log. A
+    recording made after had all 284 of its frames' stamps within `-1.000`
+    to `+0.333` us of the grid, all that a stamp's microsecond resolves, and
+    every status byte `0x9F`. The log called the clock locked at frame 429
+    and lost at 464, in the overshoot.
   - Not tried: audio from a device, whose samples come at the device's own
     rate while OBS's audio clock is steered; 60 fps; a render loop that falls
-    behind; a run of hours; and the PI servo in OBS.
+    behind; and a run of hours.
   - The slot is found by reading the module's own headers. DbgHelp's
     `ImageDirectoryEntryToDataEx()` finds an import directory, but "All
     DbgHelp functions, such as this one, are single threaded" (Microsoft
@@ -830,7 +839,9 @@ however well their stamps agree, and what such a source has to go by:
   multitrack output and other plugins' outputs, which the frontend's API
   doesn't name, and the custom FFmpeg recording output (`ffmpeg_output`),
   which encodes for itself, so no encoded packet of it passes through
-  libobs. The virtual camera's frames are raw. Recordings in hybrid MP4
+  libobs. The virtual camera's frames are raw. A Matroska recording
+  (`ffmpeg_muxer`) kept every frame's stamp (2026-12-10; see
+  [The frame grid](#the-frame-grid)). Recordings in hybrid MP4
   (`mp4_output`) haven't been tried: OBS's own muxer writes them, and
   whether it keeps every SEI NAL unit wasn't checked.
 - The frontend has set the stream output's encoders by then
