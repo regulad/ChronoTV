@@ -367,11 +367,31 @@ a breaking change (see [Versioning](#versioning)).
 ### The status bar
 
 <!-- LTeX: rules-=EN_COMPOUNDS_TIME_SERVER -->
-- The plugin shows the clock in OBS's status bar, right after the FPS, as
-  Parker asked (2026-12-08): how far Windows Time reckons the clock is off
+- **The plugin shows three labels in OBS's status bar, right after the
+  FPS,** in this order (`chronotv_status_bar_item` in `src/status-bar.h`):
+  the frame's place on [the frame grid](#the-frame-grid) and the frame's
+  time, both as Parker asked (2026-12-09), then the clock, as he asked first
+  (2026-12-08).
+  - The frame's place is how far the frame OBS renders falls from its
+    alignment point, in milliseconds to two places, as Parker asked: `+`
+    after it and `-` before, and `+/-0.00ms`, with a plus-minus sign for the
+    `+/-`, within 5 us either way (`phase_figure()` in `grid.rs`). It's
+    green at `+/-0.00ms` and red otherwise, as he asked: it's there to watch
+    the disciplined clock, and to steer by when genlock comes. So it reads
+    red most of the time, since the disciplined clock held OBS's frames
+    within -148 to +3 us once locked (see [The frame grid](#the-frame-grid)).
+  - The frame's time is in UTC, in the clock source's default format (see
+    [The clock source](#the-clock-source)), in the theme's own text color,
+    never a level's, as Parker asked.
+  - Both are read for every frame, by a tick callback (`frame_status.rs`),
+    from the frame's `cts` through the pairing of clocks the stamps use, as
+    the clock source reads its time. The UI thread shows the latest frame's:
+    one task for it is queued at a time, so a busy UI thread skips frames
+    rather than fall behind.
+- The clock's label shows how far Windows Time reckons the clock is off
   (`Computed Time Offset`), plus or minus half of its last round trip to its
-  time server (`NTP Roundtrip Delay`), as `1234.0us +/- 8.2ms`, with a `μ`
-  for the `u` and a plus-minus sign for the `+/-` (`figures()` in the
+  time server (`NTP Roundtrip Delay`). It reads `1234.0us +/- 8.2ms`, with a
+  `μ` for the `u` and a plus-minus sign for the `+/-` (`figures()` in the
   check's `status_bar.rs`). The offset is in microseconds, and half the
   round trip in milliseconds, the unit a round trip is measured in, as
   `ping` gives it, as Parker asked (2026-12-08); both were in microseconds
@@ -429,27 +449,29 @@ a breaking change (see [Versioning](#versioning)).
   took 1.09 ms with them open, against 343 ms for one that opens them (the
   C's probe, Parker's machine, 2026-12-08). Each reading goes to OBS's UI
   thread through `obs_queue_task(OBS_TASK_UI)`.
-- `src/status-bar.cpp`, the plugin's only C++, puts a `QLabel` in the
-  status bar, for `clock_status.rs`, which calls it through the declarations
-  `bindgen` reads from `src/status-bar.h`. OBS's frontend API has nothing
+- `src/status-bar.cpp`, the plugin's only C++, puts the labels in the
+  status bar, a `QLabel` each, for `clock_status.rs` and `frame_status.rs`,
+  which call it through the declarations `bindgen` reads from
+  `src/status-bar.h`. OBS's frontend API has nothing
   for the status bar, so it goes through Qt's own API on OBS's main window,
   which `obs_frontend_get_main_window()` returns. OBS's own status widget, a
   `StatusBarWidget`, holds each of its labels in a `QFrame`, the FPS's last
   (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0, unchanged in 33.0.3), which
   the theme draws with a separator and padding (`StatusBarWidget > QFrame`
-  in `Yami.obt`). So the label goes in a frame of its own at the end of that
-  widget's layout, and the theme draws it as OBS's own (2026-12-08). Put
+  in `Yami.obt`). So each label goes in a frame of its own at the end of
+  that widget's layout, and the theme draws it as OBS's own (2026-12-08). Put
   after the widget with `addPermanentWidget()` at first, it had neither: it
   touched a maximized window's right edge, and sat 3 px above the FPS
   (`screenshots.ps1`'s `obs-clock.png` before the fix, OBS 33.0.3); in
   the frame, its digits line up with the FPS's. An OBS laid out otherwise
-  still gets it that way. It grows to fit its text but never shrinks, so
+  still gets them that way. Each grows to fit its text but never shrinks, so
   the status bar doesn't shift as the digits change, as OBS keeps its FPS.
-- It starts when OBS has loaded, and stops at `OBS_FRONTEND_EVENT_EXIT`,
+- They start when OBS has loaded, and stop at `OBS_FRONTEND_EVENT_EXIT`,
   which OBS sends from its main window's `closeEvent`, while the window is
-  still there: the thread is joined and the label deleted. Unloading stops
-  it again, which does nothing by then. The label is held by a `QPointer`,
-  so a reading queued before the stop finds no label, and does nothing.
+  still there: the tick callback is removed, the clock's thread joined, and
+  the labels deleted. Unloading stops them again, which does nothing by
+  then. Each label is held by a `QPointer`, so a reading queued before the
+  stop finds no label, and does nothing.
 - The plugin is built against Qt 6.11.1, the `qt6` download that
   `buildspec.json` pins, which is the one OBS 33.0.0 pins for itself, and
   runs on the Qt that OBS loads. Qt's minor releases keep binary
@@ -1092,7 +1114,8 @@ however well their stamps agree, and what such a source has to go by:
     `chronotv.dll`. `hook.rs` hooks the stream output and stamps its
     packets, and `clock_source.rs` is the clock source (see
     [The clock source](#the-clock-source)). `timesync_warning.rs` reports
-    the check in OBS, `clock_status.rs` reads the clock for the status bar
+    the check in OBS, `clock_status.rs` reads the clock for the status bar,
+    and `frame_status.rs` the frame's time and its place on the frame grid
     (see [The status bar](#the-status-bar)), and `dialog.rs` shows the
     plugin's warnings over OBS's window. `disciplined_clock.rs` is the
     disciplined clock (see [The frame grid](#the-frame-grid));

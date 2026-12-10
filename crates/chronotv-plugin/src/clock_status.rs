@@ -5,6 +5,9 @@
 //! `src/status-bar.cpp`. The check's thread (`timesync_warning.rs`) can't
 //! take it: it waits on Windows Time for up to 10 s at a time while OBS
 //! starts.
+//!
+//! [`stop`] takes all of the plugin's labels out of the status bar, the
+//! frame's (`frame_status.rs`) too, so it comes after that one's own stop.
 
 use std::ffi::{CStr, CString, c_void};
 use std::sync::{Mutex, mpsc};
@@ -75,7 +78,9 @@ fn show_reading(reading: &Reading) {
 
     // SAFETY: this is the UI thread, and both texts are terminated and live
     // through the call, which copies them.
-    unsafe { shell::chronotv_status_bar_set(bar_level(reading.level), text, tooltip) };
+    unsafe {
+        shell::chronotv_status_bar_set(shell::CHRONOTV_STATUS_BAR_CLOCK, bar_level(reading.level), text, tooltip)
+    };
 }
 
 /// A task on OBS's UI thread, so an entry point.
@@ -155,8 +160,8 @@ pub fn start() {
     }
 }
 
-/// Takes the clock out of the status bar, while OBS's window is still there
-/// or as the plugin unloads.
+/// Takes the clock, and the plugin's other labels, out of the status bar,
+/// while OBS's window is still there or as the plugin unloads.
 pub fn stop() {
     let running = obs::lock(&RUNNING).take();
 
@@ -165,7 +170,8 @@ pub fn stop() {
         // A panic in it was caught and reported where it happened.
         let _ = thread.join();
     }
-    // What's still queued for the UI thread finds no label, and does nothing.
+    // What's still queued for the UI thread, of either module, finds no
+    // label, and does nothing.
     //
     // SAFETY: this is the UI thread.
     unsafe { shell::chronotv_status_bar_destroy() };

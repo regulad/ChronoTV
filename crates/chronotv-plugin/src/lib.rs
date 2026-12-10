@@ -11,7 +11,8 @@
 //! - `clock_source.rs` is the clock source (AGENTS.md, "The clock source");
 //! - `timesync_warning.rs` checks the clock once OBS has loaded and as each
 //!   stream starts, and `clock_status.rs` shows it in OBS's status bar
-//!   (AGENTS.md, "Keeping the clock accurate" and "The status bar");
+//!   (AGENTS.md, "Keeping the clock accurate" and "The status bar"), beside
+//!   the frame's time and its place on the frame grid (`frame_status.rs`);
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
 //! - `disciplined_clock.rs` steers OBS's clock until its frames fall on the
 //!   frame grid (AGENTS.md, "The frame grid").
@@ -32,6 +33,7 @@ mod clock_source;
 mod clock_status;
 mod dialog;
 mod disciplined_clock;
+mod frame_status;
 mod hook;
 mod shell;
 mod timesync_warning;
@@ -74,6 +76,7 @@ fn frontend_event(event: sys::obs_frontend_event) {
         sys::OBS_FRONTEND_EVENT_FINISHED_LOADING => {
             timesync_warning::warn();
             clock_status::start();
+            frame_status::start();
         }
         // After the frontend has set up the output, before it starts it.
         sys::OBS_FRONTEND_EVENT_STREAMING_STARTING => {
@@ -85,6 +88,7 @@ fn frontend_event(event: sys::obs_frontend_event) {
         // (`OBSBasic::closeEvent`).
         sys::OBS_FRONTEND_EVENT_EXIT => {
             hook::unhook();
+            frame_status::stop();
             clock_status::stop();
             disciplined_clock::stop();
         }
@@ -157,6 +161,7 @@ fn unload() {
     // SAFETY: the callback and param it was added with.
     unsafe { sys::obs_frontend_remove_event_callback(Some(on_frontend_event), ptr::null_mut()) };
     hook::unhook();
+    frame_status::stop();
     clock_status::stop();
     // After libobs's graphics thread has stopped, when OBS's own frontend
     // sent no exit event: the tick callbacks outlive the modules

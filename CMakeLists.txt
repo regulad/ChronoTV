@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 project(${_name} VERSION ${_version})
 
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
-# For the clock in OBS's status bar (src/status-bar.cpp).
+# For the plugin's labels in OBS's status bar (src/status-bar.cpp).
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
 option(CHRONOTV_RECEIVER "Build the receiver's module too, a prototype, which links OBS's FFmpeg" OFF)
