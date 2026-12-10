@@ -171,6 +171,42 @@ a breaking change (see [Versioning](#versioning)).
   isn't affected.
 - How close two machines agree is set by how well each one's clock is
   synchronized (NTP, PTP), which the plugin checks but doesn't do (below).
+- The time is the system clock's plus the clock slide, where one is set
+  (below).
+
+### The clock slide
+
+- **ChronoTV's time can run behind the system clock,** by 0 to 10 s, as
+  Parker asked (2026-12-10): `Clock slide`, in the dialog that OBS's Tools
+  menu opens, `ChronoTV Settings` (`settings.rs` in the plugin's crate,
+  `src/settings-dialog.cpp`). It's for an OBS that takes streams in. Slid
+  back by how late they arrive, its own frames fall where theirs were
+  stamped, so the streams show in step with its own genlock (see
+  [Receiving](#receiving)).
+- **It's added to the system clock before anything is dated,** in the
+  pairing of clocks (`offset()` in `clock.rs`, `SLIDE_MIN_NS` and
+  `SLIDE_MAX_NS` there), which everything ChronoTV dates goes by: the
+  stamps, the frame grid that the disciplined clock steers to, the clock
+  source, the status bar's time and the receiver source. So an OBS slid back
+  stamps its outputs with the slid time, and renders on the grid as the slid
+  time counts it.
+- A change takes effect at the next frame. The stamp after it has its
+  discontinuity bit set, and its reverse bit where the clock slid back (see
+  [The bitstream contract](#the-bitstream-contract)), and the disciplined
+  clock steers OBS's frames to where the grid moved, at up to 500 ppm,
+  unless the change is a whole number of frames.
+- The status bar's time shows it after its `Z`, as Parker asked:
+  `2026-12-10 05:04:48.942Z-10s` (`slide_suffix()` in
+  `crates/chronotv-clock-format`). The clock source shows the slid time
+  without it.
+- It's kept to the millisecond in `settings.json`, in the plugin's folder
+  of OBS's settings (`plugin_config\chronotv`), for every profile and scene
+  collection alike, and applied as the plugin loads. OBS's frontend API lets
+  a plugin add nothing to OBS's own Settings, only to its Tools menu
+  (`obs_frontend_add_tools_menu_item`), and docks.
+- Each output's transaction carries it, `clock.slide_ms` (see
+  [Diagnostics](#diagnostics)), so that stamps meant to be behind aren't
+  taken for a clock that far off.
 
 ### Keeping the clock accurate
 
@@ -399,7 +435,8 @@ a breaking change (see [Versioning](#versioning)).
     it.
   - The frame's time is in UTC, in the clock source's default format (see
     [The clock source](#the-clock-source)), in the theme's own text color,
-    never a level's, as Parker asked.
+    never a level's, as Parker asked, with the clock slide after its `Z`
+    where there's one (see [The clock slide](#the-clock-slide)).
   - Both are read for every frame, by a tick callback (`frame_status.rs`),
     from the frame's `cts` through the pairing of clocks the stamps use, as
     the clock source reads its time. The UI thread shows the latest frame's:
@@ -722,7 +759,9 @@ however well their stamps agree, and what such a source has to go by:
   stay in OBS's log, since an SRT URL can hold a passphrase.
 - **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
   plugin's crate) is a synchronous source, with a URL and a latency in
-  frames, 120 unless set. As libobs ticks it, it takes the `cts` of the
+  frames, which adds to the [clock slide](#the-clock-slide): 0 unless set,
+  and 120 until the slide came (2026-12-10). As libobs ticks it, it takes
+  the `cts` of the
   frame about to be rendered to UTC through the pairing of clocks that the
   stamps use, counts it on [the frame grid](#the-frame-grid) as frame `n`,
   and asks for the stream's frame `n - L`. It draws that frame, or keeps the
@@ -1049,8 +1088,9 @@ however well their stamps agree, and what such a source has to go by:
   - the plugin: a session for each run of OBS; a transaction for each run
     of an output it stamps (`finish_transaction()` in `hook.rs`), `stream`
     (`obs.stream`), `recording` (`obs.recording`) or `replay buffer`
-    (`obs.replay_buffer`), with its counts and where its frames fell on
-    [the frame grid](#the-frame-grid); its faults as errors, other trouble
+    (`obs.replay_buffer`), with its counts, where its frames fell on
+    [the frame grid](#the-frame-grid), and the
+    [clock slide](#the-clock-slide); its faults as errors, other trouble
     as breadcrumbs; the stream's encoder and codec as tags, from its first
     packet until it's unhooked, so that its errors name them (the scope's
     tags hold one value each, so the stream's alone); and the

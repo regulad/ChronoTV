@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 project(${_name} VERSION ${_version})
 
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
-# For the plugin's labels in OBS's status bar (src/status-bar.cpp).
+# For the plugin's labels in OBS's status bar and its settings dialog (src/).
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
 
@@ -212,15 +212,16 @@ corrosion_set_env_vars(
 corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
 
 # chronotv.dll: OBS's module macros, which are C's (src/module.c), the status
-# bar's labels, which are Qt's, so C++ (src/status-bar.cpp), and the Rust,
-# which brings sentry-native with it. What sentry-native's CMakeLists
+# bar's labels and the settings dialog, which are Qt's, so C++
+# (src/status-bar.cpp, src/settings-dialog.cpp), and the Rust, which brings
+# sentry-native with it. What sentry-native's CMakeLists
 # links on Windows (_SENTRY_PLATFORM_LIBS) and advapi32, which it reads the
 # registry with, are this link's to name, since a static library names none,
 # and so are FFmpeg's import libraries. Those name FFmpeg's DLLs by the names
 # OBS 33 has them under, which carry FFmpeg's major versions, so an OBS with
 # another FFmpeg can't load the plugin, as Parker accepted (2026-12-10;
 # AGENTS.md, "Receiving").
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp src/settings-dialog.cpp)
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
   PRIVATE chronotv_plugin dbghelp shlwapi version winhttp synchronization advapi32

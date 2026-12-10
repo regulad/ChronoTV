@@ -2,12 +2,46 @@
 
 //! Pairs libobs's monotonic clock, `os_gettime_ns()`, with the system's UTC
 //! clock, to convert a frame's `cts` to UTC (AGENTS.md, "What the time
-//! means").
+//! means"), with the clock slide added (AGENTS.md, "The clock slide").
+//!
+//! Everything ChronoTV dates goes through [`offset`]: the stamps, the frame
+//! grid the disciplined clock steers to, the clock source and the status
+//! bar's time, and the frames the receiver source asks for. So the slide
+//! moves them all at once, and nothing else needs to know of it.
+
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 
 use chronotv_obs_sys as sys;
+
+/// The least clock slide, in nanoseconds: 10 s behind the system clock, as
+/// Parker set it (2026-12-10).
+pub const SLIDE_MIN_NS: i64 = -10_000_000_000;
+
+/// The most: none. ChronoTV's time never runs ahead of the system clock.
+pub const SLIDE_MAX_NS: i64 = 0;
+
+/// The clock slide, in nanoseconds, from [`SLIDE_MIN_NS`] to [`SLIDE_MAX_NS`].
+static SLIDE_NS: AtomicI64 = AtomicI64::new(0);
+
+/// The clock slide: how far ChronoTV's time runs from the system clock's, in
+/// nanoseconds, 0 or less.
+pub fn slide_ns() -> i64 {
+    SLIDE_NS.load(Ordering::Relaxed)
+}
+
+/// Sets the clock slide, to within its limits, and returns what it set. The
+/// next pairing takes it, so a stamp marks the step (its status byte's
+/// discontinuity), and the disciplined clock steers OBS's frames to where the
+/// grid has moved.
+pub fn set_slide_ns(slide_ns: i64) -> i64 {
+    let slide_ns = slide_ns.clamp(SLIDE_MIN_NS, SLIDE_MAX_NS);
+
+    SLIDE_NS.store(slide_ns, Ordering::Relaxed);
+    slide_ns
+}
 
 /// A pairing is accepted only if the two `os_gettime_ns()` readings around the
 /// UTC reading are at most this far apart, so that the offset is good to half
@@ -40,9 +74,10 @@ fn utc_now_ns() -> i64 {
     (ticks.cast_signed() - FILETIME_UNIX_EPOCH) * 100
 }
 
-/// UTC - `os_gettime_ns()`, in nanoseconds: UTC is read between two readings
-/// of `os_gettime_ns()`, a few times, and the offset is taken at the midpoint
-/// of the narrowest bracket. `None` if no bracket was narrow enough.
+/// UTC + the clock slide - `os_gettime_ns()`, in nanoseconds: UTC is read
+/// between two readings of `os_gettime_ns()`, a few times, and the offset is
+/// taken at the midpoint of the narrowest bracket. `None` if no bracket was
+/// narrow enough.
 pub fn offset() -> Option<i64> {
     let mut narrowest = MAX_BRACKET_NS + 1;
     let mut offset_ns = 0;
@@ -57,5 +92,5 @@ pub fn offset() -> Option<i64> {
             offset_ns = utc - (before + width / 2).cast_signed();
         }
     }
-    (narrowest <= MAX_BRACKET_NS).then_some(offset_ns)
+    (narrowest <= MAX_BRACKET_NS).then_some(offset_ns.saturating_add(slide_ns()))
 }

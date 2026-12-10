@@ -18,11 +18,13 @@ const FUNCTIONS: &str = "\
     |obs_source_(create_private|release|update|properties|video_render|get_width|get_height)\
     |obs_get_source_(properties|defaults)\
     |obs_data_(create|release|apply|erase|first|get_string|get_default_obj|array_release)\
-    |obs_data_set_(bool|string)|obs_data_get_int|obs_data_set_default_(string|double|int|bool|obj|array)\
+    |obs_data_(create_from_json_file_safe|save_json_safe)\
+    |obs_data_set_(bool|string|int)|obs_data_get_int|obs_data_set_default_(string|double|int|bool|obj|array)\
     |obs_data_item_(next|get_name|has_default_value|gettype|numtype)\
     |obs_data_item_get_default_(string|double|int|bool|obj|array)\
     |obs_properties_(create|add_text|add_int|remove_by_name|add_group)|obs_property_set_long_description\
-    |obs_frontend_(get_(streaming|recording|replay_buffer)_output|(add|remove)_event_callback|get_main_window_handle)";
+    |obs_frontend_(get_(streaming|recording|replay_buffer)_output|(add|remove)_event_callback|get_main_window_handle)\
+    |obs_frontend_add_tools_menu_item";
 
 /// Constants that no function's types bring with them.
 const CONSTANTS: &str =

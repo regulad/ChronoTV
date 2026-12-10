@@ -34,9 +34,12 @@ use crate::{clock, diagnostics, obs, sys};
 const S_URL: &CStr = c"url";
 const S_LATENCY: &CStr = c"latency";
 
-/// The latency a new source starts with, in frames: Parker's example of one
-/// (AGENTS.md, "Scope").
-const DEFAULT_LATENCY: i64 = 120;
+/// The latency a new source starts with, in frames: none, since the clock
+/// slide is what holds a receiving OBS back from real time (AGENTS.md, "The
+/// clock slide"), and the latency only adds to it. It was 120 frames, Parker's
+/// example of a latency (AGENTS.md, "Scope"), until the slide came
+/// (2026-12-10).
+const DEFAULT_LATENCY: i64 = 0;
 
 /// The most latency the source's properties offer, in frames: 10 s at 60
 /// frames per second.

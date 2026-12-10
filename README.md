@@ -15,15 +15,18 @@ bar](screenshots/obs-clock.png)
   each frame within about a microsecond of its slot. The grid is this
   computer's clock's, so two machines line up as closely as their clocks
   agree.
+- **Clock slide.** ChronoTV Settings, in OBS's Tools menu, runs ChronoTV's
+  time up to 10 s behind this computer's clock, so that an OBS that takes
+  streams in shows them in step with its own frames.
 - **Timestamps.** Each frame carries a MISB ST 0604 Precision Time Stamp, in
   ST 0603's MISP time, in its H.264 or HEVC bitstream. Made for OBS's SRT
   output; RTMP may work, but isn't supported.
 - **Status bar.** How far the frame being rendered is from its slot, green
-  within one line of video by VESA's GTF timing; the frame's time, in UTC;
-  and how far off Windows Time reckons the clock is, green within half a
-  frame, yellow within a frame, red beyond, `PENDING` in blue until Windows
-  Time first syncs, and `AUX. CLOCK` where another time client keeps the
-  clock.
+  within one line of video by VESA's GTF timing; the frame's time, in UTC,
+  with the clock slide after it; and how far off Windows Time reckons the
+  clock is, green within half a frame, yellow within a frame, red beyond,
+  `PENDING` in blue until Windows Time first syncs, and `AUX. CLOCK` where
+  another time client keeps the clock.
 - **ChronoTV Clock,** a source that shows each frame's stamp as text: OBS's
   Text (GDI+), with a date format in place of its text.
 

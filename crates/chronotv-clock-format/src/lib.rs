@@ -19,6 +19,28 @@ use std::sync::OnceLock;
 /// The clock source's format until one is set: `2026-12-08 21:04:05.117Z`.
 pub const DEFAULT_FORMAT: &str = "%Y-%m-%d %H:%M:%S.%3NZ";
 
+/// The clock slide as the status bar writes it after the time's `Z`, as
+/// Parker asked (2026-12-10; AGENTS.md, "The clock slide"): nothing where
+/// there's none, and otherwise the seconds, signed, to the millisecond and no
+/// further than it takes, as `-10s`, `-4.5s` and `-0.25s`.
+pub fn slide_suffix(slide_ns: i64) -> String {
+    let ms = slide_ns / 1_000_000;
+
+    if ms == 0 {
+        return String::new();
+    }
+    let sign = if ms < 0 { '-' } else { '+' };
+    let (seconds, fraction) = (ms.unsigned_abs() / 1000, ms.unsigned_abs() % 1000);
+
+    if fraction == 0 {
+        format!("{sign}{seconds}s")
+    } else {
+        let digits = format!("{fraction:03}");
+
+        format!("{sign}{seconds}.{}s", digits.trim_end_matches('0'))
+    }
+}
+
 const NS_PER_S: i64 = 1_000_000_000;
 
 /// Room for a format once GNU `date`'s directives are written out, and for
@@ -268,6 +290,22 @@ mod tests {
     #[test]
     fn the_default_format_is_iso_8601_to_the_millisecond() {
         assert_eq!(formatted(DEFAULT_FORMAT).as_deref(), Some("2026-12-08 21:04:05.117Z"));
+    }
+
+    #[test]
+    fn a_slide_is_written_in_seconds_to_the_millisecond() {
+        assert_eq!(slide_suffix(0), "");
+        assert_eq!(slide_suffix(-999_999), "", "under a millisecond");
+        assert_eq!(slide_suffix(-10_000_000_000), "-10s");
+        assert_eq!(slide_suffix(-4_500_000_000), "-4.5s");
+        assert_eq!(slide_suffix(-250_000_000), "-0.25s");
+        assert_eq!(slide_suffix(-4_004_000_000), "-4.004s");
+        assert_eq!(slide_suffix(-1_000_000), "-0.001s");
+        // A slide is never ahead, but the sign says so if it is.
+        assert_eq!(slide_suffix(2_000_000_000), "+2s");
+        // After the default format's Z, as the status bar shows it.
+        let shown = formatted(DEFAULT_FORMAT).unwrap() + &slide_suffix(-10_000_000_000);
+        assert_eq!(shown, "2026-12-08 21:04:05.117Z-10s");
     }
 
     #[test]

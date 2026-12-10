@@ -85,9 +85,12 @@ fn tick() {
         return;
     };
     let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
-    let Some(time) = clock_format::format(clock_format::DEFAULT_FORMAT, utc_ns) else {
+    let Some(mut time) = clock_format::format(clock_format::DEFAULT_FORMAT, utc_ns) else {
         return;
     };
+    // The clock slide, after the Z, where there's one (AGENTS.md, "The clock
+    // slide"): the time is the slid one.
+    time.push_str(&clock_format::slide_suffix(clock::slide_ns()));
     let phase_ns = grid::position(video.rate, grid::ptp_ns_from_utc(utc_ns)).phase_ns;
     let line_ns = video.line_ns();
     // U+03BC GREEK SMALL LETTER MU.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Declares the plugin's own C++ (`src/status-bar.cpp`), which CMake links
-//! this crate beside, from its header, so that it's declared once.
+//! Declares the plugin's own C++ (`src/status-bar.cpp` and
+//! `src/settings-dialog.cpp`), which CMake links this crate beside, from
+//! their headers, so that each is declared once.
 
 use std::path::PathBuf;
 use std::{env, fs};
@@ -9,16 +10,21 @@ use std::{env, fs};
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let header = manifest.join("../../src/status-bar.h");
+    let mut includes = String::new();
 
-    println!("cargo::rerun-if-changed={}", header.display());
-    // Forward slashes, so that no backslash escapes anything in the #include's
-    // string.
-    let path = fs::canonicalize(&header).expect("status-bar.h").display().to_string().replace('\\', "/");
+    for name in ["status-bar.h", "settings-dialog.h"] {
+        let header = manifest.join("../../src").join(name);
+
+        println!("cargo::rerun-if-changed={}", header.display());
+        // Forward slashes, so that no backslash escapes anything in the
+        // #include's string.
+        let path = fs::canonicalize(&header).expect(name).display().to_string().replace('\\', "/");
+        includes.push_str(&format!("#include \"{path}\"\n"));
+    }
 
     bindgen::Builder::default()
-        .header_contents("chronotv-shell.h", &format!("#include \"{path}\"\n"))
-        .allowlist_function("chronotv_status_bar_.*")
+        .header_contents("chronotv-shell.h", &includes)
+        .allowlist_function("chronotv_(status_bar|settings)_.*")
         // An enum's values as constants, under the names the header gives
         // them.
         .default_enum_style(bindgen::EnumVariation::Consts)

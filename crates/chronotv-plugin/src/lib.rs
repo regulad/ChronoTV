@@ -20,7 +20,9 @@
 //! - `disciplined_clock.rs` steers OBS's clock until its frames fall on the
 //!   frame grid (AGENTS.md, "The frame grid");
 //! - `receiver_source.rs` is the receiver source, an experiment (AGENTS.md,
-//!   "Receiving").
+//!   "Receiving");
+//! - `settings.rs` is ChronoTV's settings, the clock slide, which the Tools
+//!   menu opens (AGENTS.md, "The clock slide").
 //!
 //! What it needs of OBS beyond its bindings is `chronotv-obs`: OBS's log, the
 //! module's text, and the pairing of OBS's clock with UTC.
@@ -40,6 +42,7 @@ mod disciplined_clock;
 mod frame_status;
 mod hook;
 mod receiver_source;
+mod settings;
 mod shell;
 mod timesync_warning;
 
@@ -159,8 +162,11 @@ fn start_diagnostics() {
 
 fn load() {
     start_diagnostics();
+    // Before anything is dated: the clock slide.
+    settings::load();
     clock_source::register();
     receiver_source::register();
+    settings::add_menu_item();
     // SAFETY: the callback is removed, with the same null param, as the
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };

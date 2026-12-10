@@ -415,6 +415,10 @@ fn finish_transaction(hook: &Hook, run: &mut Run) {
         transaction.set(key, frames);
     }
     transaction.set("clock.pairings_failed", run.pairings_failed);
+    // The clock slide as the run ended, so that stamps meant to be that far
+    // behind aren't taken for a clock that far off (AGENTS.md, "The clock
+    // slide").
+    transaction.set("clock.slide_ms", clock::slide_ns() / 1_000_000);
     transaction.set("clock.jumps", u64::from(run.jumps));
     transaction.set("clock.jump_ms", run.jump_ms.as_slice());
     transaction.set("clock.jump_at_s", run.jump_at_s.as_slice());
