@@ -39,11 +39,22 @@ add_test(
 set_tests_properties(receive-probe PROPERTIES FIXTURES_SETUP receive-probe)
 list(APPEND _chronotv_cargo_tests receive-probe)
 
-# The receiver's tests load FFmpeg's DLLs, which are obs-deps' (CMakeLists.txt).
-set_tests_properties(cargo PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_chronotv_ffmpeg_dir}/bin")
-
 # One cargo at a time: each waits for the others' lock on target/ anyway.
-set_tests_properties(${_chronotv_cargo_tests} PROPERTIES RESOURCE_LOCK cargo)
+#
+# Each compiles with the rustc that Corrosion found, as CMake's build does
+# (CARGO_BUILD_RUSTC in Corrosion.cmake). Rust::Cargo is the toolchain's own
+# cargo.exe, which otherwise calls rustup's rustc proxy from PATH, in each
+# crates.io package's own folder, where the package's rust-toolchain.toml
+# steers the proxy: proc-macro2's and quote's ask for rust-src, which rustup
+# then installed for two build scripts at once on GitHub's runner, and the
+# second failed on the first's files (Check, 2026-12-09).
+set_tests_properties(
+  ${_chronotv_cargo_tests}
+  PROPERTIES RESOURCE_LOCK cargo ENVIRONMENT_MODIFICATION "CARGO_BUILD_RUSTC=set:$<TARGET_FILE:Rust::Rustc>"
+)
+
+# The receiver's tests load FFmpeg's DLLs, which are obs-deps' (CMakeLists.txt).
+set_property(TEST cargo APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_chronotv_ffmpeg_dir}/bin")
 
 # Needs PowerShell 7 and FFmpeg with libx264 and libx265; skipped without
 # FFmpeg.
