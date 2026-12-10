@@ -17,7 +17,7 @@ param(
     # For how many seconds of each stream, after its four pictures, the scene
     # is rendered for obs-websocket again and again (GetSourceScreenshot), on
     # its thread rather than OBS's graphics thread: for what happens only now
-    # and then, such as a deadlock between the two (the receiver's source.rs).
+    # and then, such as a deadlock between the two (`receiver_source.rs`).
     [int] $Stress = 0
 )
 
