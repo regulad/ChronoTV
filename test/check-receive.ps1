@@ -78,9 +78,12 @@ try {
         -RedirectStandardError (Join-Path $WorkDir 'ffmpeg.log') -NoNewWindow -PassThru
     if (-not $probing.WaitForExit(($Seconds + 20) * 1000)) { throw 'the probe never finished' }
 } finally {
-    # The probe hangs up first, so FFmpeg is ended here, whatever it says.
+    # The probe hangs up first, so FFmpeg is ended here, whatever it says,
+    # with what it started: Scoop's ffmpeg.exe is a shim that runs the real
+    # one as its child, which outlived the shim when only the shim was
+    # stopped, still calling (2026-12-09).
     foreach ($process in $sending, $probing) {
-        if ($process -and -not $process.HasExited) { $process | Stop-Process -Force }
+        if ($process -and -not $process.HasExited) { $process.Kill($true) }
     }
 }
 
