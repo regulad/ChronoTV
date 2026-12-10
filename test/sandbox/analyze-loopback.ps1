@@ -18,9 +18,10 @@ $ErrorActionPreference = 'Stop'
 # What setup.ps1 has OBS render.
 $fps = 30
 
-$account = Get-ChildItem $Out -Filter '20*.txt' | Select-String -Pattern '\[chronotv\].*the receiver of .* asked for' | Select-Object -Last 1
+# The receiver's module logs under its own name, chronotv-receiver.
+$account = Get-ChildItem $Out -Filter '20*.txt' | Select-String -Pattern '\[chronotv-receiver\].*the receiver of .* asked for' | Select-Object -Last 1
 if (-not $account) {
-    'FAIL: the receiver source logged nothing. Is the plugin built with -DCHRONOTV_RECEIVER=ON?'
+    "FAIL: the receiver source logged nothing. Does the MSI have the receiver's module, from a build with -DCHRONOTV_RECEIVER=ON?"
     exit 1
 }
 $account.Line

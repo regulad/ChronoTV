@@ -1,0 +1,21 @@
+[package]
+name = "chronotv-obs"
+description = "What ChronoTV's OBS modules share for talking to OBS: its log, their text, and the pairing of its clock with UTC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+# Nothing here runs without OBS, and a module's own C to link it with.
+test = false
+doctest = false
+
+[dependencies]
+chronotv-core.workspace = true
+chronotv-obs-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[build-dependencies]
+bindgen.workspace = true

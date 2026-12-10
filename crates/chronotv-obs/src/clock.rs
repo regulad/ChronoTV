@@ -7,7 +7,7 @@
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 
-use crate::sys;
+use chronotv_obs_sys as sys;
 
 /// A pairing is accepted only if the two `os_gettime_ns()` readings around the
 /// UTC reading are at most this far apart, so that the offset is good to half

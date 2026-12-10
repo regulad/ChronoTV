@@ -1,18 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the plugin's modules share for talking to OBS: its log, the plugin's
-//! text in OBS's language, strings to and from C, and the frame rate it
-//! renders at.
+//! What ChronoTV's OBS modules share for talking to OBS: its log, a module's
+//! text in OBS's language, strings to and from C, the frame rate OBS renders
+//! at, and the pairing of its clock with UTC ([`clock`]).
+//!
+//! Each module is a DLL of its own: the plugin, `chronotv.dll`, and the
+//! receiver, `chronotv-receiver.dll` (AGENTS.md, "Where things are"). CMake
+//! links this crate into each, beside that module's own C, so what's called
+//! here is the module's own:
+//!
+//! - its `module.c`, whose macros from libobs define the lookup of its text
+//!   ([`text_ptr`]);
+//! - its `plugin-support.c`, the plugin template's, configured with the
+//!   module's name, which has `obs_log()`, for OBS's log under that name
+//!   ([`log`]), and the version, `buildspec.json`'s ([`version`]).
+
+#[cfg(not(windows))]
+compile_error!("ChronoTV's OBS modules are for Windows (AGENTS.md, \"Scope\")");
+
+pub mod clock;
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chronotv_core::FrameRate;
+use chronotv_obs_sys as sys;
 
-use crate::{shell, sys};
+/// The module's `plugin-support.c`, as bindgen reads it from its header
+/// (`build.rs`).
+mod support {
+    #![allow(non_upper_case_globals)]
+    #![allow(clippy::all)]
+
+    include!(concat!(env!("OUT_DIR"), "/support.rs"));
+}
+
+/// The module's version, `buildspec.json`'s.
+pub fn version() -> String {
+    // SAFETY: plugin-support.c sets it once, to a string that lives as long
+    // as the module, and nothing writes it afterward.
+    unsafe { string(support::PLUGIN_VERSION) }.unwrap_or_default()
+}
 
 /// `text` as a C string. A C string ends at its first NUL, so that's where
-/// this one ends, though none of the plugin's text has one.
+/// this one ends, though none of the modules' text has one.
 pub fn c_string(text: &str) -> CString {
     let end = text.find('\0').unwrap_or(text.len());
 
@@ -39,8 +70,8 @@ pub unsafe fn string(text: *const c_char) -> Option<String> {
     Some(unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned())
 }
 
-/// The plugin's text for `key` in OBS's language (`data/locale`), as the
-/// module keeps it: the key itself where there's none.
+/// The module's text for `key` in OBS's language (its `data/locale`), as
+/// the module keeps it: the key itself where there's none.
 pub fn text_ptr(key: &CStr) -> *const c_char {
     // SAFETY: the key is terminated. The module's lookup returns a string
     // that lives as long as the module, or the key.
@@ -53,13 +84,13 @@ pub fn text(key: &CStr) -> String {
     unsafe { string(text_ptr(key)) }.unwrap_or_default()
 }
 
-/// A line in OBS's log, under the plugin's name.
+/// A line in OBS's log, under the module's name.
 pub fn log(level: c_int, text: &str) {
     let text = c_string(text);
 
     // SAFETY: obs_log() takes a printf format and what it names: one
     // terminated string.
-    unsafe { shell::obs_log(level, c"%s".as_ptr(), text.as_ptr()) };
+    unsafe { support::obs_log(level, c"%s".as_ptr(), text.as_ptr()) };
 }
 
 pub fn info(text: &str) {
@@ -70,7 +101,7 @@ pub fn warning(text: &str) {
     log(sys::LOG_WARNING, text);
 }
 
-/// Locks `mutex`, whatever a panic left of it: a panic in one of the plugin's
+/// Locks `mutex`, whatever a panic left of it: a panic in one of a module's
 /// entry points is caught and reported (`chronotv_diagnostics::guard`), and
 /// OBS carries on, so what it held is used again.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

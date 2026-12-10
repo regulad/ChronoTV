@@ -58,7 +58,9 @@ try {
         "msiexec exit $($p.ExitCode)"
         if ($p.ExitCode -ne 0) { throw "msiexec failed ($($p.ExitCode))" }
         Select-String -Path "$out\msi.log" -Pattern 'CheckProcessor: native|CheckClock: problems|ApplyClock: |diagnostics$' | ForEach-Object { $_.Line }
-        Get-ChildItem -Recurse $plugin | ForEach-Object { $_.FullName }
+        # Every module the MSI has: the receiver's too, in a folder of its own
+        # beside the plugin's, where the MSI was built with it.
+        Get-ChildItem -Recurse (Split-Path $plugin) | ForEach-Object { $_.FullName }
         # Where OBS 33.0 looks first: the DLL in the plugin's folder, beside
         # `data`. Up to 0.2.0 it was in `bin\64bit`, which an upgrade removes
         # with the version that installed it.

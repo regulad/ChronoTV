@@ -157,7 +157,7 @@ a breaking change (see [Versioning](#versioning)).
 - `os_gettime_ns()` is a monotonic clock (`QueryPerformanceCounter` on
   Windows, `CLOCK_MONOTONIC` elsewhere). The plugin converts it to UTC with
   its own pairing of `os_gettime_ns()` and
-  `GetSystemTimePreciseAsFileTime()` (`clock.rs` in the plugin's crate),
+  `GetSystemTimePreciseAsFileTime()` (`clock.rs` in `chronotv-obs`),
   taken again for every frame, so a step of the system clock reaches the
   next frame's stamp and its status byte. libobs's `os_nstime_to_timespec()` takes its reading
   once per process (`libobs/util/platform.c`, `init_timespec_offset`), so
@@ -590,8 +590,9 @@ a breaking change (see [Versioning](#versioning)).
 
 ## Receiving
 
-The receiving side is a source of ChronoTV's own, an experiment that only a
-DLL built with it has (below). How OBS 33.0.0 plays a stream today, read from
+The receiving side is a source of ChronoTV's own, an experiment in a module
+of its own, which only a build that asks for it has (below). How OBS 33.0.0
+plays a stream today, read from
 its sources (2026-12-09), says why its Media Source can't line streams up,
 however well their stamps agree, and what such a source has to go by:
 
@@ -631,16 +632,39 @@ however well their stamps agree, and what such a source has to go by:
 
 ### The receiver source
 
-- **It's an experiment, only in a DLL built with it,** as Parker agreed
+- **It's an experiment, only in a build that asks for it,** as Parker agreed
   (2026-12-09): CMake's `CHRONOTV_RECEIVER` option, off unless asked for,
-  which turns on the plugin crate's `receiver` feature and links FFmpeg's
-  import libraries. Built with it, `chronotv.dll` imports `avformat-62.dll`,
-  `avcodec-62.dll`, `swscale-9.dll` and `avutil-60.dll` by those names
-  (706,560 bytes, against 604,672 without), so OBS loads it only while its
-  FFmpeg has those major versions, where one build is to serve every OBS
-  from 33.0.0 on (see [Scope](#scope)). A release is built without it.
-- **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
-  plugin's crate) is a synchronous source, with a URL and a latency in
+  builds a second module, `chronotv-receiver.dll`, beside `chronotv.dll`,
+  from `crates/chronotv-receiver-plugin`. The installer packs it where the
+  build has it, by CMake's cache in the build's folder (`receiver_built()`
+  in `installer/src/main.rs`), into a folder of its own beside the plugin's,
+  `plugins\chronotv-receiver`, as OBS loads the module named for its folder.
+  A release is built without it: `build.yml` doesn't set the option, and
+  names the two DLLs it has signed, the plugin's and the custom actions'.
+- **It's a module of its own so that FFmpeg is only the receiver's to
+  lose,** as Parker decided (2026-12-09). `chronotv-receiver.dll` imports
+  `avformat-62.dll`, `avcodec-62.dll`, `swscale-9.dll` and `avutil-60.dll`
+  by those names (352,768 bytes), so OBS loads it only while its FFmpeg has
+  those major versions. `chronotv.dll` imports none of them (604,672 bytes,
+  as without the option), and stays the one build that serves every OBS from
+  33.0.0 on (see [Scope](#scope)). At first the source was a feature of the
+  plugin's crate, and `chronotv.dll` imported them itself (706,560 bytes).
+  - OBS takes a module that Windows can't load as failed, not as absent
+    (33.0.0's sources, 2026-12-09; not tried). libobs logs `Module '<path>'
+    not loaded` (`load_all_callback` in `libobs/obs-module.c`), and nothing
+    more where an import is missing (`os_dlopen` in
+    `libobs/util/platform-windows.c`). The frontend then names the module in
+    a dialog as it starts, `Plugin Load Error`, which says to update or
+    remove it (`PluginsFailedToLoad.Text`).
+  - Each module has its own `module.c`, its own copy of the template's
+    `plugin-support.c`, which CMake configures with the module's name, so
+    its lines in OBS's log start `[chronotv-receiver]`, its own version
+    resource, and its own text, in its crate's `data/locale/en-US.ini`.
+    What both need of OBS is a crate they share, `chronotv-obs` (see
+    [Where things are](#where-things-are)).
+  - It sends nothing to Sentry (see [Diagnostics](#diagnostics)).
+- **ChronoTV Receiver** (`chronotv_receiver`, `source.rs` in the module's
+  crate) is a synchronous source, with a URL and a latency in
   frames, 120 unless set. As libobs ticks it, it takes the `cts` of the
   frame about to be rendered to UTC through the pairing of clocks that the
   stamps use, counts it on [the frame grid](#the-frame-grid) as frame `n`,
@@ -684,7 +708,10 @@ however well their stamps agree, and what such a source has to go by:
   so 65 frames would have done there. OBS 33.0.3, the newest, loaded the
   same DLL, so its FFmpeg has those major versions too, and showed all 2,225
   of its stream's frames, stamped 3,998.2 to 4,001.3 ms before, with its
-  clocks as far apart in its pictures.
+  clocks as far apart in its pictures. As a module of its own, beside the
+  plugin's, it showed all 2,222 of one stream's frames, and all 2,224 of
+  another's, stamped 3,999.7 to 4,000.1 ms before (33.0.0, two runs,
+  2026-12-09).
 - **A frame half a frame off the grid has two nearest frames.** That OBS's
   frames slid against the grid, as an OBS that isn't on it does: from
   14.4 ms before their alignment points to half a frame before, and on from
@@ -908,6 +935,15 @@ however well their stamps agree, and what such a source has to go by:
   DLL's PDB, which `build.yml` uploads for a tag.
   `SENTRY_THREAD_STACK_GUARANTEE_AUTO_INIT` is off: the threads that start it
   are OBS's and Windows Installer's.
+- **The receiver's module sends nothing.** It links the crate, and the
+  plugin's build of sentry-native with it, for `guard()`, and never calls
+  `start()`: a panic still stops at its entry point and is logged, and a
+  crash goes on to OBS's handler unreported. The linker drops the SDK that
+  nothing starts, so `chronotv-receiver.dll` doesn't import WinHTTP
+  (`dumpbin /imports`, 2026-12-09). The plugin's copy of the crate, in
+  `chronotv.dll`, is another, with its own state. The receiver is to report
+  to a Sentry project of its own, as Parker decided (2026-12-09), which it
+  doesn't have yet.
 - **What each sends:**
   - the plugin: a session for each run of OBS; a `stream` transaction
     (`obs.stream`) for each stream, with its counts and where its frames
@@ -990,8 +1026,8 @@ however well their stamps agree, and what such a source has to go by:
   calling libobs through FFI. It was C up to 0.2.0, like libobs. Four
   things still aren't Rust: `status-bar.cpp`, since Qt is C++; the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
-  which Rust has no syntax for; `module.c`, since OBS's macros that declare
-  a module are C's; and sentry-native, another project's C.
+  which Rust has no syntax for; each module's `module.c`, since OBS's macros
+  that declare a module are C's; and sentry-native, another project's C.
 - `crates/` holds it, a crate for each part:
   - `chronotv-core` is what the plugin writes and counts by, with no libobs
     and no Windows in it, for the receivers to build on too: the SEI and
@@ -1019,16 +1055,25 @@ however well their stamps agree, and what such a source has to go by:
     OBS 31's packet callbacks, and has no frontend API; `libobs`, of
     `libobs-rs`, ships declarations made from OBS 32's headers, for
     programs that run libobs themselves (crates.io, 2026-12-09);
+  - `chronotv-obs` is what both modules need of OBS: its log, under the
+    module's own name, the module's text and version, strings to and from
+    C, the video's frame rate, and the pairing of clocks that the stamps
+    use (`clock.rs`). It declares `obs_log()` and the version from
+    `src/plugin-support.h`, with `bindgen`. Each module links its own
+    `plugin-support.c`, so the crate serves whichever one it's linked into;
   - `chronotv-plugin` is the plugin, a static library that CMake links into
-    `chronotv.dll`: `hook.rs` hooks the stream output and stamps its
-    packets, `clock.rs` pairs the clocks, `clock_source.rs` is the clock
-    source (see [The clock source](#the-clock-source)),
-    `timesync_warning.rs` reports the check in OBS, `clock_status.rs` reads
-    the clock for the status bar (see [The status bar](#the-status-bar)),
-    `dialog.rs` shows the plugin's warnings over OBS's window,
-    `disciplined_clock.rs` is the disciplined clock's prototype (see
-    [The frame grid](#the-frame-grid)), and `receiver_source.rs` is the
-    receiver source, an experiment (see [Receiving](#receiving));
+    `chronotv.dll`. `hook.rs` hooks the stream output and stamps its
+    packets, and `clock_source.rs` is the clock source (see
+    [The clock source](#the-clock-source)). `timesync_warning.rs` reports
+    the check in OBS, `clock_status.rs` reads the clock for the status bar
+    (see [The status bar](#the-status-bar)), and `dialog.rs` shows the
+    plugin's warnings over OBS's window. `disciplined_clock.rs` is the
+    disciplined clock's prototype (see [The frame grid](#the-frame-grid));
+  - `chronotv-receiver-plugin` is the receiver's module, an experiment, a
+    static library that CMake links into `chronotv-receiver.dll` in a build
+    that asks for it: `source.rs` is the receiver source, and the crate has
+    the module's `module.c` and its text, in `data/` (see
+    [Receiving](#receiving));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
@@ -1036,9 +1081,11 @@ however well their stamps agree, and what such a source has to go by:
 - `src/` is the C and C++ that CMake links beside the plugin's crate, into
   `chronotv.dll`: `module.c`, the module libobs loads, which calls the
   crate's `chronotv_plugin_load()` and `chronotv_plugin_unload()`; the
-  template's `plugin-support.c.in`, which has the plugin's name and version
-  and `obs_log()`; and `status-bar.cpp`. The crate calls them through
-  declarations that `bindgen` reads from their headers (`shell.rs`).
+  template's `plugin-support.c.in`, which has a module's name and version
+  and `obs_log()`, and which CMake configures once for each module; and
+  `status-bar.cpp`. The crates call them through declarations that
+  `bindgen` reads from their headers (`shell.rs` for the status bar,
+  `chronotv-obs` for `plugin-support.h`).
 - `third_party/` holds other projects' code, as submodules: sentry-native,
   which is built in, and Corrosion (`corrosion-rs/corrosion`, MIT, at
   v0.6), which has cargo build the crates as targets of CMake's build, as
@@ -1053,7 +1100,9 @@ however well their stamps agree, and what such a source has to go by:
   and what Cargo builds goes in the root's `target/`, the MSI among it.
 - `data/locale/en-US.ini` holds the text the plugin shows: the clock and
   codec warnings, the status bar's words and tooltips, and the clock
-  source's name and properties.
+  source's name and properties. The receiver's module has its own, in
+  `crates/chronotv-receiver-plugin/data/locale/en-US.ini`, since OBS gives
+  each module the text in its own folder's `data`.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the
@@ -1099,7 +1148,7 @@ however well their stamps agree, and what such a source has to go by:
   OBS; `run.ps1` says how to run it and what it depends on. Its
   `analyze.ps1` also says where the stamps fell on
   [the frame grid](#the-frame-grid), as a receiver would count them. With
-  `-Receive`, for a plugin built with the receiver source, OBS takes its own
+  `-Receive`, for an MSI that has the receiver's module, OBS takes its own
   stream in instead (`loopback.ps1`, `analyze-loopback.ps1`; see
   [Receiving](#receiving)).
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
@@ -1168,11 +1217,14 @@ however well their stamps agree, and what such a source has to go by:
     CMake accepts any SDK from 10.0.20348 on
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin's C and C++ with `/arch:AVX2`, and
-    adds the two builds of sentry-native, Corrosion and the two crates it
-    has cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS`,
+    adds the two builds of sentry-native, Corrosion and the crates it has
+    cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS`,
     `CHRONOTV_DISCIPLINED_CLOCK` and `CHRONOTV_RECEIVER` options (see
     [Building](#building), [Diagnostics](#diagnostics),
     [The frame grid](#the-frame-grid) and [Receiving](#receiving));
+  - the receiver's module is a target of its own in `CMakeLists.txt`,
+    which doesn't go through the template's helpers: they're written for
+    one module, the project's;
   - the template's `plugin-main.c` gave way to `module.c`, and the
     placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
@@ -1248,7 +1300,8 @@ however well their stamps agree, and what such a source has to go by:
   folder from `FFMPEG_DIR`, reads its headers with `bindgen` and links its
   import libraries. `.cargo/config.toml` sets `FFMPEG_DIR` for cargo by
   hand, to the folder in `.deps` that `buildspec.json`'s `prebuilt` names,
-  and CMake sets it for the plugin's crate, built with `CHRONOTV_RECEIVER`.
+  and CMake sets it for the crate of the receiver's module, which it builds
+  with `CHRONOTV_RECEIVER`.
   Both move with `prebuilt`. What's built on it loads FFmpeg's DLLs as it
   starts, so the crate's tests and its probe need that folder's `bin` on
   `PATH`: CTest puts it there, and `cargo test` by hand needs it put there.

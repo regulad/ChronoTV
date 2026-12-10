@@ -277,7 +277,7 @@ function Start-ChronoTVSandbox {
         wsb exec --id $id -r System -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup" | Out-Null
         if (-not (Wait-File "$Out\setup.done" 12)) { throw 'Setup never finished.' }
         Get-Content "$Out\setup.txt" |
-            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec|older msiexec) |CheckProcessor|diagnostics$|problems:|plugins\\chronotv\\|clock passed|setup finished|FAILED' |
+            Select-String -Pattern '^(CiTool|vc_redist|OBS installer|obs64|msiexec|older msiexec) |CheckProcessor|diagnostics$|problems:|plugins\\chronotv|clock passed|setup finished|FAILED' |
             Out-Host
         if (Select-String -Path "$Out\setup.txt" -Pattern '^FAILED' -Quiet) { throw 'Setup failed.' }
 

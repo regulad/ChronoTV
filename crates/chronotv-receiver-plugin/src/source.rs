@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The receiver source, an experiment, which only a DLL built with CMake's
-//! `CHRONOTV_RECEIVER` option has (AGENTS.md, "Receiving"): **ChronoTV
+//! The receiver source, an experiment (AGENTS.md, "Receiving"): **ChronoTV
 //! Receiver** (`chronotv_receiver`) takes a stamped stream in, and shows, in
 //! each frame OBS renders, the stream's frame a set number of frames before
 //! it on the frame grid, however long the stream took to come.
@@ -11,9 +10,9 @@
 //! came. As libobs ticks it, `obs_get_video_frame_time()` is the `cts` of the
 //! frame about to be rendered, the instant that frame's stamp will carry if
 //! OBS streams it. Through the pairing of clocks that the stamps use
-//! (`clock.rs`), that's a frame `n` of the grid, and the source shows the
-//! stream's frame `n - L`, where `L` is its latency in frames, or keeps the
-//! frame before where that one hasn't come.
+//! (`chronotv_obs::clock`), that's a frame `n` of the grid, and the source
+//! shows the stream's frame `n - L`, where `L` is its latency in frames, or
+//! keeps the frame before where that one hasn't come.
 //!
 //! `chronotv-receive` reads and decodes the stream, with the FFmpeg that OBS
 //! ships, on two threads of its own. They run outside the diagnostics' crash
@@ -188,7 +187,7 @@ fn tick(source: &Source) {
     let mut showing = obs::lock(&source.showing);
     let showing = &mut *showing;
 
-    // Paired on every frame, as the stamps are (hook.rs).
+    // Paired on every frame, as the stamps are (the plugin's hook.rs).
     if let Some(offset_ns) = clock::offset() {
         showing.offset_ns = Some(offset_ns);
     }
@@ -366,7 +365,8 @@ pub fn register() {
         ..Default::default()
     };
 
-    // SAFETY: as in clock_source.rs's register().
+    // SAFETY: libobs copies the info, as much of it as the size says, and
+    // the ID it keeps a pointer to is static. obs_register_source() is this
+    // call, as a macro.
     unsafe { sys::obs_register_source_s(&raw const info, size_of::<sys::obs_source_info>()) };
-    obs::info("this build has the receiver source's prototype (CHRONOTV_RECEIVER)");
 }

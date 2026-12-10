@@ -10,9 +10,11 @@ members = [
     "crates/chronotv-diagnostics",
     "crates/chronotv-imports",
     "crates/chronotv-msi-ca",
+    "crates/chronotv-obs",
     "crates/chronotv-obs-sys",
     "crates/chronotv-plugin",
     "crates/chronotv-receive",
+    "crates/chronotv-receiver-plugin",
     "crates/chronotv-timesync",
     "installer",
 ]
@@ -31,6 +33,7 @@ chronotv-clock-format = { path = "crates/chronotv-clock-format" }
 chronotv-core = { path = "crates/chronotv-core" }
 chronotv-diagnostics = { path = "crates/chronotv-diagnostics" }
 chronotv-imports = { path = "crates/chronotv-imports" }
+chronotv-obs = { path = "crates/chronotv-obs" }
 chronotv-obs-sys = { path = "crates/chronotv-obs-sys" }
 chronotv-receive = { path = "crates/chronotv-receive" }
 chronotv-timesync = { path = "crates/chronotv-timesync" }

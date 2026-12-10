@@ -113,6 +113,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronotv-obs"
+version = "0.0.0"
+dependencies = [
+ "bindgen",
+ "chronotv-core",
+ "chronotv-obs-sys",
+ "windows-sys",
+]
+
+[[package]]
 name = "chronotv-obs-sys"
 version = "0.0.0"
 dependencies = [
@@ -128,8 +138,8 @@ dependencies = [
  "chronotv-core",
  "chronotv-diagnostics",
  "chronotv-imports",
+ "chronotv-obs",
  "chronotv-obs-sys",
- "chronotv-receive",
  "chronotv-timesync",
  "windows-sys",
 ]
@@ -140,6 +150,17 @@ version = "0.0.0"
 dependencies = [
  "chronotv-core",
  "ffmpeg-next",
+]
+
+[[package]]
+name = "chronotv-receiver-plugin"
+version = "0.0.0"
+dependencies = [
+ "chronotv-core",
+ "chronotv-diagnostics",
+ "chronotv-obs",
+ "chronotv-obs-sys",
+ "chronotv-receive",
 ]
 
 [[package]]

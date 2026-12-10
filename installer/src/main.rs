@@ -21,6 +21,11 @@
 //! `frontend/plugin-manager/PluginModuleLoader_Windows.cpp`): the DLL in the
 //! plugin's folder, beside `data`.
 //! - `chronotv.dll`, the plugin, and its text (`data\locale`);
+//! - where CMake built it, with its `CHRONOTV_RECEIVER` option, the
+//!   receiver's module, a prototype (AGENTS.md, "Receiving"):
+//!   `chronotv-receiver.dll` and its text, in a folder of their own beside the
+//!   plugin's, `plugins\chronotv-receiver`, since OBS loads the module named
+//!   as its folder ([`receiver_built`]);
 //! - the license, `LICENSE.md`;
 //! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
 //!   winget's manifests link as of the release's tag;
@@ -101,6 +106,13 @@ const COMPONENT_LICENSE: &str = "{303AC801-FCF3-4F2E-88BC-65E5FFECA74D}";
 const COMPONENT_PRIVACY: &str = "{F4B5ED85-7360-412A-88DB-54575BF8575E}";
 /// Key file `THIRD-PARTY-NOTICES.txt` ([`notices`]).
 const COMPONENT_NOTICES: &str = "{39865D26-468C-4CD2-A3D6-6969D78E8285}";
+/// Key file `chronotv-receiver.dll`, in the receiver's folder. It and the next
+/// were generated on 2026-12-09, with PowerShell 7.6.11, when the receiver
+/// became a module of its own.
+const COMPONENT_RECEIVER: &str = "{25F2DAEA-C007-418D-B75B-8C09149A816E}";
+/// Key file `en-US.ini`, the receiver's; with its other locales, if it gets
+/// any.
+const COMPONENT_RECEIVER_LOCALE: &str = "{EB782D37-73E3-4EBE-B18D-283F70374B3F}";
 
 /// The least OBS: 33.0.0, the first that loads a plugin from the layout this
 /// installs (AGENTS.md, "Scope").
@@ -172,12 +184,34 @@ fn target(root: &Path) -> PathBuf {
     root.join("target")
 }
 
-/// The plugin's locales, `data\locale\*.ini`: (name, source), en-US's first,
-/// the Locale component's key file. Anything else in `data` is refused, so
-/// that a new kind of file isn't left out unnoticed.
-fn locales(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let data = root.join("data");
-    for entry in std::fs::read_dir(&data)? {
+/// Where the receiver's module is in the repository: its crate, with its
+/// `data` beside its source.
+const RECEIVER_CRATE: &str = "crates/chronotv-receiver-plugin";
+
+/// Whether CMake built the receiver's module in `build_dir`: its
+/// `CHRONOTV_RECEIVER` option, as its cache there records it. The option
+/// decides it, and not whether the DLL is there, which an earlier build with
+/// the option may have left behind.
+fn receiver_built(build_dir: &Path) -> Result<bool> {
+    let cache = build_dir.join("CMakeCache.txt");
+    let text = std::fs::read_to_string(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    Ok(cache_option(&text, "CHRONOTV_RECEIVER"))
+}
+
+/// Whether a CMake cache's text has `option` on: `<option>:BOOL=<value>`,
+/// with one of the values CMake's `if()` counts as true.
+fn cache_option(cache: &str, option: &str) -> bool {
+    cache
+        .lines()
+        .filter_map(|line| line.strip_prefix(option)?.strip_prefix(':')?.split_once('='))
+        .any(|(_, value)| ["1", "ON", "YES", "TRUE", "Y"].contains(&value.trim().to_ascii_uppercase().as_str()))
+}
+
+/// A module's locales, `locale\*.ini` in its `data`: (name, source), en-US's
+/// first, its locale component's key file. Anything else in `data` is
+/// refused, so that a new kind of file isn't left out unnoticed.
+fn locales(data: &Path) -> Result<Vec<(String, PathBuf)>> {
+    for entry in std::fs::read_dir(data)? {
         let name = entry?.file_name();
         if name != "locale" {
             return Err(format!("{}: {name:?} isn't packaged (only locale is)", data.display()).into());
@@ -194,7 +228,7 @@ fn locales(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     }
     ini.sort_by_key(|(name, _)| (name != "en-US.ini", name.clone()));
     if ini.first().is_none_or(|(name, _)| name != "en-US.ini") {
-        return Err("no data/locale/en-US.ini".into());
+        return Err(format!("{}: no locale/en-US.ini", data.display()).into());
     }
     Ok(ini)
 }
@@ -207,12 +241,14 @@ fn file_key(file_name: &str) -> String {
 
 /// Every table, filled in. `version` is the package's ProductVersion, the
 /// plugin's; `runtime_min` the least Visual C++ runtime (`14.50`) the
-/// plugin needs; `license` and `privacy` the license and privacy pages' RTF.
+/// plugin needs; `license` and `privacy` the license and privacy pages' RTF;
+/// `receiver` whether the receiver's module is packaged too.
 fn tables(
     version: &str,
     product_code: &str,
     runtime_min: &str,
     (license, privacy): (&str, &str),
+    receiver: bool,
     files: &[(Payload, u64)],
 ) -> Vec<Table> {
     let ui = ui::build(license, privacy);
@@ -249,30 +285,45 @@ fn tables(
     all.push(property);
 
     // C:\ProgramData\obs-studio\plugins\chronotv, with the plugin in it and
-    // its data under it. Short names only count where long names don't.
-    let mut directory = schema::directory();
-    for (dir, parent, name) in [
+    // its data under it, and the receiver's module likewise, beside it, in
+    // plugins\chronotv-receiver. Short names only count where long names
+    // don't.
+    let mut directories = vec![
         ("CommonAppDataFolder", "TARGETDIR", "."),
         ("ObsStudio", "CommonAppDataFolder", "OBSSTUDI|obs-studio"),
         ("ObsPlugins", "ObsStudio", "plugins"),
         ("PLUGINDIR", "ObsPlugins", "CHRONOTV|chronotv"),
         ("Data", "PLUGINDIR", "data"),
         ("Locale", "Data", "locale"),
-    ] {
-        directory.row(vec![s(dir), s(parent), s(name)]);
-    }
-    directory.row(vec![s("TARGETDIR"), None, s("SourceDir")]);
-    all.push(directory);
-
-    let mut component = schema::component();
-    let components = [
+    ];
+    let mut components = vec![
         ("Plugin", COMPONENT_PLUGIN, "PLUGINDIR", "chronotv.dll"),
         ("Locale", COMPONENT_LOCALE, "Locale", "en_US.ini"),
         ("License", COMPONENT_LICENSE, "PLUGINDIR", "LICENSE.md"),
         ("Privacy", COMPONENT_PRIVACY, "PLUGINDIR", "PRIVACY.md"),
         ("Notices", COMPONENT_NOTICES, "PLUGINDIR", "THIRD_PARTY_NOTICES.txt"),
     ];
-    for (name, guid, dir, key) in components {
+    if receiver {
+        directories.extend([
+            ("RECEIVERDIR", "ObsPlugins", "CHRONORX|chronotv-receiver"),
+            ("ReceiverData", "RECEIVERDIR", "data"),
+            ("ReceiverLocale", "ReceiverData", "locale"),
+        ]);
+        components.extend([
+            ("Receiver", COMPONENT_RECEIVER, "RECEIVERDIR", "chronotv_receiver.dll"),
+            ("ReceiverLocale", COMPONENT_RECEIVER_LOCALE, "ReceiverLocale", "receiver_en_US.ini"),
+        ]);
+    }
+
+    let mut directory = schema::directory();
+    for (dir, parent, name) in directories {
+        directory.row(vec![s(dir), s(parent), s(name)]);
+    }
+    directory.row(vec![s("TARGETDIR"), None, s("SourceDir")]);
+    all.push(directory);
+
+    let mut component = schema::component();
+    for &(name, guid, dir, key) in &components {
         component.row(vec![s(name), s(guid), s(dir), n(COMPONENT_64BIT), None, s(key)]);
     }
     all.push(component);
@@ -479,8 +530,10 @@ fn version_of(plugin: &Path) -> Result<String> {
     Ok(product_version(&three.join("."))?.to_string())
 }
 
-fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
+fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> Result<()> {
+    let built = build_dir.join(config);
     let plugin = built.join("chronotv.dll");
+    let receiver = receiver_built(build_dir)?.then(|| built.join("chronotv-receiver.dll"));
     // Cargo's name for the library of `chronotv-msi-ca`.
     let custom_actions = built.join("chronotv_msi_ca.dll");
     let version = version_of(&plugin)?;
@@ -495,8 +548,17 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
         ("PRIVACY.md".into(), "Privacy", "PRIVACY.MD|PRIVACY.md".into(), root.join("PRIVACY.md"), false),
         (file_key(notices::FILE), "Notices", format!("NOTICES.TXT|{}", notices::FILE), notices, false),
     ];
-    for (i, (name, source)) in locales(root)?.into_iter().enumerate() {
+    for (i, (name, source)) in locales(&root.join("data"))?.into_iter().enumerate() {
         payload.push((file_key(&name), "Locale", format!("LOCALE{i}.INI|{name}"), source, true));
+    }
+    if let Some(receiver) = &receiver {
+        let name = "CHRONORX.DLL|chronotv-receiver.dll".to_string();
+        payload.push((file_key("chronotv-receiver.dll"), "Receiver", name, receiver.clone(), true));
+        // Its locales' keys say whose they are: a File key is the package's.
+        for (i, (name, source)) in locales(&root.join(RECEIVER_CRATE).join("data"))?.into_iter().enumerate() {
+            let key = format!("receiver_{}", file_key(&name));
+            payload.push((key, "ReceiverLocale", format!("LOCALE{i}.INI|{name}"), source, true));
+        }
     }
     let files = with_sizes(payload.into_iter().map(|(key, component, name, source, vital)| Payload {
         key,
@@ -506,7 +568,8 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
         vital,
     }))?;
 
-    let runtime_min = runtime_min(&[&plugin])?;
+    let modules: Vec<&Path> = [Some(&plugin), receiver.as_ref()].into_iter().flatten().map(PathBuf::as_path).collect();
+    let runtime_min = runtime_min(&modules)?;
     let license = license::page(root)?;
     let privacy = license::privacy(root)?;
     let out = out.unwrap_or_else(|| target(root).join("msi").join(format!("ChronoTV-{version}-x64.msi")));
@@ -517,7 +580,7 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     let product_code = new_guid()?;
     let package_code = new_guid()?;
     let db = Database::create(&out)?;
-    for t in tables(&version, &product_code, &runtime_min, (&license, &privacy), &files) {
+    for t in tables(&version, &product_code, &runtime_min, (&license, &privacy), receiver.is_some(), &files) {
         db.import(&t)?;
     }
     db.cabinet(CABINET, &files)?;
@@ -534,8 +597,9 @@ fn build(root: &Path, built: &Path, out: Option<PathBuf>) -> Result<()> {
     })?;
     db.commit()?;
     println!(
-        "{} (ChronoTV for OBS {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later)",
-        out.display()
+        "{} (ChronoTV for OBS {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later{})",
+        out.display(),
+        if receiver.is_some() { ", with the receiver's module" } else { "" }
     );
     Ok(())
 }
@@ -604,15 +668,20 @@ fn main() -> Result<()> {
             _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
         }
     }
-    build(&root, &build_dir.join(config), out)
+    build(&root, &build_dir, &config, out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn tables_for(receiver: bool) -> Vec<Table> {
+        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), receiver, &[])
+    }
+
+    /// As a release is built: without the receiver's module.
     fn all() -> Vec<Table> {
-        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
+        tables_for(false)
     }
 
     fn rows<'a>(all: &'a [Table], name: &str) -> &'a [Vec<fe_msi_kit::Cell>] {
@@ -766,20 +835,69 @@ mod tests {
         assert!(!directory.iter().any(|r| r[2] == s("bin") || r[2] == s("64bit")));
     }
 
-    /// Every component is the feature's.
+    /// The receiver's module, where CMake built it, goes in a folder named as
+    /// its DLL, beside the plugin's, with its own `data`: OBS loads
+    /// `plugins\<name>\<name>.dll`. A package without it has nothing of it.
     #[test]
-    fn every_component_is_installed() {
-        let all = all();
-        let components: Vec<&str> = rows(&all, "Component").iter().map(|r| r[0].as_deref().unwrap()).collect();
-        let featured: Vec<&str> = rows(&all, "FeatureComponents").iter().map(|r| r[1].as_deref().unwrap()).collect();
-        assert_eq!(components, featured);
+    fn the_receiver_is_a_module_of_its_own() {
+        let with = tables_for(true);
+        let directory = rows(&with, "Directory");
+        let folder = directory.iter().find(|r| r[0] == s("RECEIVERDIR")).unwrap();
+        assert_eq!((folder[1].clone(), folder[2].clone()), (s("ObsPlugins"), s("CHRONORX|chronotv-receiver")));
+        let locale = directory.iter().find(|r| r[0] == s("ReceiverLocale")).unwrap();
+        assert_eq!(locale[1], s("ReceiverData"));
+        let component = rows(&with, "Component");
+        let module = component.iter().find(|r| r[0] == s("Receiver")).unwrap();
+        assert_eq!((module[2].clone(), module[5].clone()), (s("RECEIVERDIR"), s(&file_key("chronotv-receiver.dll"))));
+        let ids: Vec<_> = component.iter().map(|r| r[1].clone()).collect();
+        assert!(ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id)), "a GUID is used twice");
+
+        let without = all();
+        for (table, column) in [("Directory", 0), ("Component", 0), ("FeatureComponents", 1)] {
+            let named = |r: &&Vec<fe_msi_kit::Cell>| r[column].as_deref().is_some_and(|name| name.contains("Receiver"));
+            assert!(!rows(&without, table).iter().any(|r| named(&r)), "{table}");
+            assert!(rows(&with, table).iter().any(|r| named(&r)) || table == "Directory", "{table}");
+        }
     }
 
-    /// The repository's locales: en-US's first, and nothing else in `data`.
+    /// CMake's cache says whether the receiver's module was built.
+    #[test]
+    fn the_cache_says_whether_the_receiver_was_built() {
+        let cache = |value: &str| format!("CHRONOTV_DIAGNOSTICS:BOOL=OFF\nCHRONOTV_RECEIVER:BOOL={value}\n");
+        for on in ["ON", "on", "1", "TRUE", "YES"] {
+            assert!(cache_option(&cache(on), "CHRONOTV_RECEIVER"), "{on}");
+        }
+        for off in ["OFF", "0", "FALSE", "NO", ""] {
+            assert!(!cache_option(&cache(off), "CHRONOTV_RECEIVER"), "{off}");
+        }
+        assert!(!cache_option("CHRONOTV_RECEIVER_OTHER:BOOL=ON\n", "CHRONOTV_RECEIVER"));
+        assert!(!cache_option("", "CHRONOTV_RECEIVER"));
+    }
+
+    /// Every component is the feature's, with the receiver's module and
+    /// without.
+    #[test]
+    fn every_component_is_installed() {
+        for all in [all(), tables_for(true)] {
+            let components: Vec<&str> = rows(&all, "Component").iter().map(|r| r[0].as_deref().unwrap()).collect();
+            let featured: Vec<&str> =
+                rows(&all, "FeatureComponents").iter().map(|r| r[1].as_deref().unwrap()).collect();
+            assert_eq!(components, featured);
+        }
+    }
+
+    /// Each module's locales: en-US's first, and nothing else in its `data`.
+    /// The plugin's has none of the receiver's text, which the receiver's
+    /// module looks up in its own.
     #[test]
     fn the_locales_are_packaged() {
-        let ini = locales(&root()).unwrap();
-        assert_eq!(ini[0].0, "en-US.ini");
-        assert_eq!(file_key(&ini[0].0), "en_US.ini");
+        for data in [root().join("data"), root().join(RECEIVER_CRATE).join("data")] {
+            let ini = locales(&data).unwrap();
+            assert_eq!(ini[0].0, "en-US.ini", "{}", data.display());
+            assert_eq!(file_key(&ini[0].0), "en_US.ini");
+            let receivers = data.starts_with(root().join(RECEIVER_CRATE));
+            let text = std::fs::read_to_string(&ini[0].1).unwrap();
+            assert!(text.lines().all(|line| line.starts_with("ReceiverSource.") == receivers), "{}", data.display());
+        }
     }
 }

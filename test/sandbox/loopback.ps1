@@ -1,7 +1,7 @@
 # run.ps1's -Receive, as the sandbox's signed-in user (Windows PowerShell
 # 5.1): one OBS takes its own stream in. Its scene has the clock source, and
-# under it the receiver source, of a plugin built with
-# -DCHRONOTV_RECEIVER=ON, listening for SRT where OBS streams to. So OBS's
+# under it the receiver source, of the receiver's module, which a build with
+# -DCHRONOTV_RECEIVER=ON has, listening for SRT where OBS streams to. So OBS's
 # picture shows the clock, in the receiver's the clock as it was $Latency
 # frames before, and in that one's receiver the clock twice as long before.
 # Keeps pictures of the scene, which OBS renders for them, and OBS's logs, in

@@ -15,11 +15,11 @@
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
 //! - `disciplined_clock.rs` is a prototype that steers OBS's clock until its
 //!   frames fall on the frame grid, in a DLL built with CMake's
-//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid");
-//! - `receiver_source.rs` is a prototype of a source that shows a stamped
-//!   stream's frames by their stamps, in a DLL built with CMake's
-//!   `CHRONOTV_RECEIVER` option only, which gives this crate its `receiver`
-//!   feature (AGENTS.md, "Receiving").
+//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid").
+//!
+//! What it shares with the receiver's module, a DLL of its own
+//! (`crates/chronotv-receiver-plugin`), is `chronotv-obs`: OBS's log, the
+//! module's text, and the pairing of OBS's clock with UTC.
 //!
 //! Every entry point from OBS, and every thread of the plugin's own, runs
 //! its body under the diagnostics' crash filter
@@ -29,15 +29,11 @@
 #[cfg(not(windows))]
 compile_error!("ChronoTV is an OBS plugin for Windows (AGENTS.md, \"Scope\")");
 
-mod clock;
 mod clock_source;
 mod clock_status;
 mod dialog;
 mod disciplined_clock;
 mod hook;
-mod obs;
-#[cfg(feature = "receiver")]
-mod receiver_source;
 mod shell;
 mod timesync_warning;
 
@@ -46,6 +42,7 @@ use std::path::PathBuf;
 use std::ptr;
 
 use chronotv_diagnostics as diagnostics;
+use chronotv_obs::{self as obs, clock};
 use chronotv_obs_sys as sys;
 
 /// The release every event names, as CMake composes it (`CMakeLists.txt`):
@@ -150,12 +147,10 @@ fn start_diagnostics() {
 fn load() {
     start_diagnostics();
     clock_source::register();
-    #[cfg(feature = "receiver")]
-    receiver_source::register();
     // SAFETY: the callback is removed, with the same null param, as the
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };
-    obs::info(&format!("loaded (version {}); {}", shell::version(), diagnostics::state(dsn())));
+    obs::info(&format!("loaded (version {}); {}", obs::version(), diagnostics::state(dsn())));
     disciplined_clock::start();
 }
 
