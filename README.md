@@ -20,6 +20,17 @@ bar](screenshots/obs-clock.png)
 
 It's in early development.
 
+## Standards
+
+- **The stamp** is MISB ST 0604's Precision Time Stamp, in ST 0603's MISP
+  time.
+- **The frame grid** is SMPTE ST 2059-1's: frame `n` belongs `n` frame
+  periods after the SMPTE Epoch, 1970-01-01T00:00:00 TAI, at any frame rate,
+  59.94 (60000/1001) included. It's the project's reference for when frames
+  occur, on a machine that publishes and on one that composites alike. A
+  stream's frames can be counted on it from their stamps today; OBS doesn't
+  render its frames on it yet.
+
 ## Requirements
 
 - **An x86-64 PC whose processor has AVX2** (the x86-64-v3 level). Most

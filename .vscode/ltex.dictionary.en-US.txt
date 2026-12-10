@@ -27,6 +27,7 @@ MISB
 MISP
 monospace
 MPack
+MXL
 NAL
 NOCAP
 NTP
@@ -34,11 +35,14 @@ OBUs
 OEM
 OpenClockInject
 PDH
+ppb
+PTP
 QSS
 RBSP
 regubot
 rustfmt
 SEI
+SMPTE
 subkey
 timecode
 timesync

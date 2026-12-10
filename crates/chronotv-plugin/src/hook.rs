@@ -12,6 +12,7 @@ use std::{mem, ptr, slice};
 
 use chronotv_core::FrameRate;
 use chronotv_core::bitstream::{self, Codec, Stamp};
+use chronotv_core::grid::{Measured, Meter};
 use chronotv_core::timestamp::{self, OffsetTracker, status};
 
 use crate::diagnostics::{self, Status, Transaction};
@@ -57,6 +58,9 @@ struct Stream {
     jumps: u32,
     jump_ms: Vec<f64>,
     jump_at_s: Vec<f64>,
+    /// How the stamped frames fall on the frame grid (AGENTS.md, "The frame
+    /// grid"), from the first of them, which gives the rate.
+    meter: Option<Meter>,
 }
 
 impl Stream {
@@ -74,7 +78,16 @@ impl Stream {
             // waits on the allocator for them.
             jump_ms: Vec::with_capacity(MAX_JUMPS),
             jump_at_s: Vec::with_capacity(MAX_JUMPS),
+            meter: None,
         }
+    }
+
+    /// The grid's rate, and how the frames stamped so far fall on it, once
+    /// one has been.
+    fn measured(&self) -> Option<(FrameRate, Measured)> {
+        let meter = self.meter.as_ref()?;
+
+        Some((meter.rate(), meter.measured()?))
     }
 
     /// Counts a frame that went unstamped. The first of a stream for each
@@ -297,6 +310,11 @@ fn stamp(hook: &Hook, pkt: &mut sys::encoder_packet, time: Option<&sys::encoder_
         pkt.size = size;
     }
     stream.stamped += 1;
+    // Where the instant just stamped falls on the frame grid: a few integer
+    // divisions.
+    if let Some(rate) = rate {
+        stream.meter.get_or_insert_with(|| Meter::new(rate)).frame(time.cts, utc_ns);
+    }
 }
 
 /// libobs's packet callback: an entry point, on the output's interleave
@@ -341,6 +359,17 @@ fn finish_transaction(hook: &Hook, stream: &mut Stream) {
     transaction.set("clock.jumps", u64::from(stream.jumps));
     transaction.set("clock.jump_ms", stream.jump_ms.as_slice());
     transaction.set("clock.jump_at_s", stream.jump_at_s.as_slice());
+    if let Some((rate, measured)) = stream.measured() {
+        transaction.set("grid.rate", format!("{}/{}", rate.num(), rate.den()).as_str());
+        transaction.set("grid.frames", measured.grid_frames);
+        transaction.set("grid.phase_first_ns", measured.first.phase_ns);
+        transaction.set("grid.phase_last_ns", measured.last.phase_ns);
+        transaction.set("grid.phase_min_ns", measured.phase_min_ns);
+        transaction.set("grid.phase_max_ns", measured.phase_max_ns);
+        if let Some(drift_ppb) = measured.drift_ppb {
+            transaction.set("clock.drift_ppb", drift_ppb);
+        }
+    }
 
     // A codec that isn't stamped, and a clock not yet paired, aren't faults.
     let fault = [Unstamped::Timing, Unstamped::Slice, Unstamped::Failed].into_iter().any(|why| count(why) > 0);
@@ -352,6 +381,27 @@ fn finish_transaction(hook: &Hook, stream: &mut Stream) {
     } else {
         Status::Ok
     });
+}
+
+/// How a stream's frames fell on the frame grid, for OBS's log.
+fn grid_text(rate: FrameRate, measured: &Measured) -> String {
+    let ms = |ns: i64| ns as f64 / 1e6;
+    let drift = measured
+        .drift_ppb
+        .map_or_else(String::new, |ppb| format!("; the clock ran {:+.3} ppm against OBS's", ppb as f64 / 1e3));
+
+    format!(
+        "against ST 2059-1's frame grid at {}/{} fps: {} frames over {} of the grid's; the first {:+.3} ms from its \
+         alignment point, the last {:+.3} ms, all within {:+.3} to {:+.3} ms{drift}",
+        rate.num(),
+        rate.den(),
+        measured.frames,
+        measured.grid_frames,
+        ms(measured.first.phase_ns),
+        ms(measured.last.phase_ns),
+        ms(measured.phase_min_ns),
+        ms(measured.phase_max_ns)
+    )
 }
 
 /// Stops stamping the stream under way, if there is one.
@@ -374,6 +424,9 @@ pub fn unhook() {
     let name = unsafe { obs::string(sys::obs_output_get_name(hook.output)) }.unwrap_or_default();
 
     obs::info(&format!("stopped stamping output '{name}': {} frames stamped", stream.stamped));
+    if let Some((rate, measured)) = stream.measured() {
+        obs::info(&grid_text(rate, &measured));
+    }
     finish_transaction(&hook, &mut stream);
     diagnostics::untag("encoder");
     diagnostics::untag("codec");

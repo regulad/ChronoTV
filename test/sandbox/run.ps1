@@ -19,6 +19,9 @@
 # that the MSI under test upgrades it: 0.2.0's, for one, whose plugin was in
 # `bin\64bit`, which the upgrade must leave nothing of.
 #
+# analyze.ps1 also says where the stamps fell on the frame grid (AGENTS.md,
+# "The frame grid").
+#
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);
 # - FFmpeg on PATH. Its folder is mapped into the sandbox, so a build that

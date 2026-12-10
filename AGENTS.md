@@ -20,8 +20,7 @@ stamps to line up streams from separate OBS machines.
   release's title and the winget package's name. OBS's Forum Resource and
   IP Policy (last edited 2026-07-29) forbids OBS's name as part of a
   plugin's, as in `OBS CoolPlugin`, and allows `CoolPlugin for OBS` at its
-  discretion, for any plugin, not only those on its forum. The suffix
-  leaves room for a port to another program, such as vMix, alongside it.
+  discretion, for any plugin, not only those on its forum.
 - **The winget package is `Regulad.ChronoTV`, and the MSI
   `ChronoTV-<version>-x64.msi`,** named by the brand alone, as Parker
   decided (2026-12-09). In 0.2.0 they were `Regulad.ChronoTV.OBS` and
@@ -33,6 +32,16 @@ stamps to line up streams from separate OBS machines.
 
 ## Scope
 
+- **Publishing and receiving: OBS only,** as Parker decided (2026-12-09).
+  Each compositing node lines the streams up itself, a target latency
+  behind real time (120 frames, for example), by their stamps and
+  [the frame grid](#the-frame-grid). Until then only the relay did, and it
+  failed in production on two counts: the receivers that pulled its streams
+  didn't start them at the same moment, and each stream came over a UDP
+  socket of its own, so the jitter between them undid the alignment.
+  - vMix ingest synchronization has been a project of its own since
+    2026-12-09, as Parker decided, and it reads the same stamps, so
+    [the bitstream contract](#the-bitstream-contract) is its interface too.
 - **Target: OBS's SRT output.** RTMP gets the same bitstream and may work,
   but isn't supported or tested.
 - **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
@@ -446,6 +455,82 @@ a breaking change (see [Versioning](#versioning)).
   Qt runs it too.
 <!-- LTeX: rules#=EN_COMPOUNDS_TIME_SERVER -->
 
+## The frame grid
+
+- **SMPTE ST 2059-1:2021 says when frames occur,** on every node: it's the
+  project's standard for that, as Parker decided (2026-12-09). It's
+  "Generation and Alignment of Interface Signals to the SMPTE Epoch," read
+  from `pub.smpte.org` (2026-12-09).
+  - The SMPTE Epoch is 1970-01-01T00:00:00 TAI, the PTP epoch (section 6.1).
+  - A signal's alignment points fall at `n x period` from the epoch, and the
+    next one after time `t` at `(floor(t / period) + 1) x period`
+    (section 6.2, and Annex A).
+  - A video signal's period is exactly `1 / R`: 1001/60000 s at 59.94
+    (section 7). Its alignment point is the start of vertical sync. OBS has
+    no such signal; the plugin's counterpart is the frame's `cts`, the
+    instant its stamp carries.
+- **Frame `n` is the one at `n x fps_den / fps_num` seconds of PTP time,**
+  which is UTC + (TAI - UTC), or MISP time + 8.000082 s
+  (`TAI_MINUS_MISP_US`). `grid.rs`, in `crates/chronotv-core`, counts by it.
+  - At 60, the grid falls on UTC's whole seconds. At 59.94, it repeats only
+    every 1001 s, so the epoch counts: counted from MISP time's own zero, the
+    grid would be 0.525 frame (8.765 ms) off at 59.94, and 0.082 ms at 60.
+  - A frame off the grid is still nearest to one alignment time, so a
+    receiver can count any stream's frames from its stamps, with nothing new
+    in the bitstream, before any publisher renders on the grid.
+- **It's every node's grid, publishing or compositing.** An OBS that
+  composites shows, in its frame `n`, each stream's frame `n - L`, where
+  `L` is its target latency in frames (see [Scope](#scope)).
+- **OBS doesn't render on it, and has no API that would make it** (libobs
+  31.0.0; `master` at `d6101e1`, 2026-12-03, is the same, and so are
+  33.0.0's render loop and its calls to QPC):
+  - The render loop's phase is whatever `os_gettime_ns()` read as the
+    graphics thread started (`obs_graphics_thread()` in
+    `libobs/obs-video.c`). A late frame advances it by whole frames
+    (`video_sleep()`), so it never moves afterward.
+  - Its rate is that of `QueryPerformanceCounter` (QPC), which
+    `os_gettime_ns()` reads and nothing disciplines: Windows Time steers the
+    system clock against it. On Parker's machine the system clock ran
+    24.8 ppm faster (`GetSystemTimeAdjustmentPrecise()`, one reading,
+    2026-12-09), which slides OBS's frames one frame against UTC every
+    11 minutes.
+  - Audio counts on the same clock. The audio thread paces itself on
+    `os_gettime_ns()` from its own start (`audio_thread()` in
+    `libobs/media-io/audio-io.c`), and a video packet's PTS is a count of
+    frames (`libobs/obs-encoder.c`). Video moved alone onto UTC's rate would
+    pull away from audio by that difference: 89 ms an hour at 24.8 ppm.
+  - `obs_reset_video()` starts the thread again, at a new phase and rate,
+    but refuses while any output is active.
+  - libobs's only calls to QPC are in `libobs/util/platform-windows.c`, and
+    `obs.dll` imports it by name from `KERNEL32.dll` (`dumpbin`, OBS 32.0.1,
+    2026-12-09).
+  - A source's capture device runs on a clock of its own, so a camera's
+    frames stay up to a frame off the grid, whatever OBS does.
+- **Parker asked OBS for that API,** a genlock API for plugins, on its ideas
+  board (2026-12-09):
+  `https://ideas.obsproject.com/posts/3447/genlock-api-for-plugins`. It would
+  take the place of anything the plugin does to OBS's clock.
+- **Each stream is measured against the grid** (`Meter` in `grid.rs`, fed by
+  the packet callback): where its first and last frames fell, the earliest
+  and latest any frame was against its alignment point, the grid's frames it
+  spanned, and how much faster the stamps' clock ran than QPC, in parts per
+  billion. They go with the stream's transaction (see
+  [Diagnostics](#diagnostics)).
+- ST 2110-10:2022 points the same way. An RTP clock is zero at its reference
+  clock's epoch (section 7.3), and the timestamp of video made "via synthetic
+  means," as a compositor's is, should represent a point in time of
+  `N x TFRAME` (section 7.6.3).
+- No counterpart from MISB was found: ST 0603 and ST 0604 say how a frame is
+  stamped, not when frames occur. A requirement trace of ST 0604.6
+  (`stanag4609.readthedocs.io`) lists nothing on frame rate or alignment.
+  The texts themselves haven't been read (see [The bitstream
+  contract](#the-bitstream-contract)).
+- The HEVC `time_code` SEI isn't ST 2059-1's time code, which takes
+  ST 2059-2's daily jam and local offset (section 9).
+- Prior art, and a test oracle: MXL (`dmf-mxl/mxl`, Apache-2.0) counts by the
+  same rule, in `mxlTimestampToIndex()` (`lib/include/mxl/time.h`), whose
+  index 0 is at "the beginning of the epoch as defined by SMPTE ST 2059."
+
 ## The hook
 
 - `obs_output_add_packet_callback()` (`libobs/obs.h`) registers a function
@@ -649,8 +734,9 @@ a breaking change (see [Versioning](#versioning)).
   are OBS's and Windows Installer's.
 - **What each sends:**
   - the plugin: a session for each run of OBS; a `stream` transaction
-    (`obs.stream`) for each stream, with its counts (`finish_transaction()`
-    in `hook.rs`); its faults as errors, other trouble as
+    (`obs.stream`) for each stream, with its counts and where its frames
+    fell on [the frame grid](#the-frame-grid) (`finish_transaction()` in
+    `hook.rs`); its faults as errors, other trouble as
     breadcrumbs; the stream's encoder and codec as tags, from its first
     packet until it's unhooked, so that its errors name them; and the
     clock's state as a context (`timesync_warning.rs`), with what says
@@ -731,10 +817,11 @@ a breaking change (see [Versioning](#versioning)).
   which Rust has no syntax for; `module.c`, since OBS's macros that declare
   a module are C's; and sentry-native, another project's C.
 - `crates/` holds it, a crate for each part:
-  - `chronotv-core` is what the plugin writes, with no libobs and no Windows
-    in it, for the receivers to build on too: the SEI and where it goes
-    (`bitstream.rs`), and MISP time, the status byte and the `time_code`
-    (`timestamp.rs`);
+  - `chronotv-core` is what the plugin writes and counts by, with no libobs
+    and no Windows in it, for the receivers to build on too: the SEI and
+    where it goes (`bitstream.rs`), MISP time, the status byte and the
+    `time_code` (`timestamp.rs`), and [the frame grid](#the-frame-grid)
+    (`grid.rs`);
   - `chronotv-timesync` is the clock check, and what the status bar shows
     of it (see [Keeping the clock accurate](#keeping-the-clock-accurate));
   - `chronotv-clock-format` is the clock source's format;
@@ -789,8 +876,9 @@ a breaking change (see [Versioning](#versioning)).
   them (`test/CMakeLists.txt`), so that one command runs every test there
   is.
   - The crates' own check what is written against fixed bytes, the clock
-    check's verdicts, the status bar's levels and figures and the clock
-    source's format, and the installer's builder its tables and pages.
+    check's verdicts, the status bar's levels and figures, the clock
+    source's format and the frame grid, and the installer's builder its
+    tables and pages.
   - `chronotv-diagnostics`'s `tests/end_to_end.rs` runs the diagnostics
     through sentry-native with its own transport, which keeps what would be
     sent, and checks that the host's handlers stay, that a crash and a
@@ -807,7 +895,9 @@ a breaking change (see [Versioning](#versioning)).
     test takes it into its sandbox.
 - `test/sandbox/` is the release test (see [Scope](#scope)), started by hand
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
-  OBS; `run.ps1` says how to run it and what it depends on.
+  OBS; `run.ps1` says how to run it and what it depends on. Its
+  `analyze.ps1` also says where the stamps fell on
+  [the frame grid](#the-frame-grid), as a receiver would count them.
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
   sandbox: the installer's pages, which it drives through Windows' own
   messages, since Windows Installer's controls offer UI Automation nothing

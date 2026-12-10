@@ -1,6 +1,6 @@
 # ChronoTV for OBS privacy policy
 
-*Effective 6 December 2026. Publisher: Parker Wahle, regulad@regulad.xyz.*
+*Effective 9 December 2026. Publisher: Parker Wahle, regulad@regulad.xyz.*
 
 ChronoTV is a plugin for OBS Studio. It writes into the video OBS streams the time at which OBS made each frame, by this computer's clock, so that streams from several computers can be lined up. It comes as two programs: the plugin, which OBS runs, and its installer.
 
@@ -13,7 +13,7 @@ ChronoTV reads the video OBS encodes only to add the time to each frame. It does
 To find and fix problems, ChronoTV's releases send crash reports and diagnostics (a build of ChronoTV from its source code sends none) to Sentry (Functional Software, Inc., sentry.io), a service that stores them on our behalf, in the United States:
 
 - **Errors and crash reports:** what went wrong and where in ChronoTV's code, with the warnings that came before, during a stream its codec and which of OBS's encoders made the video, and the names (not the folders) of the program files that were loaded. A crash is reported only if it happens while OBS or the installer is running ChronoTV's code: the plugin's the next time OBS starts, the installer's at its next step or the next time it runs. Crashes elsewhere in OBS, or in its other plugins, aren't.
-- **Usage statistics:** when OBS loads and unloads the plugin, and each stream it stamps: when it started and stopped, the kind of output (such as SRT or RTMP), the codec, and which of OBS's encoders made the video. For each stream, also how many frames it stamped, how many it couldn't and why, and each time the clock jumped, and by how much. And each install, upgrade, repair, or removal: its steps, how it ended, whether it showed its pages, and the options chosen. For each, also whether it found what ChronoTV needs (OBS, the Visual C++ runtime, and an x86-64 processor with AVX2), and why it refused to install, if it did.
+- **Usage statistics:** when OBS loads and unloads the plugin, and each stream it stamps: when it started and stopped, the kind of output (such as SRT or RTMP), the codec, and which of OBS's encoders made the video. For each stream, also how many frames it stamped, how many it couldn't and why, and each time the clock jumped, and by how much. With them go the stream's frame rate, how early or late its frames were against the frame grid that streams are lined up on, and how fast this computer's clock ran against the one OBS paces its frames by. And each install, upgrade, repair, or removal: its steps, how it ended, whether it showed its pages, and the options chosen. For each, also whether it found what ChronoTV needs (OBS, the Visual C++ runtime, and an x86-64 processor with AVX2), and why it refused to install, if it did.
 - **This computer:** ChronoTV's and OBS's versions, the Windows version, the processor, and the amount of memory.
 - **This computer's clock:** whether something keeps it on time; if that's Windows Time, how it starts, how often it checks the time, whether Group Policy sets it, how many time sources it counts, and how far off it reckons the clock is; and where the time comes from: one of the public time services by name (Microsoft, Cloudflare, the NTP Pool, or NIST), or only that it's another server, the organization's domain, or another program.
 
