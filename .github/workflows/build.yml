@@ -341,8 +341,8 @@ jobs:
         with:
           name: package
           path: package
-      # The tag names the version the package carries: v0.1.0 for
-      # ChronoTV-0.1.0-x64.msi. The installer URL is where the release
+      # The tag names the version the package carries: v33.2026.12.10 for
+      # ChronoTV-33.2026.12.10-x64.msi. The installer URL is where the release
       # step puts it.
       - name: Write the manifests
         shell: pwsh

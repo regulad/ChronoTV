@@ -13,7 +13,12 @@
 //!
 //! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
 //! `target/msi/ChronoTV-<version>-x64.msi`, the version the
-//! plugin's own (`buildspec.json`, which CMake writes into the DLL). It
+//! plugin's own (`buildspec.json`, which CMake writes into the DLL): OBS's
+//! major and the release's date, as `33.2026.12.10` (AGENTS.md,
+//! "Versioning"). Windows Installer can't hold a year in its version, so the
+//! package's ProductVersion is fe-msi-kit's `date_product_version` of it,
+//! `33.26.1210`, which Settings' installed apps show. The version itself is
+//! the package's [`VERSION_PROPERTY`], which winget's manifests carry. It
 //! installs, for every user of the computer, into
 //! `C:\ProgramData\obs-studio\plugins\chronotv`, where OBS loads
 //! plugins from for all its users, in the layout OBS 33.0 reads there first
@@ -78,8 +83,8 @@ use fe_msi_kit::winget::{self, Dependency, Manifest};
 use fe_msi_kit::{
     CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT,
     LOCATOR_DIRECTORY, Payload, Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES,
-    UPGRADE_ONLY_DETECT, VcRuntime, file_table, file_version, media_table, n, new_guid, package_properties,
-    product_version, runtime_min, s, schema, sequence, with_sizes,
+    UPGRADE_ONLY_DETECT, VcRuntime, date_product_version, file_table, file_version, media_table, n, new_guid,
+    package_properties, runtime_min, s, schema, sequence, with_sizes,
 };
 
 // GUIDs that never change, each generated with PowerShell 7.6.10's
@@ -170,6 +175,10 @@ pub const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
 const RUNTIME_DLLS: [(&str, &str); 1] = [("VCRUNTIME140", "VCRT140.DLL|vcruntime140.dll")];
 /// The property recording the least runtime version, for `winget`.
 const RUNTIME_MIN_PROPERTY: &str = "ChronoTVVcRuntimeMin";
+/// The property recording ChronoTV's version, for `winget`: the
+/// ProductVersion can't be it (`date_product_version`), as Koala's
+/// `KoalaVersion` records Koala's.
+const VERSION_PROPERTY: &str = "ChronoTVVersion";
 
 /// As the winget package's publisher, as Warlock's and Koala's.
 const MANUFACTURER: &str = "Regulad";
@@ -234,11 +243,12 @@ fn file_key(file_name: &str) -> String {
     file_name.replace('-', "_")
 }
 
-/// Every table, filled in. `version` is the package's ProductVersion, the
-/// plugin's; `runtime_min` the least Visual C++ runtime (`14.50`) the
-/// plugin needs; `license` and `privacy` the license and privacy pages' RTF.
+/// Every table, filled in. `version` is the plugin's, and `product_version`
+/// the package's, mapped from it; `runtime_min` the least Visual C++ runtime
+/// (`14.50`) the plugin needs; `license` and `privacy` the license and
+/// privacy pages' RTF.
 fn tables(
-    version: &str,
+    (version, product_version): (&str, &str),
     product_code: &str,
     runtime_min: &str,
     (license, privacy): (&str, &str),
@@ -255,10 +265,11 @@ fn tables(
     let secure = format!("OLDERFOUND;NEWERFOUND;{OBS_FOUND};{FIX_CLOCK};{USE_CLOUDFLARE};{RESET_CLOCK}");
     for (k, v) in [
         (RUNTIME_MIN_PROPERTY, runtime_min),
+        (VERSION_PROPERTY, version),
         ("ProductCode", product_code),
         ("UpgradeCode", UPGRADE_CODE),
         ("ProductName", "ChronoTV for OBS"),
-        ("ProductVersion", version),
+        ("ProductVersion", product_version),
         ("Manufacturer", MANUFACTURER),
         ("ProductLanguage", "1033"),
         ("ALLUSERS", "1"),
@@ -358,14 +369,14 @@ fn tables(
         .row(vec![
             s(UPGRADE_CODE),
             None,
-            s(version),
+            s(product_version),
             None,
             n(UPGRADE_MIGRATE_FEATURES | UPGRADE_MAX_INCLUSIVE),
             None,
             s("OLDERFOUND"),
         ])
         // Newer: only noticed, to refuse the install.
-        .row(vec![s(UPGRADE_CODE), s(version), None, None, n(UPGRADE_ONLY_DETECT), None, s("NEWERFOUND")]);
+        .row(vec![s(UPGRADE_CODE), s(product_version), None, None, n(UPGRADE_ONLY_DETECT), None, s("NEWERFOUND")]);
     all.push(upgrade);
 
     // The Visual C++ runtime, by its DLL in System32; OBS, by `obs.dll`
@@ -518,12 +529,13 @@ fn tables(
     all
 }
 
-/// The ProductVersion of the plugin DLL at `plugin`: its version resource's
-/// first three numbers, which CMake writes from `buildspec.json`.
-fn version_of(plugin: &Path) -> Result<String> {
+/// The version of the plugin DLL at `plugin`, from its version resource,
+/// which CMake writes from `buildspec.json`, and the ProductVersion it maps
+/// to: `33.2026.12.10` and `33.26.1210`.
+fn versions_of(plugin: &Path) -> Result<(String, String)> {
     let (version, _) = file_version(plugin).ok_or_else(|| format!("{}: no version resource", plugin.display()))?;
-    let three: Vec<&str> = version.split('.').take(3).collect();
-    Ok(product_version(&three.join("."))?.to_string())
+    let product_version = date_product_version(&version)?;
+    Ok((version, product_version))
 }
 
 fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> Result<()> {
@@ -531,7 +543,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let plugin = built.join("chronotv.dll");
     // Cargo's name for the library of `chronotv-msi-ca`.
     let custom_actions = built.join("chronotv_msi_ca.dll");
-    let version = version_of(&plugin)?;
+    let (version, product_version) = versions_of(&plugin)?;
     let notices = target(root).join(notices::FILE);
     std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
     std::fs::write(&notices, notices::generate(root)?)?;
@@ -565,7 +577,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let product_code = new_guid()?;
     let package_code = new_guid()?;
     let db = Database::create(&out)?;
-    for t in tables(&version, &product_code, &runtime_min, (&license, &privacy), &files) {
+    for t in tables((&version, &product_version), &product_code, &runtime_min, (&license, &privacy), &files) {
         db.import(&t)?;
     }
     db.cabinet(CABINET, &files)?;
@@ -582,7 +594,8 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     })?;
     db.commit()?;
     println!(
-        "{} (ChronoTV for OBS {version}, product code {product_code}, Visual C++ runtime {runtime_min} or later)",
+        "{} (ChronoTV for OBS {version}, ProductVersion {product_version}, product code {product_code}, Visual C++ \
+         runtime {runtime_min} or later)",
         out.display()
     );
     Ok(())
@@ -594,7 +607,9 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
 fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     let p = package_properties(msi)?;
     let get = |k: &str| p.get(k).map(String::as_str).ok_or_else(|| format!("{}: no {k} property", msi.display()));
-    let version = get("ProductVersion")?;
+    // ChronoTV's version, which winget carries as its own; winget knows the
+    // installed product by its ProductVersion.
+    let version = get(VERSION_PROPERTY)?;
     let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: get(RUNTIME_MIN_PROPERTY)?.to_string() };
     let dependencies = [runtime.dependency(), Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
     let manifest = Manifest {
@@ -608,8 +623,7 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
         privacy_url: Some(format!("{REPOSITORY}/blob/v{version}/PRIVACY.md")),
         dependencies_note: Some("OBS Studio, which loads the plugin, and the Visual C++ runtime it links to."),
         dependencies: &dependencies,
-        // SemVer, which the ProductVersion is.
-        package_version: None,
+        package_version: Some(version),
     };
     let manifests = winget::manifests(&manifest, msi, &p, url)?;
     let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(version));
@@ -660,7 +674,32 @@ mod tests {
     use super::*;
 
     fn all() -> Vec<Table> {
-        tables("0.1.0", "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
+        let versions = ("33.2026.12.10", "33.26.1210");
+        tables(versions, "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
+    }
+
+    /// The package records ChronoTV's version, OBS's major and the date, for
+    /// winget, and the ProductVersion it maps to, which the upgrades compare,
+    /// and which is above 0.2.0's, the last before the dates.
+    #[test]
+    fn the_version_is_obs_major_and_the_date() {
+        let all = all();
+        let property = rows(&all, "Property");
+        let value = |k: &str| property.iter().find(|r| r[0] == s(k)).and_then(|r| r[1].clone());
+        assert_eq!(value(VERSION_PROPERTY).as_deref(), Some("33.2026.12.10"));
+        assert_eq!(value("ProductVersion").as_deref(), Some("33.26.1210"));
+        let upgrade = rows(&all, "Upgrade");
+        assert!(upgrade.iter().all(|r| r[1] == s("33.26.1210") || r[2] == s("33.26.1210")));
+        // The plugin's version is buildspec.json's own, at the top level, two
+        // spaces in; OBS's is the first under its dependencies.
+        let spec = std::fs::read_to_string(root().join("buildspec.json")).unwrap().replace("\r\n", "\n");
+        let version = spec.split("\n  \"version\": \"").nth(1).and_then(|rest| rest.split('"').next()).unwrap();
+        let obs = spec.split("\"obs-studio\"").nth(1).and_then(|rest| rest.split("\"version\": \"").nth(1));
+        let obs_major = obs.and_then(|rest| rest.split('.').next()).unwrap();
+        assert!(version.starts_with(&format!("{obs_major}.")), "{version} isn't after OBS {obs_major}'s major");
+        assert!(date_product_version(version).is_ok(), "{version}");
+        let as_numbers = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap()).collect::<Vec<_>>();
+        assert!(as_numbers(&date_product_version(version).unwrap()) > as_numbers("0.2.0"));
     }
 
     fn rows<'a>(all: &'a [Table], name: &str) -> &'a [Vec<fe_msi_kit::Cell>] {

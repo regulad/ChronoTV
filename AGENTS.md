@@ -82,7 +82,8 @@ stamps to line up streams from separate OBS machines.
   - The build pins 33.0.0 so that nothing newer creeps in. libobs refuses a
     plugin built against a newer major or minor version than its own, never
     an older one (`obs_open_module` in `libobs/obs-module.c`, since 32.0.0's
-    `505b76e8a7`).
+    `505b76e8a7`). It always pins a major's first release, X.0.0, whose
+    major begins ChronoTV's version (see [Versioning](#versioning)).
   - What the plugin shares with OBS by layout was unchanged from 31.0.0
     through 33.0.3: `struct encoder_packet` and `encoder_packet_time`
     (`libobs/obs-encoder.h`), and the frontend events' numbers, since new
@@ -1452,6 +1453,9 @@ however well their stamps agree, and what such a source has to go by:
     where the template puts it in `bin/64bit` under it (see
     [Scope](#scope)). That's for `cmake --install`: the MSI takes its files
     from the build's folder;
+  - `cmake/windows/resources/resource.rc.in` puts the version's fourth
+    number in the DLL's version resource, where the template puts 0, since
+    ChronoTV's version has four (see [Versioning](#versioning));
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken:
     this project's own workflows and pre-commit replace them (see
     [Pipeline](#pipeline)).
@@ -1614,8 +1618,8 @@ however well their stamps agree, and what such a source has to go by:
     certificate, `CN=Parker Wahle(TEST ONLY)`, which Windows doesn't trust.
     A `v*` tag signs from `release` and publishes a GitHub release with the
     MSI and winget's manifests, the annotated tag's message as its notes.
-    The tag names `buildspec.json`'s version: `v0.1.0` for
-    `ChronoTV-0.1.0-x64.msi`.
+    The tag names `buildspec.json`'s version: `v33.2026.12.10` for
+    `ChronoTV-33.2026.12.10-x64.msi` (see [Versioning](#versioning)).
   - Submitting the manifests to winget, as regubot, with Komac, is the
     `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
     until #1 brings it to `master`.
@@ -1652,10 +1656,36 @@ however well their stamps agree, and what such a source has to go by:
 
 ## Versioning
 
-SemVer, since it's a plugin, with the version in `buildspec.json`. The
-bitstream contract is its public interface: a change to what the plugin
-writes that a reader built for the old one would misread is a major
-version.
+- **The version is OBS's major version and the release's date,** as
+  `33.2026.12.10`, in `buildspec.json`, as Parker decided (2026-12-10).
+  ChronoTV has no API of its own: OBS calls it through OBS's own module API,
+  nothing calls it, and what it writes is MISB ST 0604 and ST 0603's and
+  SMPTE ST 2059-1's, which carry their own revisions. So it takes its
+  release's date, as Koala does, under Parker's rule for a plugin with no
+  API of its own. It was SemVer up to 0.2.0, with the bitstream contract
+  taken as its interface.
+  - **OBS's major comes first,** the OBS it's built against
+    (`buildspec.json`'s `obs-studio`), and the oldest it runs on. It's
+    always a major's first release, X.0.0, as Parker decided, so that the
+    major alone says which: libobs refuses a plugin built against a newer
+    minor too (see [Scope](#scope)). A test holds the two equal
+    (`installer/src/main.rs`).
+  - **A change to what the plugin writes** that a reader built for the old
+    stamps would misread is called out in the release's notes, since no
+    number says so.
+  - **One release a day:** all four of the DLL's version fields hold the
+    version (`cmake/windows/resources/resource.rc.in`), and Windows
+    Installer leaves a DLL of an equal version in place, so a second release
+    on a day has no number. Parker's rule asks him first.
+- **The same string everywhere:** the tag, `v33.2026.12.10`; the package,
+  `ChronoTV-33.2026.12.10-x64.msi`; winget's version; Sentry's release,
+  `chronotv@33.2026.12.10`; and OBS's log.
+  - Windows Installer can't hold a year in its version, so the package's
+    `ProductVersion` is `33.26.1210` (`date_product_version` in `fe-msi-kit`:
+    the major, the year less 2000, and the month times 100 plus the day),
+    which Settings' installed apps show. It's above 0.2.0's, so an upgrade
+    from 0.2.0 replaces it. The version itself is the package's
+    `ChronoTVVersion` property, which winget's manifests carry.
 
 ## Commits
 
