@@ -1268,9 +1268,10 @@ however well their stamps agree, and what such a source has to go by:
 - `.gitignore` is an allowlist, as the template's is. A new top-level file
   or folder needs its own `!` line.
 - `.github/` is this project's own, not the template's: `settings.yml`
-  holds the repository's description and topics for the Settings app, which
-  takes everything else from `regulad/.github` (`_extends`), and
-  `workflows/` and `dependabot.yml` the pipeline (see [Pipeline](#pipeline)).
+  holds the repository's description and topics, auto-merge and `master`'s
+  protection for the Settings app, which takes everything else from
+  `regulad/.github` (`_extends`), and `workflows/` and `dependabot.yml` the
+  pipeline (see [Pipeline](#pipeline)).
 
 ## Building
 
@@ -1427,6 +1428,15 @@ however well their stamps agree, and what such a source has to go by:
   weekly, after two weeks, as Koala's and Warlock's does. What `buildspec.json` pins and
   the tools the workflows download by hash are moved by hand, and so are
   clang-format and gersemi, which follow OBS's tooling.
+- **Dependabot's minor and patch updates of the crates merge by themselves
+  once Check passes,** and so do its security updates, as Koala's and
+  Warlock's updates do (#3): `.github/workflows/dependabot-auto-merge.yml`
+  turns on GitHub's auto-merge for them, with the `DEPENDABOT_MERGE_TOKEN`
+  Dependabot secret, from homelab's `tofu/github`. `master`
+  requires Check's job, `Hooks and tests` (`settings.yml`), and the workflow
+  refuses to turn auto-merge on where it doesn't, which would merge
+  unchecked. GitHub Actions, hook and submodule updates and major updates
+  wait for Parker.
 
 ## Versioning
 
