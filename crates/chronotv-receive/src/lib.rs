@@ -197,7 +197,10 @@ fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
     // `interrupt::new()` hands FFmpeg the closure with `Box::into_raw`, and
     // nothing takes it back (`src/util/interrupt.rs`, 8.1.0). So it holds the
     // flag alone, a few bytes for each time the stream opens; holding the
-    // receiver's state, it kept that and its decoded frames forever.
+    // receiver's state, it kept that and its decoded frames forever. 9.0.0
+    // frees it (`InterruptGuard`, from zmwangx/rust-ffmpeg's `c0abdc3611`),
+    // but builds only on FFmpeg 9, and OBS 33's is 8.1, so this stays until
+    // `buildspec.json`'s `prebuilt` brings FFmpeg 9.
     let interrupt = {
         let stop = Arc::clone(&shared.stop);
         move || stop.load(Ordering::SeqCst)

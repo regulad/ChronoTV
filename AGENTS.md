@@ -690,7 +690,10 @@ however well their stamps agree, and what such a source has to go by:
   Its `input_with_interrupt()` never frees the interrupt callback's closure
   (`interrupt::new()`, in its `src/util/interrupt.rs`), so the reader's
   holds only the receiver's stop flag: holding the receiver's state, it kept
-  that and its decoded frames after the receiver was dropped.
+  that and its decoded frames after the receiver was dropped. It's a known
+  issue under OBS 33: 9.0.0 frees the closure (`InterruptGuard`, from
+  `zmwangx/rust-ffmpeg`'s `c0abdc3611`, 2026-07-01), but builds only on
+  FFmpeg 9, so the workaround stays until `prebuilt` brings FFmpeg 9.
 - **Without OBS, it gave each frame its turn** (2026-12-09). The probe
   (`chronotv-receive-probe`, an example of the crate) read the 3,853 stamps
   of a capture the release test kept as FFmpeg's header trace reads them:
