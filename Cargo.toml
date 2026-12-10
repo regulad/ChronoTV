@@ -14,7 +14,6 @@ members = [
     "crates/chronotv-obs-sys",
     "crates/chronotv-plugin",
     "crates/chronotv-receive",
-    "crates/chronotv-receiver-plugin",
     "crates/chronotv-timesync",
     "installer",
 ]

@@ -8,7 +8,6 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 # For the plugin's labels in OBS's status bar (src/status-bar.cpp).
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
-option(CHRONOTV_RECEIVER "Build the receiver's module too, a prototype, which links OBS's FFmpeg" OFF)
 
 include(compilerconfig)
 
@@ -132,18 +131,13 @@ message(
 
 # The Rust (Cargo.toml, crates/), which Corrosion (third_party/corrosion, MIT)
 # has cargo build, as a target of this build: the plugin, a static library
-# that's linked into chronotv.dll below, the installer's custom actions, a
-# DLL, and, where it's asked for, the receiver's module, a static library that's
-# linked into chronotv-receiver.dll. Cargo builds them in one folder of its
-# own, under this build's.
+# that's linked into chronotv.dll below, and the installer's custom actions, a
+# DLL. Cargo builds them in one folder of its own, under this build's.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/corrosion/CMakeLists.txt")
   message(FATAL_ERROR "third_party/corrosion is missing: run git submodule update --init")
 endif()
 add_subdirectory(third_party/corrosion EXCLUDE_FROM_ALL)
 set(_chronotv_crates chronotv-plugin chronotv-msi-ca)
-if(CHRONOTV_RECEIVER)
-  list(APPEND _chronotv_crates chronotv-receiver-plugin)
-endif()
 corrosion_import_crate(MANIFEST_PATH Cargo.toml LOCKED CRATES ${_chronotv_crates})
 
 # libobs's bindings are generated from the headers of the OBS that this build
@@ -164,8 +158,8 @@ file(
 )
 
 # What every crate is built with: its build of sentry-native, which has to be
-# there first, the custom actions' their own and the modules' the plugin's,
-# and what the diagnostics name (above).
+# there first, the custom actions' their own, and what the diagnostics name
+# (above).
 foreach(_chronotv_crate IN LISTS _chronotv_crates)
   string(REPLACE "-" "_" _chronotv_crate "${_chronotv_crate}")
   if(_chronotv_crate STREQUAL chronotv_msi_ca)
@@ -192,16 +186,11 @@ foreach(_chronotv_crate IN LISTS _chronotv_crates)
   )
 endforeach()
 
-# The plugin: x86-64-v3, as its C and C++ are (above). OBS's headers are for
-# libobs's bindings, which it and the receiver's module are built on.
-corrosion_set_env_vars(chronotv_plugin "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}")
-corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
-
 # FFmpeg, which the receiver decodes with (crates/chronotv-receive): obs-deps',
 # among the prefixes the bootstrap downloads, the build OBS ships. Its headers
-# are what ffmpeg-sys-next makes its bindings from, and its DLLs what the
-# crate's tests load (test/CMakeLists.txt), whether or not the receiver's
-# module is built.
+# are what ffmpeg-sys-next makes its bindings from, its import libraries what
+# chronotv.dll links (below), and its DLLs what the crate's tests load
+# (test/CMakeLists.txt).
 find_path(
   _chronotv_ffmpeg_include
   libavcodec/avcodec.h
@@ -211,79 +200,43 @@ find_path(
   REQUIRED
 )
 cmake_path(GET _chronotv_ffmpeg_include PARENT_PATH _chronotv_ffmpeg_dir)
-message(STATUS "FFmpeg: ${_chronotv_ffmpeg_dir}; the receiver's module built ${CHRONOTV_RECEIVER}")
+message(STATUS "FFmpeg: ${_chronotv_ffmpeg_dir}")
+
+# The plugin: x86-64-v3, as its C and C++ are (above). OBS's headers are for
+# libobs's bindings, and FFmpeg's for the receiver's.
+corrosion_set_env_vars(
+  chronotv_plugin
+  "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}"
+  "FFMPEG_DIR=${_chronotv_ffmpeg_dir}"
+)
+corrosion_add_target_rustflags(chronotv_plugin -Ctarget-cpu=x86-64-v3)
 
 # chronotv.dll: OBS's module macros, which are C's (src/module.c), the status
-# bar's label, which is Qt's, so C++ (src/status-bar.cpp), and the Rust, which
-# brings sentry-native with it. What sentry-native's CMakeLists links on
-# Windows (_SENTRY_PLATFORM_LIBS) and advapi32, which it reads the registry
-# with, are this link's to name, since a static library names none.
+# bar's labels, which are Qt's, so C++ (src/status-bar.cpp), and the Rust,
+# which brings sentry-native with it. What sentry-native's CMakeLists
+# links on Windows (_SENTRY_PLATFORM_LIBS) and advapi32, which it reads the
+# registry with, are this link's to name, since a static library names none,
+# and so are FFmpeg's import libraries. Those name FFmpeg's DLLs by the names
+# OBS 33 has them under, which carry FFmpeg's major versions, so an OBS with
+# another FFmpeg can't load the plugin, as Parker accepted (2026-12-10;
+# AGENTS.md, "Receiving").
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/module.c src/status-bar.cpp)
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
   PRIVATE chronotv_plugin dbghelp shlwapi version winhttp synchronization advapi32
 )
+foreach(_chronotv_ffmpeg_library IN ITEMS avformat avcodec swscale avutil)
+  find_library(
+    _chronotv_${_chronotv_ffmpeg_library}
+    ${_chronotv_ffmpeg_library}
+    PATHS "${_chronotv_ffmpeg_dir}/lib"
+    NO_DEFAULT_PATH
+    REQUIRED
+  )
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE "${_chronotv_${_chronotv_ffmpeg_library}}")
+endforeach()
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
-
-# chronotv-receiver.dll, the receiver's module, a prototype that's built only
-# where it's asked for (AGENTS.md, "Receiving"). It's a module of its own
-# because it imports FFmpeg's DLLs by the names OBS 33 has them under, which
-# carry FFmpeg's major versions: an OBS with another FFmpeg can't load it, and
-# loads chronotv.dll, which imports none of them, all the same. Like
-# chronotv.dll, it's libobs's module macros, in C, and the Rust, with what that
-# needs named here, FFmpeg's import libraries too.
-if(CHRONOTV_RECEIVER)
-  set(_chronotv_receiver chronotv-receiver)
-  corrosion_set_env_vars(
-    chronotv_receiver_plugin
-    "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}"
-    "FFMPEG_DIR=${_chronotv_ffmpeg_dir}"
-  )
-  corrosion_add_target_rustflags(chronotv_receiver_plugin -Ctarget-cpu=x86-64-v3)
-
-  # The template's plugin-support.c and version resource again, under this
-  # module's name, which its lines in OBS's log go by.
-  block()
-    set(CMAKE_PROJECT_NAME ${_chronotv_receiver})
-    set(PROJECT_NAME ${_chronotv_receiver})
-    string(TIMESTAMP CURRENT_YEAR "%Y")
-    configure_file(src/plugin-support.c.in ${_chronotv_receiver}-support.c @ONLY)
-    configure_file(cmake/windows/resources/resource.rc.in ${_chronotv_receiver}.rc)
-  endblock()
-  add_library(${_chronotv_receiver} MODULE)
-  target_sources(
-    ${_chronotv_receiver}
-    PRIVATE
-      crates/chronotv-receiver-plugin/src/module.c
-      "${CMAKE_CURRENT_BINARY_DIR}/${_chronotv_receiver}-support.c"
-      "${CMAKE_CURRENT_BINARY_DIR}/${_chronotv_receiver}.rc"
-  )
-  target_include_directories(${_chronotv_receiver} PRIVATE src)
-  target_link_libraries(
-    ${_chronotv_receiver}
-    PRIVATE OBS::libobs chronotv_receiver_plugin dbghelp shlwapi version winhttp synchronization advapi32
-  )
-  foreach(_chronotv_ffmpeg_library IN ITEMS avformat avcodec swscale avutil)
-    find_library(
-      _chronotv_${_chronotv_ffmpeg_library}
-      ${_chronotv_ffmpeg_library}
-      PATHS "${_chronotv_ffmpeg_dir}/lib"
-      NO_DEFAULT_PATH
-      REQUIRED
-    )
-    target_link_libraries(${_chronotv_receiver} PRIVATE "${_chronotv_${_chronotv_ffmpeg_library}}")
-  endforeach()
-
-  # As cmake --install lays the plugin out (cmake/windows/helpers.cmake): the
-  # module in a folder of its own name, beside its data.
-  install(
-    TARGETS ${_chronotv_receiver}
-    RUNTIME DESTINATION "${_chronotv_receiver}"
-    LIBRARY DESTINATION "${_chronotv_receiver}"
-  )
-  install(DIRECTORY crates/chronotv-receiver-plugin/data/ DESTINATION "${_chronotv_receiver}/data")
-endif()
 
 # The installer's custom actions, which Windows Installer loads from the
 # package, as ChronoTV is removed too, when the Visual C++ runtime may be

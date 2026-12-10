@@ -7,7 +7,7 @@
 //!
 //! The rest of what's linked there is C: `module.c`, the module libobs loads,
 //! which calls this crate, and `plugin-support.c`, which `chronotv-obs`
-//! declares, for the receiver's module too.
+//! declares.
 
 #![allow(non_camel_case_types, non_upper_case_globals)]
 #![allow(clippy::all)]

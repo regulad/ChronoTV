@@ -15,10 +15,12 @@
 //! keeps the frame before where that one hasn't come.
 //!
 //! `chronotv-receive` reads and decodes the stream, with the FFmpeg that OBS
-//! ships, on two threads of its own. They run outside the diagnostics' crash
-//! filter, which a release would have to change, as it would the rest of
-//! what this leaves out: the stream's audio, decoding on the GPU, and any
-//! color but 8-bit SDR.
+//! ships, which `chronotv.dll` links, on two threads of its own. They run
+//! outside the diagnostics' crash filter, and the source leaves out the
+//! stream's audio, decoding on the GPU, and any color but 8-bit SDR.
+//!
+//! Its log lines name the stream's URL, which can hold an SRT passphrase:
+//! they stay in OBS's log, and none goes to the diagnostics.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;

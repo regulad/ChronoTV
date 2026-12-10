@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What ChronoTV's OBS modules share for talking to OBS: its log, a module's
-//! text in OBS's language, strings to and from C, the frame rate OBS renders
-//! at, and the pairing of its clock with UTC ([`clock`]).
+//! What ChronoTV's OBS module needs for talking to OBS: its log, its text in
+//! OBS's language, strings to and from C, the video OBS renders, and the
+//! pairing of its clock with UTC ([`clock`]).
 //!
-//! Each module is a DLL of its own: the plugin, `chronotv.dll`, and the
-//! receiver, `chronotv-receiver.dll` (AGENTS.md, "Where things are"). CMake
-//! links this crate into each, beside that module's own C, so what's called
-//! here is the module's own:
+//! It's apart from the plugin's crate so that it can serve another module,
+//! as it served the receiver's while that was a DLL of its own (AGENTS.md,
+//! "Where things are"). CMake links it into `chronotv.dll`, beside the
+//! module's own C, so what's called here is the module's own:
 //!
 //! - its `module.c`, whose macros from libobs define the lookup of its text
 //!   ([`text_ptr`]);

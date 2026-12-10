@@ -28,9 +28,8 @@
 # "The frame grid"). The disciplined clock takes up to half a minute to lock
 # at 30 fps, so where the grid matters, give the stream longer: -Seconds 120.
 #
-# With -Receive, for an MSI that has the receiver's module too (a build with
-# -DCHRONOTV_RECEIVER=ON, AGENTS.md, "Receiving"), OBS takes its own stream
-# in instead: loopback.ps1 puts the clock source and the receiver source in
+# With -Receive, OBS takes its own stream in instead (AGENTS.md,
+# "Receiving"): loopback.ps1 puts the clock source and the receiver source in
 # its scene and streams to that source, and analyze-loopback.ps1 goes by the
 # source's own account of its frames, in OBS's log. Nothing is captured, so
 # no stamp is read back. Give it a minute or more: -Seconds 60.
@@ -77,8 +76,9 @@ function Test-Obs($installer, [string] $out) {
         Get-Content "$out\$name.txt" |
             Select-String -Pattern 'OBS |FFmpeg|scene collection|killing|StopStream|GetStreamStatus|loopback-|(stream|loopback) finished|FAILED' |
             Out-Host
-        # Both modules' lines, and libobs's own for a module it couldn't load.
-        Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern "\[chronotv(-receiver)?\]|Module '.*chronotv.*' not loaded|==== Streaming (Start|Stop)" |
+        # The plugin's lines, and libobs's own if it couldn't load it, as where
+        # OBS's FFmpeg isn't the one it links.
+        Get-ChildItem $out -Filter '20*.txt' | Select-String -Pattern "\[chronotv\]|Module '.*chronotv.*' not loaded|==== Streaming (Start|Stop)" |
             ForEach-Object { "$($_.Filename): $($_.Line)" } | Out-Host
     } finally {
         Stop-Sandbox $id

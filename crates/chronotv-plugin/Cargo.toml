@@ -1,6 +1,6 @@
 [package]
 name = "chronotv-plugin"
-description = "ChronoTV's OBS plugin: stamps every frame of a stream with the time OBS rendered it"
+description = "ChronoTV's OBS plugin: genlocks OBS, stamps every frame it encodes with the time OBS rendered it, and receives stamped streams"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,7 @@ chronotv-diagnostics.workspace = true
 chronotv-imports.workspace = true
 chronotv-obs.workspace = true
 chronotv-obs-sys.workspace = true
+chronotv-receive.workspace = true
 chronotv-timesync.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

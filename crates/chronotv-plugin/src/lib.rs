@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! ChronoTV's OBS plugin: it stamps every video frame that OBS streams or
-//! records with the wall-clock time at which OBS rendered it (AGENTS.md).
+//! ChronoTV's OBS plugin: it genlocks OBS to the frame grid, stamps every
+//! video frame that OBS streams or records with the wall-clock time at which
+//! OBS rendered it, and shows stamped streams in step with its own frames
+//! (AGENTS.md).
 //!
 //! CMake links this crate into `chronotv.dll` beside a little C and C++
 //! (`shell.rs`), whose `module.c` is the module libobs loads, and calls
@@ -16,10 +18,11 @@
 //!   the frame's time and its place on the frame grid (`frame_status.rs`);
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
 //! - `disciplined_clock.rs` steers OBS's clock until its frames fall on the
-//!   frame grid (AGENTS.md, "The frame grid").
+//!   frame grid (AGENTS.md, "The frame grid");
+//! - `receiver_source.rs` is the receiver source, an experiment (AGENTS.md,
+//!   "Receiving").
 //!
-//! What it shares with the receiver's module, a DLL of its own
-//! (`crates/chronotv-receiver-plugin`), is `chronotv-obs`: OBS's log, the
+//! What it needs of OBS beyond its bindings is `chronotv-obs`: OBS's log, the
 //! module's text, and the pairing of OBS's clock with UTC.
 //!
 //! Every entry point from OBS, and every thread of the plugin's own, runs
@@ -36,6 +39,7 @@ mod dialog;
 mod disciplined_clock;
 mod frame_status;
 mod hook;
+mod receiver_source;
 mod shell;
 mod timesync_warning;
 
@@ -156,6 +160,7 @@ fn start_diagnostics() {
 fn load() {
     start_diagnostics();
     clock_source::register();
+    receiver_source::register();
     // SAFETY: the callback is removed, with the same null param, as the
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };

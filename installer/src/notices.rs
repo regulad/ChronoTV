@@ -5,9 +5,8 @@
 //! writes them, as the package is built.
 //!
 //! **The crates** linked into the plugin's DLL and the custom actions'
-//! ([`SHIPPED`]), and into the receiver's module where the package has it
-//! ([`RECEIVER`]), which no release does (AGENTS.md, "Receiving"). FFmpeg's
-//! own DLLs, which the receiver's module loads, are OBS's. The kit has
+//! ([`SHIPPED`]), the receiver's FFmpeg bindings among the plugin's (AGENTS.md,
+//! "Receiving"). FFmpeg's own DLLs, which the plugin loads, are OBS's. The kit has
 //! cargo-about read each crate's license from its own files, so
 //! `cargo-about` has to be on `PATH`. `about.toml`, in the root, is its
 //! configuration: the licenses ChronoTV accepts, which are `deny.toml`'s, and
@@ -42,10 +41,6 @@ const CONFIG: &str = "about.toml";
 /// The crates whose binaries every package installs: the plugin, which CMake
 /// links into `chronotv.dll`, and the custom actions' DLL.
 const SHIPPED: [&str; 2] = ["crates/chronotv-plugin/Cargo.toml", "crates/chronotv-msi-ca/Cargo.toml"];
-
-/// The crate CMake links into `chronotv-receiver.dll`, in a package that has
-/// the receiver's module.
-const RECEIVER: &str = "crates/chronotv-receiver-plugin/Cargo.toml";
 
 /// What the list opens with.
 const INTRO: &str = "\
@@ -142,25 +137,23 @@ fn components(root: &Path) -> Result<Vec<kit::Component>> {
     Ok(components)
 }
 
-/// The receiver's crates that have no license file, whose text is the SPDX
-/// license list's own: `ffmpeg-sys-next` states the WTFPL in its manifest,
-/// and has no file of it, in the crate (8.1.0) or in its repository at the
-/// commit it was published from (`zmwangx/rust-ffmpeg-sys` at `6ab3d0d`,
-/// read 2026-12-09). The WTFPL asks for no notice to be kept.
-const RECEIVER_WITHOUT_FILES: [&str; 1] = ["ffmpeg-sys-next"];
+/// The crates that have no license file, whose text is the SPDX license
+/// list's own: the receiver's `ffmpeg-sys-next` states the WTFPL in its
+/// manifest, and has no file of it, in the crate (8.1.0) or in its repository
+/// at the commit it was published from (`zmwangx/rust-ffmpeg-sys` at
+/// `6ab3d0d`, read 2026-12-09). The WTFPL asks for no notice to be kept.
+const WITHOUT_FILES: [&str; 1] = ["ffmpeg-sys-next"];
 
-/// The notices, as installed: the crates, with the receiver's module's where
-/// the package has it, then [`LINKED`].
-pub fn generate(root: &Path, receiver: bool) -> Result<String> {
-    let manifests: Vec<PathBuf> =
-        SHIPPED.iter().copied().chain(receiver.then_some(RECEIVER)).map(|m| root.join(m)).collect();
+/// The notices, as installed: the crates, then [`LINKED`].
+pub fn generate(root: &Path) -> Result<String> {
+    let manifests: Vec<PathBuf> = SHIPPED.iter().map(|m| root.join(m)).collect();
     kit::generate(&kit::Notices {
         title: "Third-party software in ChronoTV",
         intro: INTRO,
         manifests: &manifests,
         config: &root.join(CONFIG),
         components: &components(root)?,
-        without_files: if receiver { &RECEIVER_WITHOUT_FILES } else { &[] },
+        without_files: &WITHOUT_FILES,
     })
 }
 
@@ -225,8 +218,8 @@ mod tests {
     /// What the notices list for each package, against what `packages` link
     /// and [`LINKED`]: nothing missing, and nothing else, so neither
     /// ChronoTV's own crates nor what only builds them.
-    fn lists_what_is_linked(receiver: bool, packages: &[&str]) -> BTreeSet<String> {
-        let notices = generate(&crate::root(), receiver).unwrap();
+    fn lists_what_is_linked(packages: &[&str]) -> BTreeSet<String> {
+        let notices = generate(&crate::root()).unwrap();
         let crates = linked_crates(packages);
         assert!(!crates.iter().any(|c| c.starts_with("chronotv")), "{crates:?}");
         let mut expected = crates.clone();
@@ -237,19 +230,14 @@ mod tests {
     }
 
     /// Every crate linked into the plugin and the custom actions has its
-    /// notice, and so does each of [`LINKED`].
+    /// notice, the receiver's among the plugin's, and so does each of
+    /// [`LINKED`].
     #[test]
     fn every_linked_crate_has_a_notice() {
-        let crates = lists_what_is_linked(false, &["chronotv-plugin", "chronotv-msi-ca"]);
-        // Both DLLs call Windows through it.
+        let crates = lists_what_is_linked(&["chronotv-plugin", "chronotv-msi-ca"]);
+        // Both DLLs call Windows through it, and the plugin decodes with
+        // FFmpeg through this.
         assert!(crates.iter().any(|c| c.starts_with("windows-sys ")), "{crates:?}");
-    }
-
-    /// A package with the receiver's module lists what that links too.
-    #[test]
-    fn the_receivers_crates_have_notices_where_it_is_packed() {
-        let packages = ["chronotv-plugin", "chronotv-msi-ca", "chronotv-receiver-plugin"];
-        let crates = lists_what_is_linked(true, &packages);
         assert!(crates.iter().any(|c| c.starts_with("ffmpeg-next ")), "{crates:?}");
     }
 
@@ -257,7 +245,7 @@ mod tests {
     /// notice, as MIT asks, out of its file's comment.
     #[test]
     fn every_notice_is_there() {
-        let notices = generate(&crate::root(), false).unwrap();
+        let notices = generate(&crate::root()).unwrap();
         for copyright in [
             "Copyright (c) 2019 Sentry (https://sentry.io) and individual contributors.",
             "Copyright (c) 2015-2018 Nicholas Fraser",
@@ -289,10 +277,8 @@ mod tests {
     /// kit refuses one; this is the same check, on what it wrote.
     #[test]
     fn no_text_is_a_template() {
-        for receiver in [false, true] {
-            let notices = generate(&crate::root(), receiver).unwrap();
-            assert_eq!(kit::placeholder(&notices), None);
-        }
+        let notices = generate(&crate::root()).unwrap();
+        assert_eq!(kit::placeholder(&notices), None);
     }
 
     /// `about.toml` accepts the licenses `deny.toml` allows, no more and no
