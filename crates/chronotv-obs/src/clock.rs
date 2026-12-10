@@ -16,9 +16,10 @@ use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTim
 
 use chronotv_obs_sys as sys;
 
-/// The least clock slide, in nanoseconds: 10 s behind the system clock, as
-/// Parker set it (2026-12-10).
-pub const SLIDE_MIN_NS: i64 = -10_000_000_000;
+/// The least clock slide, in nanoseconds: an hour behind the system clock,
+/// as Parker set it (2026-12-10), so that nobody slides it absurdly far. It
+/// was 10 s at first, the same day.
+pub const SLIDE_MIN_NS: i64 = -3_600_000_000_000;
 
 /// The most: none. ChronoTV's time never runs ahead of the system clock.
 pub const SLIDE_MAX_NS: i64 = 0;

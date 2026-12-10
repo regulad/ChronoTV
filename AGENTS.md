@@ -176,13 +176,17 @@ a breaking change (see [Versioning](#versioning)).
 
 ### The clock slide
 
-- **ChronoTV's time can run behind the system clock,** by 0 to 10 s, as
-  Parker asked (2026-12-10): `Clock slide`, in the dialog that OBS's Tools
-  menu opens, `ChronoTV Settings` (`settings.rs` in the plugin's crate,
-  `src/settings-dialog.cpp`). It's for an OBS that takes streams in. Slid
-  back by how late they arrive, its own frames fall where theirs were
+- **ChronoTV's time can run behind the system clock,** by up to an hour,
+  as Parker asked (2026-12-10): `Clock slide`, in the dialog that OBS's
+  Tools menu opens, `ChronoTV Settings` (`settings.rs` in the plugin's
+  crate, `src/settings-dialog.cpp`). It's for an OBS that takes streams in.
+  Slid back by how late they arrive, its own frames fall where theirs were
   stamped, so the streams show in step with its own genlock (see
   [Receiving](#receiving)).
+  - The limit was 10 s at first, the same day, and is an hour so that
+    nobody slides it absurdly far, as Parker set it.
+  - A stream slid back more than 10 s is outside the relay's +/-10 s clock
+    check (see [What the time means](#what-the-time-means)).
 - **It's added to the system clock before anything is dated,** in the
   pairing of clocks (`offset()` in `clock.rs`, `SLIDE_MIN_NS` and
   `SLIDE_MAX_NS` there), which everything ChronoTV dates goes by: the

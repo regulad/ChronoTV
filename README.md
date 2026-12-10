@@ -16,7 +16,7 @@ bar](screenshots/obs-clock.png)
   computer's clock's, so two machines line up as closely as their clocks
   agree.
 - **Clock slide.** ChronoTV Settings, in OBS's Tools menu, runs ChronoTV's
-  time up to 10 s behind this computer's clock, so that an OBS that takes
+  time up to an hour behind this computer's clock, so that an OBS that takes
   streams in shows them in step with its own frames.
 - **Timestamps.** Each frame carries a MISB ST 0604 Precision Time Stamp, in
   ST 0603's MISP time, in its H.264 or HEVC bitstream. Made for OBS's SRT
