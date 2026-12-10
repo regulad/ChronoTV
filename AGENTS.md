@@ -953,7 +953,11 @@ a breaking change (see [Versioning](#versioning)).
     them with `chronotv-stamp-file`, an example of `chronotv-core`, and
     reads every stamp back through FFmpeg's `trace_headers`, with
     `read-stamps.ps1`, which the release test's `sandbox/analyze.ps1` reads
-    H.264 and HEVC stamps with too.
+    H.264 and HEVC stamps with too. FFmpeg's `filter_units` passes
+    `trace_headers` only the SEI and the parameter sets: it prints every
+    syntax element of every NAL unit, and the whole trace of a 129 s
+    capture, held in PowerShell, took 59 GB (2026-12-09), against 272 MB
+    for the SEI's alone, read a line at a time.
   - `chronotv-timesync-probe`, an example of the clock check's crate, prints
     what the check reads on the computer it runs on, and what the status
     bar would show there. CTest's `timesync-read` runs it, and the release
