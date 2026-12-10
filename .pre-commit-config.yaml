@@ -37,12 +37,15 @@ repos:
       - id: conventional-commits
   # Prose in markup, checked by LTeX+, and the names code defines, checked by
   # Codebook, both with the settings regulad/dotfiles installs. CI has
-  # neither, and runs pre-commit with SKIP=ltex-plus,codebook.
+  # neither, and runs pre-commit with SKIP=ltex-plus,codebook. And README.md's
+  # first paragraph, which is the repository's description in
+  # .github/settings.yml.
   - repo: https://github.com/regulad/pre-commit-hooks
-    rev: e44c055a3c1ca3852ffa591012737d83f632d978  # frozen: v0.2.0
+    rev: 1f128507611b747210c805532391d2a2c8d68f1b  # frozen: v0.3.0
     hooks:
       - id: ltex-plus
       - id: codebook
+      - id: readme-description
   # C, formatted by the clang-format version obs-plugintemplate requires
   # (exactly 19.1.1, per its build-aux/.run-format.zsh).
   - repo: https://github.com/pre-commit/mirrors-clang-format
