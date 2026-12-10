@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The disciplined clock in OBS (AGENTS.md, "The frame grid"): a prototype,
-//! which only a DLL built with CMake's `CHRONOTV_DISCIPLINED_CLOCK` option
-//! has ([`built_in`]). libobs is shown a
-//! counter of ChronoTV's in `QueryPerformanceCounter`'s place, steered once a
-//! frame until OBS renders its frames on the frame grid, and stays there.
+//! The disciplined clock in OBS (AGENTS.md, "The frame grid"), always on, as
+//! Parker decided (2026-12-09). libobs is shown a counter of ChronoTV's in
+//! `QueryPerformanceCounter`'s place, steered once a frame until OBS renders
+//! its frames on the frame grid, and stays there.
 //! `chronotv_core::discipline` is that counter and what steers it; this
 //! module puts the counter where libobs reads it, and steers it from OBS's
 //! graphics thread.
@@ -53,15 +52,6 @@ use windows_sys::core::BOOL;
 use windows_sys::w;
 
 use crate::{clock, diagnostics, obs, sys};
-
-/// Whether this DLL was built with the disciplined clock: CMake's
-/// `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for, which gives
-/// cargo the variable of that name (`CMakeLists.txt`), as Parker decided
-/// (2026-12-09). Built without, the DLL has none of it: everything here is
-/// reached through [`start`] and [`stop`], which return at once.
-fn built_in() -> bool {
-    option_env!("CHRONOTV_DISCIPLINED_CLOCK") == Some("1")
-}
 
 /// How near its alignment point a frame is while the clock counts as locked:
 /// 100 us, 0.6% of a frame at 60 fps, which is what the discipline's own tests
@@ -252,9 +242,9 @@ unsafe extern "C" fn on_tick(_param: *mut c_void, _seconds: f32) {
     diagnostics::guard((), tick);
 }
 
-/// Turns the disciplined clock on, in a DLL built with it.
+/// Turns the disciplined clock on.
 pub fn start() {
-    if !built_in() || STEERING.load(Ordering::SeqCst) {
+    if STEERING.load(Ordering::SeqCst) {
         return;
     }
     if let Err(why) = install() {
@@ -265,16 +255,13 @@ pub fn start() {
     // SAFETY: the callback is removed, with the same null param, in stop().
     unsafe { sys::obs_add_tick_callback(Some(on_tick), ptr::null_mut()) };
     STEERING.store(true, Ordering::SeqCst);
-    obs::info(
-        "the disciplined clock is on: this build has its prototype (CHRONOTV_DISCIPLINED_CLOCK), which steers OBS's \
-         clock so that its frames fall on ST 2059-1's frame grid",
-    );
+    obs::info("the disciplined clock is on: it steers OBS's clock so that its frames fall on ST 2059-1's frame grid");
 }
 
 /// Stops steering. The counter stays where libobs reads it, at QPC's rate from
 /// here on (see the module's docs).
 pub fn stop() {
-    if !built_in() || !STEERING.swap(false, Ordering::SeqCst) {
+    if !STEERING.swap(false, Ordering::SeqCst) {
         return;
     }
     // libobs runs tick callbacks holding the mutex that removing one takes,

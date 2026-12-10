@@ -25,9 +25,8 @@
 # `bin\64bit`, which the upgrade must leave nothing of.
 #
 # analyze.ps1 also says where the stamps fell on the frame grid (AGENTS.md,
-# "The frame grid"). For a plugin built with the disciplined clock
-# (-DCHRONOTV_DISCIPLINED_CLOCK=ON), which takes up to half a minute to lock
-# at 30 fps, give the stream longer: -Seconds 120.
+# "The frame grid"). The disciplined clock takes up to half a minute to lock
+# at 30 fps, so where the grid matters, give the stream longer: -Seconds 120.
 #
 # With -Receive, for an MSI that has the receiver's module too (a build with
 # -DCHRONOTV_RECEIVER=ON, AGENTS.md, "Receiving"), OBS takes its own stream

@@ -13,9 +13,8 @@
 //!   stream starts, and `clock_status.rs` shows it in OBS's status bar
 //!   (AGENTS.md, "Keeping the clock accurate" and "The status bar");
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
-//! - `disciplined_clock.rs` is a prototype that steers OBS's clock until its
-//!   frames fall on the frame grid, in a DLL built with CMake's
-//!   `CHRONOTV_DISCIPLINED_CLOCK` option only (AGENTS.md, "The frame grid").
+//! - `disciplined_clock.rs` steers OBS's clock until its frames fall on the
+//!   frame grid (AGENTS.md, "The frame grid").
 //!
 //! What it shares with the receiver's module, a DLL of its own
 //! (`crates/chronotv-receiver-plugin`), is `chronotv-obs`: OBS's log, the

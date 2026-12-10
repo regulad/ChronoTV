@@ -28,8 +28,9 @@ It's in early development.
   periods after the SMPTE Epoch, 1970-01-01T00:00:00 TAI, at any frame rate,
   59.94 (60000/1001) included. It's the project's reference for when frames
   occur, on a machine that publishes and on one that composites alike. A
-  stream's frames can be counted on it from their stamps today; OBS doesn't
-  render its frames on it yet.
+  stream's frames can be counted on it from their stamps, and ChronoTV
+  steers OBS's clock, which paces its audio too, until OBS renders its frames
+  on it, to within about 0.2 ms, in the first half minute after OBS starts.
 
 ## Requirements
 

@@ -518,18 +518,15 @@ a breaking change (see [Versioning](#versioning)).
   spanned, and how much faster the stamps' clock ran than QPC, in parts per
   billion. They go with the stream's transaction (see
   [Diagnostics](#diagnostics)).
-- **The disciplined clock is a prototype, only in a DLL built with it:** a
-  counter shown to libobs in QPC's place, run faster or slower until the
-  frames' `cts` values fall on the grid and stay there. Everything that
-  paces itself on `os_gettime_ns()` follows it, audio included.
-  - It's a compile-time flag of the DLL, as Parker decided (2026-12-09):
-    CMake's `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for, which
-    gives cargo the variable of that name (`built_in()` in
-    `disciplined_clock.rs`), as `CHRONOTV_DIAGNOSTICS` does the DSNs. A DLL
-    built without it has none of its code: 598,016 bytes, against 608,768
-    with it, and none of its log's text (2026-12-09). A release is built
-    without. Until then, an environment variable turned it on as OBS
-    started, which is how the first measurements below were made.
+- **The disciplined clock is always on,** as Parker decided (2026-12-09), so
+  every release has it: a counter shown to libobs in QPC's place, run faster
+  or slower until the frames' `cts` values fall on the grid and stay there.
+  Everything that paces itself on `os_gettime_ns()` follows it, audio
+  included.
+  - It was a prototype first, which an environment variable turned on as
+    OBS started, and then, the same day, a compile-time flag of the DLL,
+    CMake's `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for. The
+    measurements below were made with one or the other.
   - Its arithmetic is `discipline.rs`, in `crates/chronotv-core`, a
     proportional servo: the rate is the frame's distance from its alignment
     point over a time constant of 1 s (`TIME_CONSTANT`), at most 500 ppm
@@ -1098,7 +1095,7 @@ however well their stamps agree, and what such a source has to go by:
     the check in OBS, `clock_status.rs` reads the clock for the status bar
     (see [The status bar](#the-status-bar)), and `dialog.rs` shows the
     plugin's warnings over OBS's window. `disciplined_clock.rs` is the
-    disciplined clock's prototype (see [The frame grid](#the-frame-grid));
+    disciplined clock (see [The frame grid](#the-frame-grid));
   - `chronotv-receiver-plugin` is the receiver's module, an experiment, a
     static library that CMake links into `chronotv-receiver.dll` in a build
     that asks for it: `source.rs` is the receiver source, and the crate has
@@ -1254,10 +1251,9 @@ however well their stamps agree, and what such a source has to go by:
     (`cmake/windows/compilerconfig.cmake`);
   - `CMakeLists.txt` compiles the plugin's C and C++ with `/arch:AVX2`, and
     adds the two builds of sentry-native, Corrosion and the crates it has
-    cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS`,
-    `CHRONOTV_DISCIPLINED_CLOCK` and `CHRONOTV_RECEIVER` options (see
-    [Building](#building), [Diagnostics](#diagnostics),
-    [The frame grid](#the-frame-grid) and [Receiving](#receiving));
+    cargo build, the tests, and the `CHRONOTV_DIAGNOSTICS` and
+    `CHRONOTV_RECEIVER` options (see [Building](#building),
+    [Diagnostics](#diagnostics) and [Receiving](#receiving));
   - the receiver's module is a target of its own in `CMakeLists.txt`,
     which doesn't go through the template's helpers: they're written for
     one module, the project's;
