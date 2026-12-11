@@ -79,7 +79,10 @@ shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
 with the others, and with this OBS's own sources.
 
-It shows video only, decoded on the CPU, in 8-bit SDR.
+It shows video only. It decodes as OBS's Media Source does, on the GPU where
+it can, unless you clear `Use hardware decoding when available` in its
+properties, and OBS shows the stream's colors as it shows a Media Source's,
+HDR included.
 
 On each OBS that sends:
 
@@ -102,11 +105,12 @@ On the OBS that receives:
    and suggests one that would take its stream in.
 3. Start the streams.
 
-The source also warns where a stream has no MISB ST 0604 timestamps, as from
-an OBS without ChronoTV, or encoding another codec, and where its frames
-aren't on the grid, as from an OBS with ChronoTV 0.2.0, which predates the
-genlock, or at another frame rate. What the receiving OBS streams and records
-is stamped with its slid time.
+The source also warns where a stream is in a codec other than H.264 or HEVC;
+where it has no MISB ST 0604 timestamps, as from an OBS without ChronoTV;
+where its frames aren't on the grid, as from an OBS with ChronoTV 0.2.0, which
+predates the genlock, or at another frame rate; and where hardware decoding is
+on, but no GPU on this computer can decode the stream. What the receiving OBS
+streams and records is stamped with its slid time.
 
 ## Privacy
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The receiving side's reader, an experiment (AGENTS.md, "Receiving"): it
-//! takes a stream in with FFmpeg, reads the ST 0604 stamp of each frame it
-//! decodes, and hands a compositor the frame that belongs to each frame of
-//! the compositor's own grid.
+//! The receiving side's reader (AGENTS.md, "Receiving"): it takes a stream
+//! in with FFmpeg, reads the ST 0604 stamp of each frame it decodes, and
+//! hands a compositor the frame that belongs to each frame of the
+//! compositor's own grid.
 //!
 //! A compositor shows, in its frame `n`, a stream's frame `n`, by a clock it
 //! slid back by how late its streams arrive (AGENTS.md, "The frame grid" and
@@ -12,14 +12,15 @@
 //! never a neighbor.
 //!
 //! FFmpeg is the one OBS ships, which the plugin links as OBS's own plugins
-//! do, through `ffmpeg-next`, as Koala links its FFmpeg. Nothing here uses
-//! libobs, so it runs without OBS: `examples/probe.rs`.
+//! do, through `ffmpeg-next`, as Koala links its FFmpeg, and it decodes as
+//! OBS's Media Source does ([`Decoder`]). Nothing here uses libobs, so it
+//! runs without OBS: `examples/probe.rs`.
 //!
 //! # Decoding just in time
 //!
 //! A stream's frames arrive as far ahead of their turn as the clock slide,
-//! less the time they took to come, and a decoded frame is large: 8 MB at
-//! 1080p. So frames
+//! less the time they took to come, and a decoded frame is large: 3 MB at
+//! 1080p in 8-bit 4:2:0. So frames
 //! wait as packets, as they came, and are decoded only a few frames ahead of
 //! the one asked for ([`AHEAD`]). One thread reads the stream, so that
 //! nothing backs up into the network, and another decodes.
@@ -39,14 +40,15 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_next::codec::Parameters;
 use ffmpeg_next::{Packet, media};
 
-pub use crate::decode::{Decoder, Picture};
+pub use crate::decode::{Color, Decoder, Layout, Picture, Space, Transfer};
 pub use crate::shelf::Counts;
 use crate::shelf::Shelf;
 
 /// How many frames past the one asked for are decoded ahead of time. A
 /// decoder gives its frames out in bursts as it reorders them, and the
 /// compositor mustn't wait on it, so this is more than x264's 3 B-frames and
-/// a frame of slack; it holds 8 decoded frames at most, 66 MB at 1080p.
+/// a frame of slack; it holds 8 decoded frames at most, 25 MB at 1080p in
+/// 8-bit 4:2:0.
 pub const AHEAD: i64 = 8;
 
 /// How many packets wait to be decoded, at most: 50 s of video at 60 frames
@@ -72,6 +74,13 @@ enum Item {
 struct State {
     queue: VecDeque<Item>,
     shelf: Shelf<Arc<Picture>>,
+    /// The stream's codec, as a person calls it, once it's decoded in
+    /// software although the receiver was asked to decode on the GPU
+    /// ([`Decoder::refused_hardware`]).
+    software_instead: Option<&'static str>,
+    /// The codec of the stream last opened, as a person calls it, where it's
+    /// one that ChronoTV doesn't stamp ([`decode::stamped`]).
+    unstamped_codec: Option<&'static str>,
 }
 
 struct Shared {
@@ -82,6 +91,8 @@ struct Shared {
     /// Shared with FFmpeg's interrupt callback too, which holds only this
     /// (`session()`).
     stop: Arc<AtomicBool>,
+    /// Whether to decode on the GPU where it can ([`Decoder::new`]).
+    hardware: bool,
     log: Log,
 }
 
@@ -124,16 +135,23 @@ impl Receiver {
     /// Starts receiving `url`, which is anything FFmpeg opens: for SRT,
     /// `srt://host:port`, with `?mode=listener` to wait for the publisher's
     /// call. It keeps trying until the stream opens, and opens it again when
-    /// it ends.
-    pub fn start(url: &str, log: Log) -> Self {
+    /// it ends. It decodes on the GPU where `hardware` asks for it and it
+    /// can.
+    pub fn start(url: &str, hardware: bool, log: Log) -> Self {
         // Registers nothing since FFmpeg 5; the network is Winsock's start-up.
         let _ = ffmpeg::init();
         ffmpeg::format::network::init();
 
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { queue: VecDeque::new(), shelf: Shelf::default() }),
+            state: Mutex::new(State {
+                queue: VecDeque::new(),
+                shelf: Shelf::default(),
+                software_instead: None,
+                unstamped_codec: None,
+            }),
             wake: Condvar::new(),
             stop: Arc::new(AtomicBool::new(false)),
+            hardware,
             log,
         });
         let reader = {
@@ -160,6 +178,20 @@ impl Receiver {
         let picture = self.shared.state().shelf.ask(rate, index, Instant::now());
         self.shared.wake.notify_all();
         picture
+    }
+
+    /// The stream's codec, as a person calls it, where the receiver was asked
+    /// to decode on the GPU and has decoded it in software: from when that's
+    /// first known on.
+    pub fn software_instead(&self) -> Option<&'static str> {
+        self.shared.state().software_instead
+    }
+
+    /// The stream's codec, as a person calls it, where it's one that ChronoTV
+    /// doesn't stamp, so that its frames carry no MISB ST 0604 stamp: from
+    /// when the stream opens.
+    pub fn unstamped_codec(&self) -> Option<&'static str> {
+        self.shared.state().unstamped_codec
     }
 
     /// What has come of the stream so far.
@@ -219,7 +251,15 @@ fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
         (stream.index(), stream.parameters())
     };
     (shared.log)(format!("{url} opened: its video is {:?}", parameters.id()));
-    shared.state().shelf.counts.connections += 1;
+    let unstamped_codec = (!decode::stamped(parameters.id())).then(|| decode::spoken(parameters.id()));
+    if let Some(codec) = unstamped_codec {
+        (shared.log)(format!("its video is in {codec}, which ChronoTV doesn't stamp"));
+    }
+    {
+        let mut state = shared.state();
+        state.shelf.counts.connections += 1;
+        state.unstamped_codec = unstamped_codec;
+    }
     shared.queue(Item::Open(parameters.clone()), &parameters);
 
     while !shared.stopped() {
@@ -264,7 +304,13 @@ fn decode(shared: &Shared) {
         match item {
             Item::Open(parameters) => {
                 shared.state().shelf.restart();
-                decoder = Decoder::new(parameters).map_err(|error| (shared.log)(format!("no decoder: {error}"))).ok();
+                decoder = Decoder::new(parameters, shared.hardware)
+                    .map_err(|error| (shared.log)(format!("no decoder: {error}")))
+                    .ok();
+                if let Some(decoder) = &decoder {
+                    (shared.log)(format!("decoding in {}", decoder.place()));
+                    refused_hardware(shared, decoder);
+                }
             }
             Item::Packet(packet, arrived) => {
                 let Some(decoder) = decoder.as_mut() else { continue };
@@ -272,8 +318,22 @@ fn decode(shared: &Shared) {
                     shared.state().shelf.counts.refused += 1;
                     (shared.log)(format!("a packet wouldn't decode: {error}"));
                 }
+                refused_hardware(shared, decoder);
             }
         }
+    }
+}
+
+/// Notes, once, that the stream is decoded in software although the receiver
+/// was asked to decode on the GPU.
+fn refused_hardware(shared: &Shared, decoder: &Decoder) {
+    let Some(codec) = decoder.refused_hardware() else { return };
+    let mut state = shared.state();
+
+    if state.software_instead.is_none() {
+        state.software_instead = Some(codec);
+        drop(state);
+        (shared.log)(format!("no GPU here decodes this {codec} stream: decoding it in software"));
     }
 }
 

@@ -3,9 +3,12 @@
 //! Receives a stream without OBS, and says how its frames came.
 //!
 //! ```text
-//! chronotv-receive-probe list URL FPS_NUM FPS_DEN
-//! chronotv-receive-probe live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
+//! chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN
+//! chronotv-receive-probe [--software] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
 //! ```
+//!
+//! Each decodes on the GPU where it can, as the receiver source does by
+//! default, and says where it decoded; `--software` decodes in software.
 //!
 //! `list` decodes a whole file, or a stream until it ends, and says what
 //! stamps its frames carried and where they fall on the grid, as
@@ -27,7 +30,7 @@ use std::{env, thread};
 use chronotv_core::FrameRate;
 use chronotv_core::bitstream::Stamp;
 use chronotv_core::grid;
-use chronotv_receive::{Decoder, Receiver};
+use chronotv_receive::{Decoder, Layout, Receiver};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::{Packet, media};
 
@@ -47,10 +50,11 @@ struct Listed {
     stamps: Vec<Stamp>,
     unstamped: u64,
     pictures: u64,
-    size: Option<(u32, u32)>,
+    /// The size and layout of the last.
+    shape: Option<(u32, u32, Layout)>,
 }
 
-fn list(url: &str, rate: FrameRate) -> Result<(), String> {
+fn list(url: &str, rate: FrameRate, hardware: bool) -> Result<(), String> {
     let failed = |error: ffmpeg::Error| format!("{url}: {error}");
     ffmpeg::init().map_err(failed)?;
     ffmpeg::format::network::init();
@@ -59,7 +63,8 @@ fn list(url: &str, rate: FrameRate) -> Result<(), String> {
         let stream = input.streams().best(media::Type::Video).ok_or("no video in it")?;
         (stream.index(), stream.parameters())
     };
-    let mut decoder = Decoder::new(parameters).map_err(failed)?;
+    let mut decoder = Decoder::new(parameters, hardware).map_err(failed)?;
+    println!("decoding in {}", decoder.place());
 
     let mut listed = Listed::default();
     let (mut packets, mut refused) = (0_u64, 0_u64);
@@ -67,7 +72,7 @@ fn list(url: &str, rate: FrameRate) -> Result<(), String> {
     loop {
         // Split borrows: one closure counts the stamps, the other the
         // pictures, each frame's place being its number.
-        let Listed { stamps, unstamped, pictures, size } = &mut listed;
+        let Listed { stamps, unstamped, pictures, shape } = &mut listed;
         let place = |stamp: Option<&Stamp>, _size: (u32, u32)| match stamp {
             Some(stamp) => {
                 stamps.push(*stamp);
@@ -80,9 +85,9 @@ fn list(url: &str, rate: FrameRate) -> Result<(), String> {
         };
         let put = |picture: chronotv_receive::Picture| {
             *pictures += 1;
-            *size = Some((picture.width(), picture.height()));
-            // Every row is there to read.
-            assert!(picture.data().len() >= picture.stride() * picture.height() as usize);
+            *shape = Some((picture.width(), picture.height(), picture.layout()));
+            // Every row of every plane is there to read.
+            assert!(picture.planes().all(|(rows, stride)| stride > 0 && rows.len().is_multiple_of(stride)));
         };
         match packet.read(&mut input) {
             Ok(()) if packet.stream() == video => {
@@ -100,12 +105,16 @@ fn list(url: &str, rate: FrameRate) -> Result<(), String> {
         }
     }
 
-    let Listed { stamps, unstamped, pictures, size } = listed;
+    let Listed { stamps, unstamped, pictures, shape } = listed;
+    println!("decoded in {}", decoder.place());
+    if let Some(codec) = decoder.refused_hardware() {
+        println!("asked to decode on the GPU, it decoded this {codec} stream in software");
+    }
     println!("packets: {packets}, of which {refused} wouldn't decode");
     println!(
-        "frames: {} with a stamp, {unstamped} without; {pictures} made BGRA, at {}",
+        "frames: {} with a stamp, {unstamped} without; {pictures} made pictures, the last {}",
         stamps.len(),
-        size.map_or("no size".into(), |(width, height)| format!("{width}x{height}"))
+        shape.map_or("of none".into(), |(width, height, layout)| format!("{width}x{height} in {layout:?}"))
     );
     let mut statuses = std::collections::BTreeMap::<u8, u64>::new();
     for stamp in &stamps {
@@ -148,8 +157,8 @@ fn ptp_now_ns() -> i64 {
     grid::ptp_ns_from_utc(i64::try_from(utc.as_nanos()).unwrap_or(i64::MAX))
 }
 
-fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64) -> Result<(), String> {
-    let receiver = Receiver::start(url, Box::new(|line| eprintln!("receiver: {line}")));
+fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, hardware: bool) -> Result<(), String> {
+    let receiver = Receiver::start(url, hardware, Box::new(|line| eprintln!("receiver: {line}")));
     let period = Duration::from_nanos(u64::from(rate.den()) * 1_000_000_000 / u64::from(rate.num()));
     let started = Instant::now();
 
@@ -204,10 +213,14 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64) -> Result<(), St
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    let (hardware, args) = match args {
+        [flag, rest @ ..] if flag == "--software" => (false, rest),
+        _ => (true, args),
+    };
     match args {
-        [mode, url, num, den] if mode == "list" => list(url, rate(num, den)?),
+        [mode, url, num, den] if mode == "list" => list(url, rate(num, den)?, hardware),
         [mode, url, num, den, latency, seconds] if mode == "live" => {
-            live(url, rate(num, den)?, number(latency, "LATENCY_FRAMES")?, number(seconds, "SECONDS")?)
+            live(url, rate(num, den)?, number(latency, "LATENCY_FRAMES")?, number(seconds, "SECONDS")?, hardware)
         }
         _ => Err(String::new()),
     }
@@ -218,8 +231,8 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.is_empty() => {
-            eprintln!("usage: chronotv-receive-probe list URL FPS_NUM FPS_DEN");
-            eprintln!("       chronotv-receive-probe live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS");
+            eprintln!("usage: chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN");
+            eprintln!("       chronotv-receive-probe [--software] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS");
             ExitCode::from(2)
         }
         Err(error) => {

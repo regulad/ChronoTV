@@ -682,6 +682,14 @@ however well their stamps agree, and what such a source has to go by:
   stream's frame `n` in frame `n` (see
   [The frame grid](#the-frame-grid)). `test/test-input/sync-pair-vid.c`, in
   OBS's sources, picks what it draws that way.
+- **An asynchronous source shown unbuffered shows the newest frame it handed
+  libobs,** whatever its timestamp (`obs_source_set_async_unbuffered`;
+  `ready_async_frame` in `libobs/obs-source.c`), and libobs runs its tick
+  callbacks before it ticks any source (`tick_sources` in
+  `libobs/obs-video.c`), so a frame handed over from one shows in the frame
+  about to be rendered. libobs converts and draws it as it does a Media
+  Source's: any of its YUV formats, by the frame's matrix, range, and
+  transfer, on the GPU.
 - **FFmpeg is there for a plugin to link,** in obs-deps, the package that
   `buildspec.json` pins: n8.1.2, with headers and import libraries, built
   with libsrt 1.5.2 (`avformat-62.dll`, `avcodec-62.dll`, `avutil-60.dll`,
@@ -715,13 +723,15 @@ however well their stamps agree, and what such a source has to go by:
   sends nothing of its own, and its log lines, which name the stream's URL,
   stay in OBS's log, since an SRT URL can hold a passphrase.
 - **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
-  plugin's crate) is a synchronous source, whose only setting is the
-  stream's URL. As libobs ticks it, it takes the `cts` of the frame about to
-  be rendered to UTC through the pairing of clocks that the stamps use, the
-  [clock slide](#the-clock-slide) included, counts it on
-  [the frame grid](#the-frame-grid) as frame `n`, and asks for the stream's
-  frame `n`. It draws that frame, or keeps the one before where that one
-  hasn't come; it never draws a neighbor in its place.
+  plugin's crate) is an asynchronous source that libobs shows unbuffered.
+  Its settings are the stream's URL and `Use hardware decoding when
+  available` (`hw_decode`, the Media Source's name for it), on by default, as
+  Parker decided (2026-12-10). From a tick callback, it takes the `cts` of
+  the frame about to be rendered to UTC through the pairing of clocks that
+  the stamps use, the [clock slide](#the-clock-slide) included, counts it on
+  [the frame grid](#the-frame-grid) as frame `n`, and hands libobs the
+  stream's frame `n`. Where that one hasn't come, it hands over nothing, and
+  the frame before stays; it never hands over a neighbor in its place.
   - **The clock slide is the only control** of how far behind real time it
     shows a stream, as Parker decided (2026-12-10). A scene saved by a build
     that had a latency in frames keeps it in its settings, where it does
@@ -752,14 +762,41 @@ however well their stamps agree, and what such a source has to go by:
   A sender whose clock is wrong renders on the grid by that clock, so its
   frames are on the grid: its error shows as frames that come late or
   early, by the error, and only lateness is warned of.
+- **It warns of two more things, once for the stream,** as Parker asked
+  (2026-12-10), in the same way:
+  - **Codec:** the stream's video is in a codec other than H.264 or HEVC,
+    which ChronoTV doesn't stamp, named as FFmpeg describes it (`spoken()` in
+    `decode.rs`), as soon as the stream opens. Such a stream isn't warned of
+    as unstamped too, nor for how it's decoded.
+  - **Software:** hardware decoding is on, and the stream is decoded in
+    software all the same. Either no device opened for its codec, or FFmpeg
+    fell back to software for the stream, as it does for H.264 4:4:4, which
+    Direct3D 11 doesn't decode (OBS 33.0.3, Parker's machine), and for
+    MPEG-2 there.
 - **`crates/chronotv-receive` reads and decodes the stream,** with no libobs
   in it. One thread reads, so that nothing backs up into the network, and
   queues the video's packets; another decodes them, only 8 frames past the
   one last asked for (`AHEAD`), since a stream's frames come as much as the
-  clock slide before their turn, and a decoded 1080p frame is 8 MB. Each decoded
-  frame goes on a shelf under the grid's frame that its stamp is nearest to
-  (`shelf.rs`). It decodes on the CPU, on one thread, and makes each frame
-  BGRA with swscale, by the stream's own matrix and range.
+  clock slide before their turn, and a decoded 1080p frame is 3 MB in 8-bit
+  4:2:0. Each decoded frame goes on a shelf under the grid's frame that its
+  stamp is nearest to (`shelf.rs`).
+- **It decodes as OBS's Media Source does** (`decode.rs`, after `decode.c`
+  and `media.c` in OBS 33.0.0's `shared/media-playback/media-playback/`). It
+  can't call that library: it's built into the Media Source's own module,
+  plays each stream from when it first decoded a frame, and hands its frames
+  on without their side data, the stamp among it.
+  - With hardware decoding on, the decoder opens the first device FFmpeg can
+    of OBS's order (CUDA, Direct3D 11, DXVA2 and on), and copies each frame
+    back to memory. Otherwise, or where none opens, it decodes in software,
+    on as many threads as FFmpeg chooses.
+  - A frame keeps its own pixel format where OBS takes it, NV12 or P010 from
+    the GPU, and is converted to the nearest one OBS does where it doesn't
+    (`closest_format`). Its matrix, range, and transfer are OBS's pipeline's
+    reading of the frame's.
+  - Its peak brightness is unknown: OBS's pipeline takes it from the
+    container, and MPEG-TS, which SRT carries, has none.
+  - `ffmpeg-next` doesn't wrap FFmpeg's hardware devices, so those calls are
+    `ffmpeg-sys-next`'s.
 - **It links FFmpeg through `ffmpeg-next`,** as Koala does: 8.1.0, for the
   FFmpeg 8.1 in obs-deps, pinned exactly, since its version is FFmpeg's and
   not SemVer, and moved with `buildspec.json`'s `prebuilt`. Its license,
@@ -784,24 +821,20 @@ however well their stamps agree, and what such a source has to go by:
   twice and skips the next: counting by the nearest frame is good to within
   a frame and no closer for such a stream. Frames on the grid are never near
   the half, which is what the disciplined clock is for.
-- **Its locks are ordered against the graphics context's.** libobs ticks a
-  source outside the graphics context, and renders it, and asks its size,
-  inside, on whichever thread renders: OBS's graphics thread, or one that
-  enters the context to render a source itself, as `obs-websocket`'s
+- **It never enters the graphics context:** libobs converts and draws its
+  frames. libobs ticks a source outside the context, and renders it inside,
+  on whichever thread renders: OBS's graphics thread, or one that enters the
+  context to render a source itself, as `obs-websocket`'s
   `GetSourceScreenshot` and `SaveSourceScreenshot` do
   (`TakeSourceScreenshot` in its `RequestHandler_Sources.cpp`). A lock that
   a tick holds as it enters the context, and that is taken inside the
   context too, deadlocks against such a thread, which holds the context and
-  waits for the lock: OBS's
-  graphics thread stops for good, its preview and stream frozen while its
-  window still answers (OBS 33.0.3, Windows Sandbox, 2026-12-09, a full
-  dump's stacks). So the texture has a lock of its own, which is taken only
-  inside the context or alone, and the state is let go before the context
-  is entered (`Texture` in `receiver_source.rs`): 54,233 screenshots over
-  two 240 s streams didn't stop it. Nothing else in the plugin takes a lock
-  both outside and inside the context.
-- **What it doesn't do:** play the stream's audio, decode on the GPU, show
-  any color but 8-bit SDR, or stop decoding while the source isn't shown.
+  waits for the lock: OBS's graphics thread stops for good, its preview and
+  stream frozen while its window still answers (OBS 33.0.3, Windows Sandbox,
+  2026-12-09, a full dump's stacks). Nothing in the plugin takes a lock both
+  outside and inside the context.
+- **What it doesn't do:** play the stream's audio, or stop decoding while
+  the source isn't shown.
 
 ## The hook
 
@@ -1156,9 +1189,9 @@ however well their stamps agree, and what such a source has to go by:
     disciplined clock (see [The frame grid](#the-frame-grid)), with no
     libobs in it, so its tests run on the test program's own imports;
   - `chronotv-receive` is the receiving side's reader: it takes a stream in
-    and decodes it with OBS's FFmpeg, and hands out the frame that belongs to
-    each frame of the grid, with no libobs in it, so it's tried without OBS
-    (see [Receiving](#receiving));
+    and decodes it with OBS's FFmpeg, as OBS's Media Source decodes, and
+    hands out the frame that belongs to each frame of the grid, with no
+    libobs in it, so it's tried without OBS (see [Receiving](#receiving));
   - `chronotv-obs-sys` declares libobs and OBS's frontend API, as `bindgen`
     reads them from the headers of the OBS that `buildspec.json` pins, so
     that every structure is laid out as that OBS lays it out. The crates
@@ -1212,9 +1245,9 @@ however well their stamps agree, and what such a source has to go by:
   in `crates/`, and the installer's builder in `installer/`. So one
   `Cargo.lock`, one `rustfmt.toml` and one `deny.toml` hold for all of it,
   and what Cargo builds goes in the root's `target/`, the MSI among it.
-- `data/locale/en-US.ini` holds the text the plugin shows: the clock, codec
-  and late-stream warnings, the status bar's words and tooltips, and the
-  clock and receiver sources' names and properties.
+- `data/locale/en-US.ini` holds the text the plugin shows: the clock and
+  codec warnings, the receiver source's, the status bar's words and
+  tooltips, and the clock and receiver sources' names and properties.
 - `PRIVACY.md` is the privacy policy: what the plugin and the installer send
   to Sentry, and how to turn it off, as Koala's and Warlock's say for
   theirs. The installer shows it on its Privacy page, installs it beside the
@@ -1245,8 +1278,9 @@ however well their stamps agree, and what such a source has to go by:
     the pace of its stamps, to `chronotv-receive-probe`, an example of the
     receiver's crate. The probe asks for one frame of the grid in each frame
     of its own, a set number of frames behind, as the receiver source does
-    in OBS under a clock slide. The check passes when it got the frame it
-    asked for, every time. It
+    in OBS under a clock slide. It decodes on the GPU where it can, as the
+    source does by default, and `--software` has it decode in software. The
+    check passes when it got the frame it asked for, every time. It
     counts its frames on from the grid's frame as it starts, as OBS counts
     its own: while it read the clock for each, a wake-up a frame late asked
     for one frame twice and skipped the next, which failed a run with 2 of
