@@ -833,6 +833,23 @@ however well their stamps agree, and what such a source has to go by:
   stream frozen while its window still answers (OBS 33.0.3, Windows Sandbox,
   2026-12-09, a full dump's stacks). Nothing in the plugin takes a lock both
   outside and inside the context.
+- **A recording keeps every socket that's open as it starts**
+  (`obsproject/obs-studio#13506`). libobs starts the recording's muxer,
+  `obs-ffmpeg-mux.exe`, with every inheritable handle of its own
+  (`os_process_pipe_create` in `libobs/util/pipe-windows.c` passes
+  `CreateProcessW` true for `bInheritHandles`), and Winsock's `socket()`
+  makes inheritable sockets. So the muxer keeps an SRT listener's port bound
+  after its socket closes, until the recording stops: once a sender left,
+  cleanly or not, the receiver source and OBS's own Media Source couldn't
+  listen on the port again, and every caller was refused (OBS 33.0.3, with
+  no third-party plugin).
+  - So the plugin stands in for libsrt's import of `socket`, which `srt.dll`
+    imports from `ws2_32.dll` by ordinal 23, with one that makes the socket
+    with `WSA_FLAG_NO_HANDLE_INHERIT` (`socket_inheritance.rs`), as it loads,
+    for every user of libsrt in OBS, its own SRT output and Media Source
+    included. With it, both listen again during a recording (2026-12-10).
+  - It covers libsrt's sockets alone: FFmpeg's own, for `udp://`, `tcp://`
+    and the rest, are `avformat-62.dll`'s, whose imports it leaves alone.
 - **What it doesn't do:** play the stream's audio, or stop decoding while
   the source isn't shown.
 
@@ -1025,7 +1042,9 @@ however well their stamps agree, and what such a source has to go by:
   counter, which libobs calls for every reading of its clock, has no guard
   either: it reads atomics and multiplies, can't panic, and faults only
   where `QueryPerformanceCounter` itself would, on its caller's pointer
-  (`shown()` in `disciplined_clock.rs`). A crash is written to the SDK's
+  (`shown()` in `disciplined_clock.rs`). Nor has libsrt's stand-in for
+  `socket`, which only calls `WSASocketW` (`socket_not_inherited()` in
+  `socket_inheritance.rs`). A crash is written to the SDK's
   database (`sentry` in the plugin's folder of OBS's settings,
   `ChronoTV-installer` in the installer's temporary folder) and sent
   at the next start.
@@ -1185,9 +1204,11 @@ however well their stamps agree, and what such a source has to go by:
   - `chronotv-diagnostics` is the diagnostics (see
     [Diagnostics](#diagnostics));
   - `chronotv-imports` finds one import of a loaded module in its import
-    address table, and puts another function in its place, for the
-    disciplined clock (see [The frame grid](#the-frame-grid)), with no
-    libobs in it, so its tests run on the test program's own imports;
+    address table, by its name, or by its DLL and ordinal, and puts another
+    function in its place, for the disciplined clock (see
+    [The frame grid](#the-frame-grid)) and libsrt's sockets (see
+    [Receiving](#receiving)), with no libobs in it, so its tests run on the
+    test program's own imports;
   - `chronotv-receive` is the receiving side's reader: it takes a stream in
     and decodes it with OBS's FFmpeg, as OBS's Media Source decodes, and
     hands out the frame that belongs to each frame of the grid, with no
@@ -1214,8 +1235,10 @@ however well their stamps agree, and what such a source has to go by:
     and `frame_status.rs` the frame's time and its place on the frame grid
     (see [The status bar](#the-status-bar)), and `dialog.rs` shows the
     plugin's warnings over OBS's window. `disciplined_clock.rs` is the
-    disciplined clock (see [The frame grid](#the-frame-grid)), and
-    `receiver_source.rs` the receiver source (see [Receiving](#receiving));
+    disciplined clock (see [The frame grid](#the-frame-grid)),
+    `receiver_source.rs` the receiver source, and `socket_inheritance.rs`
+    keeps libsrt's sockets out of the processes OBS starts (see
+    [Receiving](#receiving));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime

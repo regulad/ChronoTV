@@ -135,8 +135,10 @@ unsafe extern "system" fn shown(count: *mut i64) -> BOOL {
     TRUE
 }
 
-/// Keeps this module loaded until the process ends, whatever unloads it.
-fn pin() -> bool {
+/// Keeps this module loaded until the process ends, whatever unloads it, for
+/// a function of its own in another module's import slot: here, and in
+/// `socket_inheritance.rs`.
+pub(crate) fn pin() -> bool {
     let mut module: HMODULE = ptr::null_mut();
     let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
 

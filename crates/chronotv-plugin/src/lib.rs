@@ -19,8 +19,9 @@
 //! - `dialog.rs` shows the plugin's warnings over OBS's window;
 //! - `disciplined_clock.rs` steers OBS's clock until its frames fall on the
 //!   frame grid (AGENTS.md, "The frame grid");
-//! - `receiver_source.rs` is the receiver source, an experiment (AGENTS.md,
-//!   "Receiving");
+//! - `receiver_source.rs` is the receiver source (AGENTS.md, "Receiving"),
+//!   and `socket_inheritance.rs` keeps libsrt's sockets out of the processes
+//!   OBS starts, so that a recording doesn't keep its port;
 //! - `settings.rs` is ChronoTV's settings, the clock slide, which the Tools
 //!   menu opens (AGENTS.md, "The clock slide").
 //!
@@ -44,6 +45,7 @@ mod hook;
 mod receiver_source;
 mod settings;
 mod shell;
+mod socket_inheritance;
 mod timesync_warning;
 
 use std::ffi::c_void;
@@ -168,6 +170,9 @@ fn start_diagnostics() {
 
 fn load() {
     start_diagnostics();
+    // Before any source or output opens an SRT socket: OBS loads its scenes
+    // and starts its outputs after every module has loaded.
+    socket_inheritance::start();
     // Before anything is dated: the clock slide.
     settings::load();
     clock_source::register();

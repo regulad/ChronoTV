@@ -76,6 +76,7 @@ wcstoul
 wday
 winget
 WinHTTP
+Winsock
 wtoi
 xorg
 Yami

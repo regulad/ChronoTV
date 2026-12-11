@@ -5,7 +5,8 @@
 //! there. ChronoTV's disciplined clock stands in for libobs's import of
 //! `QueryPerformanceCounter` this way (AGENTS.md, "The frame grid"), so that
 //! libobs alone reads the clock it's shown, and no other module of the
-//! process.
+//! process; and the plugin stands in for libsrt's import of Winsock's
+//! `socket`, which libsrt imports by its ordinal (AGENTS.md, "Receiving").
 //!
 //! A module's import directory has an entry for each DLL it imports from,
 //! which names two tables, entry for entry: the import lookup table, which
@@ -60,14 +61,57 @@ pub struct Slot(*const AtomicUsize);
 impl Slot {
     /// The slot that `module` calls its import named `name` through, from
     /// whichever DLL it imports it. `None` if it imports nothing by that name:
-    /// an import by ordinal has no name, and a delay-loaded one is in another
-    /// table.
+    /// an import by ordinal has no name ([`Slot::find_ordinal`]), and a
+    /// delay-loaded one is in another table.
     ///
     /// # Safety
     ///
     /// `module` must be the handle of a module that Windows loaded as an image,
     /// which stays loaded for as long as the slot is used.
     pub unsafe fn find(module: HMODULE, name: &CStr) -> Option<Self> {
+        let named = |base: *const u8, _: &CStr, import: u64| {
+            if import & IMAGE_ORDINAL_FLAG64 != 0 {
+                return false;
+            }
+            let Ok(offset) = usize::try_from(import) else { return false };
+            // SAFETY: an import by name is the offset, from the module's base,
+            // of its hint and terminated name.
+            let by_name = unsafe { base.add(offset) }.cast::<IMAGE_IMPORT_BY_NAME>();
+            // SAFETY: as above.
+            unsafe { CStr::from_ptr((&raw const (*by_name).Name).cast()) == name }
+        };
+        // SAFETY: as this function's.
+        unsafe { Self::search(module, named) }
+    }
+
+    /// The slot that `module` calls the function that `dll` exports as
+    /// `ordinal` through, where it imports it by that ordinal, as libsrt
+    /// imports Winsock's functions. The DLL's name is matched as Windows
+    /// matches it, without regard to ASCII case.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slot::find`]'s.
+    pub unsafe fn find_ordinal(module: HMODULE, dll: &CStr, ordinal: u16) -> Option<Self> {
+        // SAFETY: as this function's.
+        unsafe {
+            Self::search(module, |_, from, import| {
+                import & IMAGE_ORDINAL_FLAG64 != 0
+                    && import & 0xFFFF == u64::from(ordinal)
+                    && from.to_bytes().eq_ignore_ascii_case(dll.to_bytes())
+            })
+        }
+    }
+
+    /// The first import of `module` for which `wanted` is true, given the
+    /// module's base, the name of the DLL it's from, and the import lookup
+    /// table's entry for it: an ordinal with `IMAGE_ORDINAL_FLAG64`, or the
+    /// offset of its name.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slot::find`]'s.
+    unsafe fn search(module: HMODULE, mut wanted: impl FnMut(*const u8, &CStr, u64) -> bool) -> Option<Self> {
         let base = module.cast::<u8>().cast_const();
 
         // SAFETY: the caller vouches for a loaded image, whose headers and
@@ -94,6 +138,7 @@ impl Slot {
                 if entry.Name == 0 && entry.FirstThunk == 0 {
                     return None;
                 }
+                let from = if entry.Name == 0 { c"" } else { CStr::from_ptr(base.add(entry.Name as usize).cast()) };
                 // Without a lookup table, which old linkers left out, the
                 // names were in the slots until the loader filled them in.
                 let lookup_table = entry.Anonymous.OriginalFirstThunk;
@@ -107,12 +152,8 @@ impl Slot {
                         if import == 0 {
                             break;
                         }
-                        if import & IMAGE_ORDINAL_FLAG64 == 0 {
-                            let by_name = base.add(usize::try_from(import).ok()?).cast::<IMAGE_IMPORT_BY_NAME>();
-
-                            if CStr::from_ptr((&raw const (*by_name).Name).cast()) == name {
-                                return Some(Self(slot));
-                            }
+                        if wanted(base, from, import) {
+                            return Some(Self(slot));
                         }
                         lookup = lookup.add(1);
                         slot = slot.add(1);
@@ -217,6 +258,35 @@ mod tests {
         assert_eq!(through, 42, "a call through the slot reaches the replacement");
         assert_eq!(replaced, replacement());
         assert_eq!(slot.get(), function);
+    }
+
+    #[link(name = "ws2_32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        /// Winsock's `socket`, imported by its ordinal, as libsrt's `srt.dll`
+        /// imports it.
+        #[link_ordinal(23)]
+        fn socket(af: i32, kind: i32, protocol: i32) -> usize;
+    }
+
+    #[test]
+    fn an_import_by_ordinal_is_found_by_its_dll_and_ordinal() {
+        // Referenced, so that the program imports it.
+        std::hint::black_box(socket as unsafe extern "system" fn(i32, i32, i32) -> usize);
+        // SAFETY: the program stays loaded while it runs. It names the DLL
+        // `ws2_32.dll`, and srt.dll `WS2_32.dll`.
+        let slot = unsafe { Slot::find_ordinal(this_program(), c"WS2_32.dll", 23) }.expect("the program's import");
+        // SAFETY: both names are terminated, and the program loaded ws2_32 for
+        // its import.
+        let function = unsafe { GetProcAddress(GetModuleHandleW(w!("ws2_32.dll")), c"socket".as_ptr().cast()) }
+            .expect("ws2_32's export") as usize;
+
+        assert_eq!(slot.get(), function, "the slot holds what the loader found for ordinal 23: socket");
+        // SAFETY: as above.
+        assert_eq!(unsafe { Slot::find_ordinal(this_program(), c"kernel32.dll", 23) }, None, "another DLL's");
+        // SAFETY: as above.
+        assert_eq!(unsafe { Slot::find_ordinal(this_program(), c"ws2_32.dll", 24) }, None, "another ordinal");
+        // SAFETY: as above.
+        assert_eq!(unsafe { Slot::find(this_program(), c"socket") }, None, "an import by ordinal has no name");
     }
 
     #[test]
