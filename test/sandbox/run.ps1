@@ -61,7 +61,10 @@ param(
     [switch] $Receive,
     # With -Receive: how far OBS's clock is slid back, in seconds.
     [int] $Slide = 8,
-    # With -Receive: the receiver source's receiving bypass on.
+    # With -Receive: the receiver source's receiving bypass on, under a slide
+    # of 30 s unless -Slide says otherwise: a bypassed stream is as late as
+    # what FFmpeg read as it opened it, which was 8.6 s once, so the slide
+    # it ignores has to be longer than that to tell them apart.
     [switch] $Bypass,
     # With -Receive: the receiver source made from a Media Source, by the
     # Tools menu's conversion.
@@ -78,6 +81,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'host.ps1')
 Enter-HiddenDesktop $PSCommandPath $PSBoundParameters
+if ($Bypass -and -not $PSBoundParameters.ContainsKey('Slide')) { $Slide = 30 }
 # `pwsh -File` passes a list as one word.
 $Obs = @($Obs -split ',' | ForEach-Object Trim | Where-Object { $_ })
 if (-not $Obs) {

@@ -853,8 +853,15 @@ however well their stamps agree, and what such a source has to go by:
   - While any receiver source is bypassed, the status bar shows it (see
     [The status bar](#the-status-bar)), and the diagnostics' scope carries
     it (see [Diagnostics](#diagnostics)).
-  - The release test's `-Receive -Bypass` has it on (`test/sandbox/`), and
-    the probe's `--bypass` does what it does.
+  - A bypassed stream is as late as its first decoded frame was old: what
+    FFmpeg read of it as it opened it, and the decoder's start, as a Media
+    Source's is. In Windows Sandbox, on OBS 33.0.3 at 30 fps, that was
+    0.93 s in one run, 1.30 s in another, and 8.63 s in a third, where the
+    GPU decoder took 3.15 s to start (2026-12-11); each run's latency held
+    within 7 ms.
+  - The release test's `-Receive -Bypass` has it on (`test/sandbox/`), under
+    a slide of 30 s, longer than such a latency, so that the slide it
+    ignores shows, and the probe's `--bypass` does what it does.
 - **A stream takes 1.4 to 2.1 s to arrive over SRT on one computer,**
   encoded, sent and decoded, at 720p and 30 fps with x264 (OBS 33.0.0,
   Windows Sandbox).
