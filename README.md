@@ -5,6 +5,14 @@ latency-variable networks: genlock to the SMPTE ST 2059-1 frame grid, stamp
 outgoing streams with MISB ST 0604 timestamps, and align incoming streams
 containing compatible stamps.
 
+OBS streams from separate computers reach the one that composites them over
+networks with different and varying delays, so frames rendered at the same
+moment arrive at different times, and nothing in an ordinary stream says when
+each was rendered. ChronoTV writes that time into every frame, and renders
+every OBS's frames on the same grid of instants, so the compositing OBS can
+show each stream's frame `n` in its own frame `n`, however late each stream
+arrives.
+
 ![OBS with a ChronoTV Clock source in its preview, showing the time in UTC,
 and the clock's offset at the right of its status
 bar](screenshots/obs-clock.png)
@@ -14,10 +22,11 @@ bar](screenshots/obs-clock.png)
 - **Genlock.** ChronoTV steers OBS's clock, and its audio with it, until
   every frame renders in its slot of the grid: frame `n` falls `n` frame
   periods after the SMPTE Epoch, 1970-01-01T00:00:00 TAI, at any frame rate,
-  59.94 included. It locks within half a minute of OBS starting, then holds
-  each frame within about a microsecond of its slot. The grid is this
-  computer's clock's, so two machines line up as closely as their clocks
-  agree.
+  59.94 included. It locks within half a minute of OBS starting. From then
+  on, the time OBS gives each frame, which its stamp carries, stays within a
+  microsecond of the frame's slot, by ChronoTV's own measure. The grid
+  follows the computer's clock, so two computers line up only as closely as
+  their clocks agree, which the status bar shows.
 - **Clock slide.** ChronoTV Settings, in OBS's Tools menu, runs ChronoTV's
   time up to an hour behind this computer's clock, so that an OBS that takes
   streams in shows them in step with its own frames.
@@ -54,6 +63,14 @@ loads the plugin at its next start. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
 synchronized, since the genlock and the stamps are only as accurate as the
 clock.
+
+## Versions
+
+A version is the OBS major version it's built for, then its release date:
+33.2026.12.10 runs on OBS 33.0 and later, and came out on 2026-12-10.
+Earlier releases were numbered 0.1.0 to 0.2.0, and through 0.1.3 the
+plugin was called OpenClockInject. Installing a newer release replaces any
+of them.
 
 ## Receiving streams
 
@@ -93,7 +110,8 @@ is stamped with its slid time.
 
 ## Privacy
 
-Releases send crash reports and diagnostics to Sentry, and nothing that
+Releases send crash reports and diagnostics to Sentry, with roughly where
+each came from (its city, region, and country) and nothing else that
 identifies you; builds from source send none. [PRIVACY.md](./PRIVACY.md)
 says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 
