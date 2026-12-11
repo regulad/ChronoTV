@@ -260,11 +260,12 @@ mod tests {
         assert_eq!(slot.get(), function);
     }
 
-    #[link(name = "ws2_32", kind = "raw-dylib")]
+    // The Windows SDK's import library, as libsrt's `srt.dll` was linked
+    // with, which imports `socket` by its ordinal, 23. With `raw-dylib` and
+    // `#[link_ordinal(23)]` in its place, the test passed with MSVC 14.50, and
+    // found no such import with 14.52, on GitHub's runner (2026-12-10).
+    #[link(name = "ws2_32")]
     unsafe extern "system" {
-        /// Winsock's `socket`, imported by its ordinal, as libsrt's `srt.dll`
-        /// imports it.
-        #[link_ordinal(23)]
         fn socket(af: i32, kind: i32, protocol: i32) -> usize;
     }
 
