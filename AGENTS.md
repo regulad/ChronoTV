@@ -197,8 +197,10 @@ a breaking change (see [Versioning](#versioning)).
   unless the change is a whole number of frames.
 - The status bar's time shows it after its `Z`, as Parker asked:
   `2026-12-10 05:04:48.942Z-10s` (`slide_suffix()` in
-  `crates/chronotv-clock-format`). The clock source shows the slid time
-  without it.
+  `crates/chronotv-clock-format`). The time before it is this computer's
+  own, the slide not taken off, as Parker asked, so that it reads as that
+  time less the slide, the time ChronoTV dates the frame with. The clock
+  source shows the slid time without it.
 - It's kept to the millisecond in `settings.json`, in the plugin's folder
   of OBS's settings (`plugin_config\chronotv`), for every profile and scene
   collection alike, and applied as the plugin loads. OBS's frontend API lets
@@ -440,8 +442,9 @@ a breaking change (see [Versioning](#versioning)).
     it.
   - The frame's time is in UTC, in the clock source's default format (see
     [The clock source](#the-clock-source)), in the theme's own text color,
-    never a level's, as Parker asked, with the clock slide after its `Z`
-    where there's one (see [The clock slide](#the-clock-slide)).
+    never a level's, as Parker asked. The clock slide follows its `Z` where
+    there's one, and the time before it is this computer's own (see
+    [The clock slide](#the-clock-slide)).
   - Both are read for every frame, by a tick callback (`frame_status.rs`),
     from the frame's `cts` through the pairing of clocks the stamps use, as
     the clock source reads its time. The UI thread shows the latest frame's:

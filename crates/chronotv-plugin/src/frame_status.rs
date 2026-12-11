@@ -112,12 +112,16 @@ fn tick() {
         return;
     };
     let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
-    let Some(mut time) = clock_format::format(clock_format::DEFAULT_FORMAT, utc_ns) else {
+    // This computer's own time, with the clock slide after the Z, where
+    // there's one (AGENTS.md, "The clock slide"), as Parker asked: the
+    // pairing of clocks adds the slide, which is taken back out here, so
+    // that `...Z-10s` reads as this computer's time, 10 s back, which is
+    // the time ChronoTV dates the frame with.
+    let slide_ns = clock::slide_ns();
+    let Some(mut time) = clock_format::format(clock_format::DEFAULT_FORMAT, utc_ns.saturating_sub(slide_ns)) else {
         return;
     };
-    // The clock slide, after the Z, where there's one (AGENTS.md, "The clock
-    // slide"): the time is the slid one.
-    time.push_str(&clock_format::slide_suffix(clock::slide_ns()));
+    time.push_str(&clock_format::slide_suffix(slide_ns));
     let phase_ns = grid::position(video.rate, grid::ptp_ns_from_utc(utc_ns)).phase_ns;
     let line_ns = video.line_ns();
     // U+03BC GREEK SMALL LETTER MU.
