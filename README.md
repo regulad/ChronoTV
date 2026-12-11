@@ -129,18 +129,35 @@ Three recordings of one A/B test, as the receiving OBS recorded them: two
 OBS machines with ChronoTV capture the same match of a game and stream it over
 SRT to a third, which shows them side by side, each with its ChronoTV Clock
 burned in, over its own clock. Only the source that takes the streams in
-changes. Each is 3840x1186 HEVC at 59.94 fps, without audio:
+changes. The figures are the clocks as they read at a few moments in each
+recording.
 
-- [OBS's Media Source](samples/stockObsSource.noAudio.mkv): the two streams'
-  clocks read 1.822 to 1.831 s apart.
-- [ChronoTV Receiver, with receiving bypass](samples/chronoRecieverBypass.noAudio.mkv):
-  77 to 86 ms apart.
-- [ChronoTV Receiver](samples/chronoRecieverSyncing.noAudio.mkv): 1 to 8 ms
-  apart, and one frame from the receiving OBS's own clock.
+The players show copies 1920 px wide at 29.97 fps. Each full recording,
+3840x1186 HEVC at 59.94 fps, without audio, is in Git LFS, which GitHub
+offers to download.
 
-The figures are the clocks as they read at a few moments in each recording.
-The files are in Git LFS: GitHub offers each to download, and plays none in
-the browser.
+### OBS's Media Source
+
+The two streams' clocks read 1.822 to 1.831 s apart.
+[Full recording](samples/stockObsSource.noAudio.mkv).
+
+<!-- Player: stockObsSource.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
+
+### ChronoTV Receiver, with receiving bypass
+
+The two streams' clocks read 77 to 86 ms apart.
+[Full recording](samples/chronoReceiverBypass.noAudio.mkv).
+
+<!-- Player: chronoReceiverBypass.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
+
+### ChronoTV Receiver
+
+The two streams' clocks read 1 to 8 ms apart, and one frame from the
+receiving OBS's own clock.
+[Full recording](samples/chronoReceiverSyncing.noAudio.mkv).
+
+<!-- Player: chronoReceiverSyncing.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
+
 
 ## Privacy
 
