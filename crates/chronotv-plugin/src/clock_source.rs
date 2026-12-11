@@ -34,8 +34,10 @@ const S_FONT: &CStr = c"font";
 
 /// The face the clock's font defaults to, in place of the GDI+ source's Arial:
 /// monospace, as Parker asked (2026-12-08), and TrueType, which GDI+ needs
-/// (AGENTS.md, "The clock source"). Windows has shipped it since Vista.
-const DEFAULT_FACE: &CStr = c"Consolas";
+/// (AGENTS.md, "The clock source"). It's one of Windows' core fonts, as
+/// Parker chose: Consolas, the default before it, was missing from computers
+/// he tested on.
+const DEFAULT_FACE: &CStr = c"Courier New";
 
 /// The GDI+ source's settings that the clock sets itself, and so leaves out of
 /// its properties and defaults: `S_TEXT`, `S_USE_FILE`, `S_FILE`,

@@ -952,8 +952,11 @@ however well their stamps agree, and what such a source has to go by:
   those the clock sets itself (`TEXT_OWN`: `text`, `read_from_file`,
   `file`, `chatlog` and `chatlog_lines`). Its defaults are the GDI+
   source's, from `obs_get_source_defaults()`, but for its font's face,
-  Consolas in place of Arial (`DEFAULT_FACE`), monospace as Parker asked
-  (2026-12-08), and TrueType (below). Its settings are the GDI+
+  Courier New in place of Arial (`DEFAULT_FACE`), monospace as Parker asked
+  (2026-12-08), and TrueType (below). It's one of Windows' core fonts, as
+  Parker chose: Consolas, the default before it, was missing from computers
+  he tested on. A clock whose font was never set follows the default, and
+  one whose font was set keeps the face it saved. Its settings are the GDI+
   source's too, but for the format, and go to the child as they are. libobs
   calls a property's callback with the topmost properties, and
   `obs_properties_get()` searches groups, so the GDI+ source's callbacks
