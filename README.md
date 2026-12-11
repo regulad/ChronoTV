@@ -83,7 +83,9 @@ with the others, and with this OBS's own sources.
 It shows video only. It decodes as OBS's Media Source does, on the GPU where
 it can, unless you clear `Use hardware decoding when available` in its
 properties, and OBS shows the stream's colors as it shows a Media Source's,
-HDR included.
+HDR included. Its `Input Format`, `mpegts` by default, has FFmpeg read the
+stream as MPEG-TS, which SRT carries; leave it empty for FFmpeg to tell the
+format from the stream.
 
 On each OBS that sends:
 

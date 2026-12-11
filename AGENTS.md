@@ -724,9 +724,11 @@ however well their stamps agree, and what such a source has to go by:
   stay in OBS's log, since an SRT URL can hold a passphrase.
 - **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
   plugin's crate) is an asynchronous source that libobs shows unbuffered.
-  Its settings are the stream's URL and `Use hardware decoding when
-  available` (`hw_decode`, the Media Source's name for it), on by default, as
-  Parker decided (2026-12-10). From a tick callback, it takes the `cts` of
+  Its settings are the stream's URL; `Input Format` (`input_format`), as the
+  Media Source names it, `mpegts` by default, as Parker asked; and
+  `Use hardware decoding when available` (`hw_decode`, the Media Source's
+  name for it), on by default, as Parker decided (2026-12-10). From a tick
+  callback, it takes the `cts` of
   the frame about to be rendered to UTC through the pairing of clocks that
   the stamps use, the [clock slide](#the-clock-slide) included, counts it on
   [the frame grid](#the-frame-grid) as frame `n`, and hands libobs the
@@ -805,13 +807,21 @@ however well their stamps agree, and what such a source has to go by:
   which an advisory marks unmaintained (crates.io, 2026-12-09).
   `ffmpeg-next`'s `Frame::side_data()` gives only a frame's first side data
   of a type, so the stamp is read from the frame's own list (`decode.rs`).
-  Its `input_with_interrupt()` never frees the interrupt callback's closure
-  (`interrupt::new()`, in its `src/util/interrupt.rs`), so the reader's
-  holds only the receiver's stop flag (`session()` in the crate's `lib.rs`):
-  holding the receiver's state, it would keep that and its decoded frames
-  after the receiver is dropped. 9.0.0 frees the closure (`InterruptGuard`,
-  from `zmwangx/rust-ffmpeg`'s `c0abdc3611`, 2026-07-01), but builds only on
-  FFmpeg 9.
+  Its `interrupt::new()` (`src/util/interrupt.rs`) never frees the interrupt
+  callback's closure, so the reader's holds only the receiver's stop flag
+  (`session()` in the crate's `lib.rs`): holding the receiver's state, it
+  would keep that and its decoded frames after the receiver is dropped.
+  9.0.0 frees the closure (`InterruptGuard`, from `zmwangx/rust-ffmpeg`'s
+  `c0abdc3611`, 2026-07-01), but builds only on FFmpeg 9.
+- **It reads a stream in the format that `Input Format` names,** `mpegts` by
+  default, as Parker asked, so that FFmpeg reads the stream as MPEG-TS from
+  its first byte, rather than first telling its format from those bytes.
+  Empty, FFmpeg tells, as it does for a Media Source whose field is empty
+  (`init_avformat` in `shared/media-playback/media-playback/media.c`); a
+  name FFmpeg doesn't know is logged, and FFmpeg tells, as there.
+  `ffmpeg-next` 8.1.0 opens an input in a format or with an interrupt
+  callback, never both, so the reader opens it as `input_with_interrupt()`
+  does, but in the format (`open()` in the crate's `lib.rs`).
 - **A stream takes 1.4 to 2.1 s to arrive over SRT on one computer,**
   encoded, sent and decoded, at 720p and 30 fps with x264 (OBS 33.0.0,
   Windows Sandbox).

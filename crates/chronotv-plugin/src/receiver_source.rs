@@ -4,9 +4,10 @@
 //! (`chronotv_receiver`) takes a stamped stream in, and shows, in each frame
 //! OBS renders, the stream's frame of the same place on the frame grid, by
 //! OBS's clock slid back by how late the stream comes (AGENTS.md, "The clock
-//! slide"). Its settings are the stream's URL and whether to decode on the
-//! GPU: the slide is the only control of how far behind real time it shows
-//! the stream, as Parker decided (2026-12-10).
+//! slide"). Its settings are the stream's URL, its format, as FFmpeg names
+//! it ([`S_INPUT_FORMAT`]), and whether to decode on the GPU: the slide is
+//! the only control of how far behind real time it shows the stream, as
+//! Parker decided (2026-12-10).
 //!
 //! It's an asynchronous source, whose frames libobs converts and draws as it
 //! does a Media Source's, but one that libobs shows unbuffered: each frame
@@ -49,6 +50,12 @@ use chronotv_receive::{Counts, Layout, Picture, Receiver, Space, Transfer};
 use crate::{clock, diagnostics, dialog, obs, sys};
 
 const S_URL: &CStr = c"url";
+/// FFmpeg's name for the stream's format, as the Media Source names the same
+/// setting: `mpegts` by default, which SRT carries, as Parker asked, so that
+/// FFmpeg reads a stream as that from its first byte, rather than tell its
+/// format from those bytes as each stream starts. Empty, it tells.
+const S_INPUT_FORMAT: &CStr = c"input_format";
+const DEFAULT_INPUT_FORMAT: &CStr = c"mpegts";
 /// The Media Source's name for the same setting.
 const S_HW_DECODE: &CStr = c"hw_decode";
 
@@ -102,6 +109,8 @@ struct Judging {
 #[derive(Clone, PartialEq, Eq)]
 struct Settings {
     url: String,
+    /// FFmpeg's name for the stream's format, or empty, for FFmpeg to tell.
+    format: String,
     /// Whether to decode on the GPU where it can.
     hardware: bool,
 }
@@ -285,11 +294,17 @@ fn receive(settings: &Settings) -> Option<Receiver> {
         return None;
     }
     obs::info(&format!(
-        "a receiver source takes {} in, decoding on the GPU {}",
+        "a receiver source takes {} in, {}, decoding on the GPU {}",
         settings.url,
+        if settings.format.is_empty() {
+            "in the format FFmpeg tells".to_owned()
+        } else {
+            format!("in FFmpeg's input format {:?}", settings.format)
+        },
         if settings.hardware { "where it can" } else { "never" }
     ));
-    Some(Receiver::start(&settings.url, settings.hardware, Box::new(|line| obs::info(&format!("receiver: {line}")))))
+    let log = Box::new(|line: String| obs::info(&format!("receiver: {line}")));
+    Some(Receiver::start(&settings.url, &settings.format, settings.hardware, log))
 }
 
 /// A source's settings. A latency that a scene saved from an earlier build
@@ -301,14 +316,19 @@ fn receive(settings: &Settings) -> Option<Receiver> {
 unsafe fn settings_of(settings: *mut sys::obs_data_t) -> Settings {
     // SAFETY: the names are terminated, and libobs returns a terminated
     // string, which is copied before the settings change.
-    let (url, hardware) = unsafe {
+    let (url, format, hardware) = unsafe {
         (
             obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())),
+            obs::string(sys::obs_data_get_string(settings, S_INPUT_FORMAT.as_ptr())),
             sys::obs_data_get_bool(settings, S_HW_DECODE.as_ptr()),
         )
     };
 
-    Settings { url: url.unwrap_or_default().trim().to_owned(), hardware }
+    Settings {
+        url: url.unwrap_or_default().trim().to_owned(),
+        format: format.unwrap_or_default().trim().to_owned(),
+        hardware,
+    }
 }
 
 /// OBS's name for a picture's layout (`enum video_format`).
@@ -539,6 +559,7 @@ unsafe extern "C" fn defaults(settings: *mut sys::obs_data_t) {
     // string are terminated.
     unsafe {
         sys::obs_data_set_default_string(settings, S_URL.as_ptr(), c"".as_ptr());
+        sys::obs_data_set_default_string(settings, S_INPUT_FORMAT.as_ptr(), DEFAULT_INPUT_FORMAT.as_ptr());
         sys::obs_data_set_default_bool(settings, S_HW_DECODE.as_ptr(), true);
     }
 }
@@ -557,6 +578,14 @@ unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_
             );
 
             sys::obs_property_set_long_description(url, obs::text_ptr(c"ReceiverSource.UrlHelp"));
+            let format = sys::obs_properties_add_text(
+                properties,
+                S_INPUT_FORMAT.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.InputFormat"),
+                sys::OBS_TEXT_DEFAULT,
+            );
+
+            sys::obs_property_set_long_description(format, obs::text_ptr(c"ReceiverSource.InputFormatHelp"));
             sys::obs_properties_add_bool(
                 properties,
                 S_HW_DECODE.as_ptr(),

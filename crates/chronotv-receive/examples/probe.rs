@@ -4,11 +4,14 @@
 //!
 //! ```text
 //! chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN
-//! chronotv-receive-probe [--software] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
+//! chronotv-receive-probe [--software] [--format NAME] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
 //! ```
 //!
 //! Each decodes on the GPU where it can, as the receiver source does by
 //! default, and says where it decoded; `--software` decodes in software.
+//! `live` reads the stream in FFmpeg's input format `NAME`, as `mpegts`, as
+//! the receiver source does by default, and tells the stream's format from
+//! its first bytes without one.
 //!
 //! `list` decodes a whole file, or a stream until it ends, and says what
 //! stamps its frames carried and where they fall on the grid, as
@@ -157,8 +160,8 @@ fn ptp_now_ns() -> i64 {
     grid::ptp_ns_from_utc(i64::try_from(utc.as_nanos()).unwrap_or(i64::MAX))
 }
 
-fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, hardware: bool) -> Result<(), String> {
-    let receiver = Receiver::start(url, hardware, Box::new(|line| eprintln!("receiver: {line}")));
+fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, format: &str, hardware: bool) -> Result<(), String> {
+    let receiver = Receiver::start(url, format, hardware, Box::new(|line| eprintln!("receiver: {line}")));
     let period = Duration::from_nanos(u64::from(rate.den()) * 1_000_000_000 / u64::from(rate.num()));
     let started = Instant::now();
 
@@ -212,16 +215,25 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, hardware: bool) 
     Ok(())
 }
 
-fn run(args: &[String]) -> Result<(), String> {
-    let (hardware, args) = match args {
-        [flag, rest @ ..] if flag == "--software" => (false, rest),
-        _ => (true, args),
-    };
-    match args {
-        [mode, url, num, den] if mode == "list" => list(url, rate(num, den)?, hardware),
-        [mode, url, num, den, latency, seconds] if mode == "live" => {
-            live(url, rate(num, den)?, number(latency, "LATENCY_FRAMES")?, number(seconds, "SECONDS")?, hardware)
+fn run(mut args: &[String]) -> Result<(), String> {
+    let (mut hardware, mut format) = (true, "");
+    loop {
+        match args {
+            [flag, rest @ ..] if flag == "--software" => (hardware, args) = (false, rest),
+            [flag, name, rest @ ..] if flag == "--format" => (format, args) = (name, rest),
+            _ => break,
         }
+    }
+    match args {
+        [mode, url, num, den] if mode == "list" && format.is_empty() => list(url, rate(num, den)?, hardware),
+        [mode, url, num, den, latency, seconds] if mode == "live" => live(
+            url,
+            rate(num, den)?,
+            number(latency, "LATENCY_FRAMES")?,
+            number(seconds, "SECONDS")?,
+            format,
+            hardware,
+        ),
         _ => Err(String::new()),
     }
 }
@@ -232,7 +244,10 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.is_empty() => {
             eprintln!("usage: chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN");
-            eprintln!("       chronotv-receive-probe [--software] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS");
+            eprintln!(
+                "       chronotv-receive-probe [--software] [--format NAME] live URL FPS_NUM FPS_DEN LATENCY_FRAMES \
+                 SECONDS"
+            );
             ExitCode::from(2)
         }
         Err(error) => {

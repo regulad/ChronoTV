@@ -63,8 +63,9 @@ $out = Join-Path $WorkDir 'probe.txt'
 $path = $env:PATH
 $env:PATH = "$FFmpegBin;$path"
 try {
-    $probing = Start-Process $Probe -ArgumentList 'live', "srt://127.0.0.1:${port}?mode=listener", $fps, 1, $Latency, $Seconds `
-        -RedirectStandardOutput $out -RedirectStandardError "$out.log" -NoNewWindow -PassThru
+    # In MPEG-TS, named, as the receiver source reads a stream by default.
+    $probing = Start-Process $Probe -ArgumentList '--format', 'mpegts', 'live', "srt://127.0.0.1:${port}?mode=listener", `
+        $fps, 1, $Latency, $Seconds -RedirectStandardOutput $out -RedirectStandardError "$out.log" -NoNewWindow -PassThru
 } finally {
     $env:PATH = $path
 }

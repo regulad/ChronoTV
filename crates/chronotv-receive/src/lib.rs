@@ -30,6 +30,8 @@ pub mod judge;
 mod shelf;
 
 use std::collections::VecDeque;
+use std::ffi::CString;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -38,6 +40,12 @@ use std::time::{Duration, Instant};
 use chronotv_core::FrameRate;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::codec::Parameters;
+use ffmpeg_next::ffi::{
+    AVInputFormat, av_find_input_format, avformat_alloc_context, avformat_close_input, avformat_find_stream_info,
+    avformat_open_input,
+};
+use ffmpeg_next::format::context::Input;
+use ffmpeg_next::util::interrupt;
 use ffmpeg_next::{Packet, media};
 
 pub use crate::decode::{Color, Decoder, Layout, Picture, Space, Transfer};
@@ -135,9 +143,11 @@ impl Receiver {
     /// Starts receiving `url`, which is anything FFmpeg opens: for SRT,
     /// `srt://host:port`, with `?mode=listener` to wait for the publisher's
     /// call. It keeps trying until the stream opens, and opens it again when
-    /// it ends. It decodes on the GPU where `hardware` asks for it and it
-    /// can.
-    pub fn start(url: &str, hardware: bool, log: Log) -> Self {
+    /// it ends. FFmpeg reads it in `format`, its name for one, as `mpegts`,
+    /// or tells its format from its first bytes, where `format` is empty
+    /// ([`demuxer`]). It decodes on the GPU where `hardware` asks for it and
+    /// it can.
+    pub fn start(url: &str, format: &str, hardware: bool, log: Log) -> Self {
         // Registers nothing since FFmpeg 5; the network is Winsock's start-up.
         let _ = ffmpeg::init();
         ffmpeg::format::network::init();
@@ -155,8 +165,8 @@ impl Receiver {
             log,
         });
         let reader = {
-            let (shared, url) = (Arc::clone(&shared), url.to_owned());
-            thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url))
+            let (shared, url, format) = (Arc::clone(&shared), url.to_owned(), format.to_owned());
+            thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url, &format))
         };
         let decoder = {
             let shared = Arc::clone(&shared);
@@ -218,9 +228,10 @@ impl Drop for Receiver {
 }
 
 /// The reader's thread: opens the stream, and again whenever it ends.
-fn read(shared: &Arc<Shared>, url: &str) {
+fn read(shared: &Arc<Shared>, url: &str, format: &str) {
+    let demuxer = demuxer(shared, format);
     while !shared.stopped() {
-        match session(shared, url) {
+        match session(shared, url, demuxer) {
             Ok(()) => (shared.log)(format!("{url} ended")),
             Err(ffmpeg::Error::Exit) => {}
             Err(error) => (shared.log)(format!("{url}: {error}")),
@@ -230,9 +241,54 @@ fn read(shared: &Arc<Shared>, url: &str) {
     }
 }
 
+/// FFmpeg's demuxer for the format it calls `format`, as `mpegts`, which OBS's
+/// Media Source takes as its Input Format (`init_avformat` in
+/// `shared/media-playback/media-playback/media.c`, OBS 33.0.0), so that FFmpeg
+/// reads the stream as that from its first byte. Or none, for FFmpeg to tell
+/// the format from the stream's first bytes: for an empty name, and for one
+/// FFmpeg doesn't know, which is logged, as the Media Source does.
+fn demuxer(shared: &Shared, format: &str) -> *const AVInputFormat {
+    if format.is_empty() {
+        return ptr::null();
+    }
+    // SAFETY: a terminated name; FFmpeg's demuxers are static.
+    let found = CString::new(format).map_or(ptr::null(), |name| unsafe { av_find_input_format(name.as_ptr()) });
+    if found.is_null() {
+        (shared.log)(format!("FFmpeg has no input format {format:?}, so it tells the stream's from its first bytes"));
+    }
+    found
+}
+
+/// Opens `url` as ffmpeg-next's `input_with_interrupt()` does (8.1.0's
+/// `src/format/mod.rs`), but in `demuxer`'s format, where there's one, which
+/// that can't take. FFmpeg asks `interrupt` while it waits.
+fn open(url: &str, demuxer: *const AVInputFormat, interrupt: impl FnMut() -> bool) -> Result<Input, ffmpeg::Error> {
+    let path = CString::new(url).map_err(|_| ffmpeg::Error::InvalidData)?;
+    // SAFETY: as input_with_interrupt() does: the context is FFmpeg's, which
+    // avformat_open_input() frees where it fails, and the closure is FFmpeg's
+    // for good (`session()`). `demuxer` is null or one of FFmpeg's.
+    unsafe {
+        let mut context = avformat_alloc_context();
+        if context.is_null() {
+            return Err(ffmpeg::Error::Other { errno: ffmpeg::util::error::ENOMEM });
+        }
+        (*context).interrupt_callback = interrupt::new(Box::new(interrupt)).interrupt;
+        match avformat_open_input(&mut context, path.as_ptr(), demuxer, ptr::null_mut()) {
+            0 => match avformat_find_stream_info(context, ptr::null_mut()) {
+                found if found >= 0 => Ok(Input::wrap(context)),
+                error => {
+                    avformat_close_input(&mut context);
+                    Err(ffmpeg::Error::from(error))
+                }
+            },
+            error => Err(ffmpeg::Error::from(error)),
+        }
+    }
+}
+
 /// One connection: every packet of its video goes to the decoder, until the
 /// stream ends or fails, or the receiver stops.
-fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
+fn session(shared: &Arc<Shared>, url: &str, demuxer: *const AVInputFormat) -> Result<(), ffmpeg::Error> {
     // FFmpeg asks this while it waits, on the network above all, and gives
     // up with `Exit` once it's true. ffmpeg-next never frees it: its
     // `interrupt::new()` hands FFmpeg the closure with `Box::into_raw`, and
@@ -245,7 +301,7 @@ fn session(shared: &Arc<Shared>, url: &str) -> Result<(), ffmpeg::Error> {
         let stop = Arc::clone(&shared.stop);
         move || stop.load(Ordering::SeqCst)
     };
-    let mut input = ffmpeg::format::input_with_interrupt(url, interrupt)?;
+    let mut input = open(url, demuxer, interrupt)?;
     let (index, parameters) = {
         let stream = input.streams().best(media::Type::Video).ok_or(ffmpeg::Error::StreamNotFound)?;
         (stream.index(), stream.parameters())
