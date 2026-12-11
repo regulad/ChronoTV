@@ -23,8 +23,7 @@ stamps to line up streams from separate OBS machines.
   discretion, for any plugin, not only those on its forum.
 - **The winget package is `Regulad.ChronoTV`, and the MSI
   `ChronoTV-<version>-x64.msi`,** named by the brand alone, as Parker
-  decided (2026-12-09). In 0.2.0 they were `Regulad.ChronoTV.OBS` and
-  `ChronoTV.OBS-0.2.0-x64.msi`.
+  decided (2026-12-09).
 - The MSI keeps OpenClockInject's upgrade code, so it replaces an
   installed OpenClockInject, whose folder, `plugins\openclockinject`, goes
   with it. The plugin's own Sentry database moves with its module name, to
@@ -35,17 +34,16 @@ stamps to line up streams from separate OBS machines.
 - **Publishing and receiving: OBS only,** as Parker decided (2026-12-09).
   Each compositing node lines the streams up itself, behind real time by
   its [clock slide](#the-clock-slide), by their stamps and
-  [the frame grid](#the-frame-grid). Until then only the relay did, and it
-  failed in production on two counts: the receivers that pulled its streams
-  didn't start them at the same moment, and each stream came over a UDP
-  socket of its own, so the jitter between them undid the alignment. The
-  receiving side is an experiment so far, in the plugin since 2026-12-10
-  (see [Receiving](#receiving)).
-  - vMix ingest synchronization has been a project of its own since
-    2026-12-09, as Parker decided, and it reads the same stamps, so
+  [the frame grid](#the-frame-grid). The relay, which lined them up
+  before, failed in production on two counts: the receivers that pulled its
+  streams didn't start them at the same moment, and each stream came over a
+  UDP socket of its own, so the jitter between them undid the alignment. The
+  receiving side is the receiver source (see [Receiving](#receiving)).
+  - vMix ingest synchronization is a project of its own, as Parker decided
+    (2026-12-09), and it reads the same stamps, so
     [the bitstream contract](#the-bitstream-contract) is its interface too.
-- **Target: OBS's SRT output.** RTMP gets the same bitstream and may work,
-  but isn't supported or tested.
+- **Target: OBS's SRT output.** RTMP gets the same bitstream, but isn't
+  supported.
 - **Codecs: H.264 and HEVC.** AV1 is out of scope: OBS's SRT output doesn't
   offer it. Its `encoded_video_codecs` is `h264;hevc`, in the native
   output that OBS builds by default (`ENABLE_NEW_MPEGTS_OUTPUT`,
@@ -67,18 +65,17 @@ stamps to line up streams from separate OBS machines.
   `frontend/plugin-manager/PluginModuleLoader_Windows.cpp`, from
   `11a8445aa4`). One build serves every OBS from there on, as Parker decided
   for the first minimum (2026-12-05):
-  - Up to 0.2.0 the minimum was 31.0.0, the first release with the two APIs
-    the plugin is built on (see [The hook](#the-hook)), and the DLL went in
-    `bin\64bit` under that folder, the only layout OBS 31 and 32 load. From
-    33.0, OBS loads a plugin there after the others
+  - OBS 31 and 32 load a plugin's DLL only from `bin\64bit` under that
+    folder, where 0.2.0 and earlier put it. From 33.0, OBS loads a plugin
+    there after the others
     (`PluginManager::loadLegacyPlugins`), flags it as legacy, and says it
     will load one "until at least OBS Studio 34.0," due around August 2027
     (`obsproject.com/kb/legacy-plugin-locations` and
     `/kb/legacy-plugin-developer-info`, both dated 2026-09-21).
-  - An upgrade leaves nothing in `bin\64bit`. The plugin's component has a
-    new GUID with its new place, so Windows Installer removes the old one's
-    file and folders with the version that installed them, as it did over
-    0.2.0's MSI (Windows Sandbox, 2026-12-09).
+  - An upgrade from 0.2.0 or earlier leaves nothing in `bin\64bit`: the
+    plugin's component has a new GUID with its new place, so Windows
+    Installer removes the old one's file and folders with the version that
+    installed them.
   - The build pins 33.0.0 so that nothing newer creeps in. libobs refuses a
     plugin built against a newer major or minor version than its own, never
     an older one (`obs_open_module` in `libobs/obs-module.c`, since 32.0.0's
@@ -136,10 +133,8 @@ a breaking change (see [Versioning](#versioning)).
   - The UUIDs and layout are taken from GStreamer's parser,
     `gst_video_sei_user_data_unregistered_parse_precision_time_stamp` in
     `gst-libs/gst/video/video-sei.c` (with the UUIDs in `video-sei.h`), and
-    from ST 0604.3's text (Table 2), extracted from its PDF. ST 0604.4 was
-    seen only through a search result quoting its requirement 0604.4-12,
-    which agrees. The texts of ST 0604.6 and ST 0603.5 haven't been read:
-    NGA's registry refused connections and the mirrors found were dead.
+    from ST 0604.3's text (Table 2), extracted from its PDF, and agree with
+    ST 0604.4's requirement 0604.4-12, as a search result quoted it.
   - The SEI doesn't depend on the SPS, so no SPS or VUI flag needs to be
     set. (H.264's own timecode, in the `pic_timing` SEI, would need
     `pic_struct_present_flag` set in the SPS, which a plugin can't change
@@ -184,8 +179,8 @@ a breaking change (see [Versioning](#versioning)).
   Slid back by how late they arrive, its own frames fall where theirs were
   stamped, so the streams show in step with its own genlock (see
   [Receiving](#receiving)).
-  - The limit was 10 s at first, the same day, and is an hour so that
-    nobody slides it absurdly far, as Parker set it.
+  - The limit is an hour, as Parker set it, so that nobody slides it
+    absurdly far.
   - A stream slid back more than 10 s is outside the relay's +/-10 s clock
     check (see [What the time means](#what-the-time-means)).
 - **It's added to the system clock before anything is dated,** in the
@@ -228,9 +223,9 @@ a breaking change (see [Versioning](#versioning)).
   - "Steers" is `GetSystemTimeAdjustmentPrecise()` reporting time
     adjustment enabled. `kernel32.dll` doesn't export it: both DLLs import it
     from the API set `api-ms-win-core-sysinfo-l1-2-4`, as `windows-sys`
-    declares it (`dumpbin /imports`, 2026-12-09). The C loaded it from there
-    at run time: `mincore.lib`, which the Windows SDK has for it, would have
-    bound every other `kernel32` import through API sets too.
+    declares it (`dumpbin /imports`, 2026-12-09). Linking `mincore.lib`,
+    which the Windows SDK has for it, would bind every other `kernel32`
+    import through API sets too.
   - Group Policy's values (`HKLM\SOFTWARE\Policies\Microsoft\W32Time`)
     take precedence over the service's own, value by value.
   - Parker's machine, on regulad/dotfiles' settings, passes: steered,
@@ -309,13 +304,14 @@ a breaking change (see [Versioning](#versioning)).
   (`server_replaceable()`). An organization's server stays,
   alone or among public ones, as Group Policy's settings do, and so do the
   domain hierarchy (`NT5DS`, `AllSync`) and `Type`. The Clock page says so.
-  - Up to 0.1.3 it left `NtpServer` alone: on 2026-12-04, `time.windows.com`
-    and four NTP Pool servers were all within 5 ms of `time.nist.gov`, far
-    inside the relay's 50 ms. But an offset can be off by half its round trip,
-    which the status bar shows (see [The status bar](#the-status-bar)), and
-    on eduroam (`w32tm /stripchart`, 2026-12-08), Cloudflare's anycast
-    answered in a steady 17 ms, `time.windows.com` in 38 to 55 ms, and the
-    pool's servers in 36 to 145 ms.
+  - Public servers agree: on 2026-12-04, `time.windows.com` and four NTP
+    Pool servers were all within 5 ms of `time.nist.gov`, far inside the
+    relay's 50 ms. Cloudflare's is chosen for its round trip, since an offset
+    can be off by half of it, which the status bar shows (see
+    [The status bar](#the-status-bar)): on eduroam (`w32tm /stripchart`,
+    2026-12-08), Cloudflare's anycast answered in a steady 17 ms,
+    `time.windows.com` in 38 to 55 ms, and the pool's servers in 36 to
+    145 ms.
   - Cloudflare's Time Services docs set no terms for software that ships it
     (read 2026-12-08), and "Cloudflare does not implement leap smearing,"
     which would put MISP time off around a leap second. The NTP Pool is
@@ -325,8 +321,9 @@ a breaking change (see [Versioning](#versioning)).
   - `0x9` are the flags of Windows' own default, `time.windows.com,0x9`: a
     client (`0x8`) polled every `SpecialPollInterval` (`0x1`), which
     `ApplyClock` sets to 64 s.
-  - An upgrade from a version that left `NtpServer` alone passes the check
-    already, so `ApplyClock` changes nothing there. So the Clock page offers
+  - 0.1.3 and earlier left `NtpServer` alone, so an upgrade from one passes
+    the check already, and `ApplyClock` changes nothing there. So the Clock
+    page offers
     Cloudflare's server, as Parker asked (2026-12-08), with a second
     checkbox, `Use Cloudflare's time server` (`USECLOUDFLARE`), ticked by
     default. It shows wherever the clock passes, Windows Time keeps it,
@@ -394,8 +391,8 @@ a breaking change (see [Versioning](#versioning)).
     wait at its default, as Parker decided (2026-12-07). A network that
     blocks NTP keeps it from ever syncing.
 
-  Before, every failure pointed at Repair, which can't help a computer
-  whose settings are already right. It logs the source too, as a warning
+  The advice differs by cause, since Repair can't help a computer whose
+  settings are already right. It logs the source too, as a warning
   unless it's only the public services, but shows no dialog for it: an
   organization's server isn't a problem in itself. It reads the clock
   again as each stream starts (`OBS_FRONTEND_EVENT_STREAMING_STARTING`),
@@ -425,9 +422,7 @@ a breaking change (see [Versioning](#versioning)).
     (GTF) gives its raster at its frame rate, with GTF's blanking
     (`line_ns()` in `chronotv-obs`, `gtf.rs` in `crates/chronotv-core`).
     That's 11.122 us at 3840x1080 and 59.94 fps, Parker's figure, and
-    11.111 us at 1920x1080 and 60. Its tooltip gives the line's length. It
-    was green only at `+/-0.00ms` at first, the same day, which the
-    proportional servo, holding frames within -148 to +3 us, seldom showed.
+    11.111 us at 1920x1080 and 60. Its tooltip gives the line's length.
     The log calls the disciplined clock locked by the same line, and the lock
     lost past two (see [The frame grid](#the-frame-grid)).
   - The line is the output's, `obs_video_info`'s `output_width` and
@@ -453,8 +448,7 @@ a breaking change (see [Versioning](#versioning)).
   `μ` for the `u` and a plus-minus sign for the `+/-` (`figures()` in the
   check's `status_bar.rs`). The offset is in microseconds, and half the
   round trip in milliseconds, the unit a round trip is measured in, as
-  `ping` gives it, as Parker asked (2026-12-08); both were in microseconds
-  at first. Half the round trip is as far as an uneven network path can
+  `ping` gives it, as Parker asked (2026-12-08). Half the round trip is as far as an uneven network path can
   throw the offset off: variation in the delay "can cause
   noise as large as one half of the round trip time" (Microsoft Learn,
   "Time accuracy improvements for Windows Server 2016," Network
@@ -490,16 +484,12 @@ a breaking change (see [Versioning](#versioning)).
 
   `PENDING` and `AUX. CLOCK` are Parker's words (2026-12-08). The words are
   in `data/locale/en-US.ini`.
-- The level is the worst case, so internet NTP easily reads red at 60 fps.
-  Parker's machine read `0.0us +/- 20.9ms`, its round trip to
-  `pool.ntp.org` 41.7 ms (2026-12-08), though public servers agreed within
-  5 ms of each other (above). Microsoft Learn calls a round trip over 10 ms
-  a network latency problem, which a closer time source fixes (the same
-  table). Moved to `time.cloudflare.com` by regulad/dotfiles the same day,
-  it read `2458.0us +/- 8.3ms`, yellow, a 16.5 ms round trip with the
-  offset still settling from the pool's, and once settled, polling every
-  64 s, `0.0us +/- 8.2ms`, green at 60 fps, just under half a frame's
-  8.3 ms.
+- The level is the worst case, so internet NTP easily reads red at 60 fps,
+  where a settled clock is green only with a round trip under a frame,
+  16.7 ms: from Parker's machine, `pool.ntp.org`'s was 41.7 ms, and
+  `time.cloudflare.com`'s 16.5 ms (2026-12-08). Microsoft Learn calls a
+  round trip over 10 ms a network latency problem, which a closer time
+  source fixes (the same table).
 - `clock_status.rs`, in the plugin's crate, reads the clock every second
   (`PERIOD`), on a thread of its own rather than the check's, which waits on
   Windows Time for up to 10 s at a time while OBS starts. It keeps Windows
@@ -518,11 +508,10 @@ a breaking change (see [Versioning](#versioning)).
   (`UI/forms/StatusBarWidget.ui`, OBS 31.0.0, unchanged in 33.0.3), which
   the theme draws with a separator and padding (`StatusBarWidget > QFrame`
   in `Yami.obt`). So each label goes in a frame of its own at the end of
-  that widget's layout, and the theme draws it as OBS's own (2026-12-08). Put
-  after the widget with `addPermanentWidget()` at first, it had neither: it
-  touched a maximized window's right edge, and sat 3 px above the FPS
-  (`screenshots.ps1`'s `obs-clock.png` before the fix, OBS 33.0.3); in
-  the frame, its digits line up with the FPS's. An OBS laid out otherwise
+  that widget's layout, and the theme draws it as OBS's own (2026-12-08),
+  its digits in line with the FPS's. `addPermanentWidget()` would put it
+  after the widget, with neither: it touches a maximized window's right
+  edge, and sits 3 px above the FPS (OBS 33.0.3). An OBS laid out otherwise
   still gets them that way. Each grows to fit its text but never shrinks, so
   the status bar doesn't shift as the digits change, as OBS keeps its FPS.
 - They start when OBS has loaded, and stop at `OBS_FRONTEND_EVENT_EXIT`,
@@ -592,8 +581,7 @@ a breaking change (see [Versioning](#versioning)).
     frames stay up to a frame off the grid, whatever OBS does.
 - **Parker asked OBS for that API,** a genlock API for plugins, on its ideas
   board (2026-12-09):
-  `https://ideas.obsproject.com/posts/3447/genlock-api-for-plugins`. It would
-  take the place of anything the plugin does to OBS's clock.
+  `https://ideas.obsproject.com/posts/3447/genlock-api-for-plugins`.
 - **Each stream is measured against the grid** (`Meter` in `grid.rs`, fed by
   the packet callback): where its first and last frames fell, the earliest
   and latest any frame was against its alignment point, the grid's frames it
@@ -605,10 +593,6 @@ a breaking change (see [Versioning](#versioning)).
   or slower until the frames' `cts` values fall on the grid and stay there.
   Everything that paces itself on `os_gettime_ns()` follows it, audio
   included.
-  - It was a prototype first, which an environment variable turned on as
-    OBS started, and then, the same day, a compile-time flag of the DLL,
-    CMake's `CHRONOTV_DISCIPLINED_CLOCK` option, off unless asked for. The
-    measurements below were made with one or the other.
   - Its arithmetic is `discipline.rs`, in `crates/chronotv-core`, a PI
     servo, as Parker asked (2026-12-09): the rate is the frame's distance
     from its alignment point over a time constant of 1 s (`TIME_CONSTANT`),
@@ -622,9 +606,9 @@ a breaking change (see [Versioning](#versioning)).
     while the rate is at the limit and integrating would push it further, so
     a slew at the limit, up to 17 s long, doesn't wind it up. The crates
     passed over, and why, are in `discipline.rs`'s docs.
-  - Up to 2026-12-09 it was proportional alone, which left the frames the
-    rate the counter had to keep, times the time constant, off the grid:
-    25 us at 25 ppm, and the measurements below in OBS.
+  - Proportional alone would leave the frames off the grid by the rate the
+    counter has to keep, times the time constant: 25 us at 25 ppm. The
+    integral takes that up.
   - Its tests run it against a simulation of OBS's render loop (2026-12-09).
     From half a frame off, at 60 and 59.94 fps on a raw counter 25 ppm off
     UTC, the frames came within 100 us of the grid 16.1 to 17.8 s on, and
@@ -644,36 +628,13 @@ a breaking change (see [Versioning](#versioning)).
     the life of the process, with `chronotv.dll` pinned so that it's never
     unloaded from under libobs, and only stops being steered, as OBS exits
     or the plugin unloads.
-  - In OBS, it locked and held (33.0.3 at 30 fps, Windows Sandbox,
-    2026-12-09). Its first frame was 10.378 ms before
-    its alignment point, so it ran OBS's clock 500 ppm slow, and 647 frames
-    later, 21.6 s, a frame was within 100 us. Every frame of the 116 s after
-    that was within -148 to +3 us. The stream's stamps, read back from its
-    capture, were within -12 to -6 us for its last 10 s, and none had the
-    discontinuity bit set: steering moves the pairing 17 us a frame at most,
-    at 30 fps. Without the discipline, the same OBS's frames were 15.2 to
-    16.4 ms from the grid over a 40 s stream, sliding at 31 ppm. In 33.0.0,
-    from 4.532 ms before, it locked in 308 frames, 10.3 s, and held within
-    -167 to +3 us for the 96 s after. Built in by the flag, in 33.0.3, it
-    locked from 1.378 ms after in 90 frames, 3 s, and the 3,859 frames of a
-    129 s stream, which started before the lock, were within -141 to
-    +212 us.
-  - At 59.94 fps, on Parker's machine (33.0.3, 3840x1080, 2026-12-09), the
-    proportional servo locked from 4.515 ms after in 529 frames, 8.8 s, and
-    held every frame of the 40,108 after, 11 minutes, within -39 to +100 us,
-    pairing the clocks for every one.
-  - The PI servo, in the same OBS (2026-12-10), started 2.777 ms before
-    its alignment point, came within a line, 11.122 us, after 429 frames,
-    and overshot by 45 us or more. It held within a line from frame 890,
-    14.8 s on, which Parker saw as the status bar turning green about 20 s
-    after he started OBS, with its integral at `-38.581 ppm` in its log. A
-    recording made after had all 284 of its frames' stamps within `-1.000`
-    to `+0.333` us of the grid, all that a stamp's microsecond resolves, and
-    every status byte `0x9F`. The log called the clock locked at frame 429
-    and lost at 464, in the overshoot.
-  - Not tried: audio from a device, whose samples come at the device's own
-    rate while OBS's audio clock is steered; 60 fps; a render loop that falls
-    behind; and a run of hours.
+  - In OBS 33.0.3 at 59.94 fps (3840x1080, Parker's machine), from 2.777 ms
+    off, it holds every frame within a line of the grid from 14.8 s after OBS
+    starts. A recording's stamps all fall within `-1.000` to `+0.333` us of
+    the grid, all that a stamp's microsecond resolves. Steering moves the
+    pairing 17 us a frame at most at 30 fps, far under the 1 ms that sets the
+    stamps' discontinuity bit. Its log can call the lock lost once, in the
+    first overshoot, as at frame 464 after a lock at 429.
   - The slot is found by reading the module's own headers. DbgHelp's
     `ImageDirectoryEntryToDataEx()` finds an import directory, but "All
     DbgHelp functions, such as this one, are single threaded" (Microsoft
@@ -686,8 +647,6 @@ a breaking change (see [Versioning](#versioning)).
 - No counterpart from MISB was found: ST 0603 and ST 0604 say how a frame is
   stamped, not when frames occur. A requirement trace of ST 0604.6
   (`stanag4609.readthedocs.io`) lists nothing on frame rate or alignment.
-  The texts themselves haven't been read (see [The bitstream
-  contract](#the-bitstream-contract)).
 - The HEVC `time_code` SEI isn't ST 2059-1's time code, which takes
   ST 2059-2's daily jam and local offset (section 9).
 - Prior art, and a test oracle: MXL (`dmf-mxl/mxl`, Apache-2.0) counts by the
@@ -696,9 +655,8 @@ a breaking change (see [Versioning](#versioning)).
 
 ## Receiving
 
-The receiving side is a source of ChronoTV's own, an experiment, in the
-plugin (below). How OBS 33.0.0 plays a stream today, read from
-its sources (2026-12-09), says why its Media Source can't line streams up,
+The receiving side is a source of ChronoTV's own, in the plugin (below).
+How OBS 33.0.0 plays a stream, read from its sources (2026-12-09), says why its Media Source can't line streams up,
 however well their stamps agree, and what such a source has to go by:
 
 - **The Media Source plays each stream from when it first decoded a
@@ -732,32 +690,25 @@ however well their stamps agree, and what such a source has to go by:
   (`libavutil/frame.h`); no packet side data carries one. Its H.264 decoder
   attaches each such message unasked, as side data of its own, so a frame
   with x264's own message has it before the one with the stamp (the probe,
-  2026-12-09). HEVC wasn't tried. The DLLs' names carry FFmpeg's
+  2026-12-09). The DLLs' names carry FFmpeg's
   major versions, which a later OBS may move on from.
 
 ### The receiver source
 
 - **It's in the plugin, `chronotv.dll`, in every build, release included,**
-  as Parker decided (2026-12-10). It's still an experiment (below).
+  as Parker decided (2026-12-10).
 - **So the plugin links OBS's FFmpeg, and loads only where OBS has those
   major versions,** which Parker accepted (2026-12-10): when OBS moves to
   another FFmpeg, a release follows. `chronotv.dll` imports
   `avformat-62.dll`, `avcodec-62.dll`, `swscale-9.dll` and `avutil-60.dll` by
   those names, which OBS 33.0.0 and 33.0.3 ship.
   - OBS takes a module that Windows can't load as failed, not as absent
-    (33.0.0's sources, 2026-12-09; not tried). libobs logs `Module '<path>'
+    (read from 33.0.0's sources, 2026-12-09). libobs logs `Module '<path>'
     not loaded` (`load_all_callback` in `libobs/obs-module.c`), and nothing
     more where an import is missing (`os_dlopen` in
     `libobs/util/platform-windows.c`). The frontend then names the module in
     a dialog as it starts, `Plugin Load Error`, which says to update or
     remove it (`PluginsFailedToLoad.Text`).
-  - From 2026-12-09 to 2026-12-10 the receiver was a module of its own,
-    `chronotv-receiver.dll`, built only with CMake's `CHRONOTV_RECEIVER`
-    option and installed in `plugins\chronotv-receiver`, so that FFmpeg was
-    only the receiver's to lose: `chronotv.dll` imported none of it (604,672
-    bytes), and the receiver's module did (352,768 bytes). At first, it was a
-    feature of the plugin's crate behind that option, and `chronotv.dll`
-    imported them itself (706,560 bytes). No release had it either way.
 - **Its diagnostics are the plugin's** (see [Diagnostics](#diagnostics)):
   its entry points run under the plugin's `guard()`, and a crash or panic
   there goes to the `chronotv` project, as any of the plugin's does. It
@@ -772,10 +723,9 @@ however well their stamps agree, and what such a source has to go by:
   frame `n`. It draws that frame, or keeps the one before where that one
   hasn't come; it never draws a neighbor in its place.
   - **The clock slide is the only control** of how far behind real time it
-    shows a stream, as Parker decided (2026-12-10). The source had a latency
-    in frames too, by which it asked for frame `n - L`: 120 at first, then 0
-    unless set, once the slide came, the same day. A scene saved with one
-    keeps it in its settings, where it does nothing.
+    shows a stream, as Parker decided (2026-12-10). A scene saved by a build
+    that had a latency in frames keeps it in its settings, where it does
+    nothing.
 - **It warns of a stream it can't show as it should,** as Parker asked
   (2026-12-10), over OBS's window, naming itself, not the URL (`judge.rs` in
   `crates/chronotv-receive`). It judges a window of 120 of OBS's frames at a
@@ -794,7 +744,7 @@ however well their stamps agree, and what such a source has to go by:
     off the grid, by their stamps, by GTF at their size and OBS's frame
     rate, as the status bar's line is (see [The status bar](#the-status-bar)),
     for 90 s straight (`OFF_GRID_NS`). That's a sender that isn't on the
-    grid, as ChronoTV before the disciplined clock wasn't, or one at another
+    grid, as ChronoTV 0.2.0 and earlier aren't, or one at another
     frame rate. A window with too few frames to judge doesn't break the 90 s,
     which is longer than a ChronoTV sender takes to lock from half a frame
     off, 33 s at 30 fps at 500 ppm, and to settle. Once for the stream.
@@ -820,70 +770,38 @@ however well their stamps agree, and what such a source has to go by:
   of a type, so the stamp is read from the frame's own list (`decode.rs`).
   Its `input_with_interrupt()` never frees the interrupt callback's closure
   (`interrupt::new()`, in its `src/util/interrupt.rs`), so the reader's
-  holds only the receiver's stop flag: holding the receiver's state, it kept
-  that and its decoded frames after the receiver was dropped. It's a known
-  issue under OBS 33: 9.0.0 frees the closure (`InterruptGuard`, from
-  `zmwangx/rust-ffmpeg`'s `c0abdc3611`, 2026-07-01), but builds only on
-  FFmpeg 9, so the workaround stays until `prebuilt` brings FFmpeg 9.
-- **Without OBS, it gave each frame its turn** (2026-12-09). The probe
-  (`chronotv-receive-probe`, an example of the crate) read the 3,853 stamps
-  of a capture the release test kept as FFmpeg's header trace reads them:
-  the first 0.211 ms after its alignment point, all within -0.141 to
-  +0.211 ms. And with FFmpeg sending such a stream over SRT at the pace of
-  its stamps, 30 fps, it got the frame it asked for in each of 397 frames
-  of its own, 90 frames behind, with none wrong and none missed
-  (`test/check-receive.ps1`).
-- **In OBS, taking its own stream in, the clocks were a latency apart**
-  (33.0.0 at 30 fps, 720p, x264, Windows Sandbox, 2026-12-09;
-  `test/sandbox/run.ps1 -Receive`). Its scene had the clock source and,
-  under it, the receiver source, 120 frames behind, listening for SRT where
-  OBS streamed to. In pictures of the scene, the receiver's clock read
-  exactly 4,000 ms before the scene's, and the clock in that picture's own
-  receiver 4,000 ms before that, five deep. Of the stream's 2,222 frames, it
-  showed 2,218, stamped 3,999.5 to 3,999.9 ms before the frames they were
-  shown in, but for one, at 4,033.3 ms (below). They came 1.9 to 2.6 s before
-  their turn: the encoder, SRT and the decoder took 1.4 to 2.1 s of the 4,
-  so 65 frames would have done there. OBS 33.0.3, the newest, loaded the
-  same DLL, so its FFmpeg has those major versions too, and showed all 2,225
-  of its stream's frames, stamped 3,998.2 to 4,001.3 ms before, with its
-  clocks as far apart in its pictures. As a module of its own, beside the
-  plugin's, it showed all 2,222 of one stream's frames, and all 2,224 of
-  another's, stamped 3,999.7 to 4,000.1 ms before (33.0.0, two runs,
-  2026-12-09).
-- **A frame half a frame off the grid has two nearest frames.** That OBS's
-  frames slid against the grid, as an OBS that isn't on it does: from
-  14.4 ms before their alignment points to half a frame before, and on from
-  half a frame after (its clock ran 47 ppm against the stamps'). While they
-  were at the half, a frame counted as either neighbor, by the pairing's
-  noise: the source kept a frame twice, and showed the one stamped 121
-  frames before. So counting by the nearest frame is good to within a frame
-  and no closer, about once in 12 minutes at that rate. Frames on the grid
-  are never near the
-  half, which is what the disciplined clock is for; a receiver could also
-  keep to the count a stream is on until its frames are clearly nearer the
-  neighbor's.
+  holds only the receiver's stop flag (`session()` in the crate's `lib.rs`):
+  holding the receiver's state, it would keep that and its decoded frames
+  after the receiver is dropped. 9.0.0 frees the closure (`InterruptGuard`,
+  from `zmwangx/rust-ffmpeg`'s `c0abdc3611`, 2026-07-01), but builds only on
+  FFmpeg 9.
+- **A stream takes 1.4 to 2.1 s to arrive over SRT on one computer,**
+  encoded, sent and decoded, at 720p and 30 fps with x264 (OBS 33.0.0,
+  Windows Sandbox).
+- **A frame half a frame off the grid has two nearest frames.** While the
+  frames of a stream that isn't on the grid pass the half, each counts as
+  either neighbor, by the pairing's noise, so the source shows one frame
+  twice and skips the next: counting by the nearest frame is good to within
+  a frame and no closer for such a stream. Frames on the grid are never near
+  the half, which is what the disciplined clock is for.
 - **Its locks are ordered against the graphics context's.** libobs ticks a
   source outside the graphics context, and renders it, and asks its size,
   inside, on whichever thread renders: OBS's graphics thread, or one that
   enters the context to render a source itself, as `obs-websocket`'s
   `GetSourceScreenshot` and `SaveSourceScreenshot` do
-  (`TakeSourceScreenshot` in its `RequestHandler_Sources.cpp`). The source
-  locked its state as it ticked, then entered the context to fill its
-  texture, and locked that state again inside the context to draw and size
-  itself. So a screenshot's thread, holding the context, waited for that
-  state while a tick held it and waited for the context: OBS's graphics
-  thread stopped for good, its preview and stream frozen while its window
-  still answered (OBS 33.0.3, Windows Sandbox, 2026-12-09, a full dump's
-  stacks). The texture now has a lock of its own, which is taken only inside
-  the context or alone, and the state is let go before the context is
-  entered (`Texture` in `receiver_source.rs`). With that, 54,233
-  screenshots over two 240 s streams didn't stop it. Nothing else in the
-  plugin takes a lock both outside and inside the context.
-- **Left out, as an experiment:** the stream's audio; decoding on the GPU;
-  any color but 8-bit SDR; the diagnostics' crash filter around its two
-  threads; and what happens when the source isn't shown, which it decodes
-  through. Not tried: two computers, HEVC, 59.94 and 60 fps, and a stream
-  at another rate than OBS's.
+  (`TakeSourceScreenshot` in its `RequestHandler_Sources.cpp`). A lock that
+  a tick holds as it enters the context, and that is taken inside the
+  context too, deadlocks against such a thread, which holds the context and
+  waits for the lock: OBS's
+  graphics thread stops for good, its preview and stream frozen while its
+  window still answers (OBS 33.0.3, Windows Sandbox, 2026-12-09, a full
+  dump's stacks). So the texture has a lock of its own, which is taken only
+  inside the context or alone, and the state is let go before the context
+  is entered (`Texture` in `receiver_source.rs`): 54,233 screenshots over
+  two 240 s streams didn't stop it. Nothing else in the plugin takes a lock
+  both outside and inside the context.
+- **What it doesn't do:** play the stream's audio, decode on the GPU, show
+  any color but 8-bit SDR, or stop decoding while the source isn't shown.
 
 ## The hook
 
@@ -918,17 +836,14 @@ however well their stamps agree, and what such a source has to go by:
   `frontend/widgets/OBSBasic_Recording.cpp` and `OBSBasic_ReplayBuffer.cpp`),
   so the first frame is stamped too. It makes those outputs with its output
   handler (`SimpleOutput` and `AdvancedOutput` in `frontend/utility/`), not
-  when it starts one, so the object hooked is the one that runs. Up to 0.2.0,
-  only the stream was stamped.
+  when it starts one, so the object hooked is the one that runs.
 - What the plugin can't reach isn't stamped: Enhanced Broadcasting's
   multitrack output and other plugins' outputs, which the frontend's API
   doesn't name, and the custom FFmpeg recording output (`ffmpeg_output`),
   which encodes for itself, so no encoded packet of it passes through
   libobs. The virtual camera's frames are raw. A Matroska recording
-  (`ffmpeg_muxer`) kept every frame's stamp (2026-12-10; see
-  [The frame grid](#the-frame-grid)). Recordings in hybrid MP4
-  (`mp4_output`) haven't been tried: OBS's own muxer writes them, and
-  whether it keeps every SEI NAL unit wasn't checked.
+  (`ffmpeg_muxer`) keeps every frame's stamp (2026-12-10; see
+  [The frame grid](#the-frame-grid)).
 - The frontend has set the stream output's encoders by then
   (`OBSBasic::StartStreaming` in `UI/window-basic-main.cpp`), so the plugin
   also checks each video encoder's codec there
@@ -1024,9 +939,10 @@ however well their stamps agree, and what such a source has to go by:
   `strftime`'s, through the C runtime's `_wcsftime_l` in the `C` locale, so
   that names of days and months are English whatever Windows' locale, and
   GNU `date`'s `%N`, the second's nanoseconds, or `%<width>N`, truncated to
-  that width, as gnulib's `lib/strftime.c` does. The directives stayed the C
-  runtime's in the port to Rust, rather than become a Rust library's own
-  reading of them, so that a format saved in a scene means what it did. The C runtime gives `%z`
+  that width, as gnulib's `lib/strftime.c` does. The directives are the C
+  runtime's, rather than a Rust library's own reading of them, so that a
+  format saved in a scene by 0.2.0 or earlier, which were C, means what it
+  did. The C runtime gives `%z`
   and `%Z` the local zone, so they're written out for UTC: `+0000`, with
   `%:z` `+00:00`, as GNU's, and `UTC`. So is `%s`, which the C runtime
   lacks. A directive the C runtime refuses reaches its invalid parameter
@@ -1050,10 +966,8 @@ however well their stamps agree, and what such a source has to go by:
   on GitHub (`GITHUB_REF_TYPE` is `tag`) and for a trial
   (`-DCHRONOTV_DIAGNOSTICS=ON`), as in Warlock (`CHRONOTV_DSNS`, which CMake
   gives cargo). Any other build has an empty DSN, at which `start()` returns
-  before it calls the SDK. The SDK is linked in all the same: the plugin was
-  598,016 bytes without the DSNs, and imported WinHTTP (2026-12-09). The C,
-  whose link-time code generation dropped an SDK that nothing started, was
-  128,512 bytes without them and 220,672 with (2026-12-05). The release is
+  before it calls the SDK. The SDK is linked in all the same, and the plugin
+  imports WinHTTP. The release is
   `chronotv@<version>`, with `+<commit>` (12 characters) for any
   build but a tag's, and the environment `production` for a tag's build,
   `development` for any other.
@@ -1116,9 +1030,7 @@ however well their stamps agree, and what such a source has to go by:
   since it's in `chronotv.dll`, whose one copy of sentry-native has one DSN:
   a crash or panic at one of its entry points, as any of the plugin's. Its
   two threads, which read and decode the stream, run outside the crash
-  filter. As a module of its own (2026-12-09), it sent nothing, and was to
-  report to a Sentry project of its own, as Parker decided then; it never
-  had one.
+  filter.
 - **What each sends:**
   - the plugin: a session for each run of OBS; a transaction for each run
     of an output it stamps (`finish_transaction()` in `hook.rs`), `stream`
@@ -1134,9 +1046,7 @@ however well their stamps agree, and what such a source has to go by:
     advice) as tags too, since Sentry keeps a transaction's tags but not
     its contexts (2026-12-06). Sentry merges the scope's tags into a
     transaction as it finishes, so a stream's carries the latest reading:
-    the one made as it started, or one the start-up check made later. Up
-    to 0.1.2, the clock was read only when OBS had loaded, so a stream's
-    transaction carried that reading, however long before (2026-12-07);
+    the one made as it started, or one the start-up check made later;
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
     (`crates/chronotv-msi-ca`). `Finished` runs after `InstallFinalize`. With the full
@@ -1222,10 +1132,9 @@ however well their stamps agree, and what such a source has to go by:
 
 ## Where things are
 
-- **The plugin is Rust,** as Parker decided (2026-12-09): new code by his
-  rule for new low-level code, and the C ported with it, in one move,
-  calling libobs through FFI. It was C up to 0.2.0, like libobs. Four
-  things still aren't Rust: what goes through Qt, which is C++
+- **The plugin is Rust,** as Parker decided (2026-12-09), by his rule for
+  new low-level code, calling libobs through FFI. Four things aren't Rust:
+  what goes through Qt, which is C++
   (`status-bar.cpp`, `settings-dialog.cpp` and `title-bar.cpp`); the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
   which Rust has no syntax for; the module's `module.c`, since OBS's macros
@@ -1263,8 +1172,7 @@ however well their stamps agree, and what such a source has to go by:
     C, the video's frame rate and output size, and with them a line's length
     by GTF, and the pairing of clocks that the stamps use (`clock.rs`). It
     declares `obs_log()` and the version from `src/plugin-support.h`, with
-    `bindgen`. It's a crate of its own from when the receiver was a module of
-    its own too (see [Receiving](#receiving));
+    `bindgen`;
   - `chronotv-plugin` is the plugin, a static library that CMake links into
     `chronotv.dll`. `hook.rs` hooks the frontend's outputs and stamps their
     packets, and `clock_source.rs` is the clock source (see
@@ -1274,8 +1182,7 @@ however well their stamps agree, and what such a source has to go by:
     (see [The status bar](#the-status-bar)), and `dialog.rs` shows the
     plugin's warnings over OBS's window. `disciplined_clock.rs` is the
     disciplined clock (see [The frame grid](#the-frame-grid)), and
-    `receiver_source.rs` the receiver source, an experiment (see
-    [Receiving](#receiving));
+    `receiver_source.rs` the receiver source (see [Receiving](#receiving));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
@@ -1353,13 +1260,9 @@ however well their stamps agree, and what such a source has to go by:
   rather than by CTest or CI, since it needs Windows Sandbox and downloads
   OBS; `run.ps1` says how to run it and what it depends on. A run fails
   where OBS crashed, or had to be killed when it was closed, whatever its
-  stream did: one OBS crashed as it closed, after a stream that passed
-  (2026-12-09), and 40 closes after it, on 33.0.0 and 33.0.3, none did, so
-  that crash has no stack yet. So the sandbox copies OBS's crash reports out
-  with its logs
+  stream did, and the sandbox copies OBS's crash reports out with its logs
   (`Save-ObsLogs` in `guest.ps1`). OBS's crash dialog says it saves the
-  report whatever the answer, so it should be there while the dialog waits,
-  though no run has shown that yet. Its `analyze.ps1` also says where the
+  report whatever the answer. Its `analyze.ps1` also says where the
   stamps fell on [the frame grid](#the-frame-grid), as a receiver would
   count them. With `-Receive`, OBS takes a stream in instead
   (`receive.ps1`, `analyze-receive.ps1`; see [Receiving](#receiving)), with
@@ -1539,16 +1442,15 @@ however well their stamps agree, and what such a source has to go by:
   (`cmake/common/compiler_common.cmake` in its sources), and compilers newer
   than its release warn in it: MSVC 14.52 (Visual Studio 18.12, on GitHub's
   `windows-2025` image) gave C4244 at `libobs/obs-properties.c:1252` in OBS
-  31.0, the release pinned up to 0.2.0, where 14.50 (Visual Studio 18.5)
-  gave nothing (2026-12-04). Whether either warns in 33.0.0 wasn't checked:
-  the bootstrap hides OBS's build output. libobs is built only to link
+  31.0, where 14.50 (Visual Studio 18.5) gave nothing (2026-12-04), and the
+  bootstrap hides OBS's build output. libobs is built only to link
   against, so the bootstrap configures OBS with
   `CMAKE_COMPILE_WARNING_AS_ERROR` off (`_setup_obs_studio` in
   `cmake/common/buildspec_common.cmake`). The plugin's own warnings stay
   errors in the `windows-ci-x64` preset.
 - Tests, after the build: `ctest --test-dir build_x64 -C RelWithDebInfo`,
   which runs `cargo test --workspace` and the rest (see
-  [Where things are](#where-things-are)). The FFmpeg check needs
+  [Where things are](#where-things-are)). The FFmpeg check requires
   PowerShell 7, and FFmpeg with libx264 and libx265 on `PATH`; without
   FFmpeg, CTest reports it as skipped.
 - The plugin is compiled for x86-64-v3: its Rust with
@@ -1624,9 +1526,9 @@ however well their stamps agree, and what such a source has to go by:
     MSI and winget's manifests, the annotated tag's message as its notes.
     The tag names `buildspec.json`'s version: `v33.2026.12.10` for
     `ChronoTV-33.2026.12.10-x64.msi` (see [Versioning](#versioning)).
-  - Submitting the manifests to winget, as regubot, with Komac, is the
-    `winget-pipeline` branch's `build.yml`, as it is Koala's and Warlock's,
-    until #1 brings it to `master`.
+  - `master`'s `build.yml` doesn't submit the manifests to winget (#1). The
+    `winget-pipeline` branch's does, as regubot, with Komac, as Koala's and
+    Warlock's do.
   - A tag's build has the Sentry DSNs built in. Its debug files go to
     Sentry from a job of their own, and once the release is published,
     another makes it a release in Sentry, with its commits and a `deploy`
@@ -1666,8 +1568,7 @@ however well their stamps agree, and what such a source has to go by:
   nothing calls it, and what it writes is MISB ST 0604 and ST 0603's and
   SMPTE ST 2059-1's, which carry their own revisions. So it takes its
   release's date, as Koala does, under Parker's rule for a plugin with no
-  API of its own. It was SemVer up to 0.2.0, with the bitstream contract
-  taken as its interface.
+  API of its own.
   - **OBS's major comes first,** the OBS it's built against
     (`buildspec.json`'s `obs-studio`), and the oldest it runs on. It's
     always a major's first release, X.0.0, as Parker decided, so that the

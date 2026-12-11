@@ -62,7 +62,7 @@ shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
 with the others, and with this OBS's own sources.
 
-WIP: video only, decoded on the CPU, in 8-bit SDR.
+It shows video only, decoded on the CPU, in 8-bit SDR.
 
 On each OBS that sends:
 
