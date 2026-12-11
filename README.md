@@ -90,10 +90,10 @@ are the Media Source's, and so are its controls and hotkeys: Restart
 connects again, Stop lets the stream go, and Pause freezes the picture
 until Play, which shows the live frame again. Tools > Convert Media Sources
 to ChronoTV Receivers puts one in the place of each Media Source you tick,
-with its settings, scenes and video filters. For an A/B test, `Receiving bypass` has it show the
-stream as OBS's Media Source would, from when its first frame arrives, while
-the status bar shows `RECEIVING BYPASS` in purple; it changes nothing that
-this OBS publishes.
+with its settings, scenes and video filters. For an A/B test, `Receiving
+bypass` has it show the stream as OBS's Media Source would, from when its
+first frame arrives, while the status bar shows `RECEIVING BYPASS` in purple;
+it changes nothing that this OBS publishes.
 
 On each OBS that sends:
 
@@ -122,6 +122,25 @@ where its frames aren't on the grid, as from an OBS with ChronoTV 0.2.0, which
 predates the genlock, or at another frame rate; and where hardware decoding is
 on, but no GPU on this computer can decode the stream. What the receiving OBS
 streams and records is stamped with its slid time.
+
+## Samples
+
+Three recordings of one A/B test, as the receiving OBS recorded them: two
+OBS machines with ChronoTV capture the same match of a game and stream it over
+SRT to a third, which shows them side by side, each with its ChronoTV Clock
+burned in, over its own clock. Only the source that takes the streams in
+changes. Each is 3840x1186 HEVC at 59.94 fps, without audio:
+
+- [OBS's Media Source](samples/stockObsSource.noAudio.mkv): the two streams'
+  clocks read 1.822 to 1.831 s apart.
+- [ChronoTV Receiver, with receiving bypass](samples/chronoRecieverBypass.noAudio.mkv):
+  77 to 86 ms apart.
+- [ChronoTV Receiver](samples/chronoRecieverSyncing.noAudio.mkv): 1 to 8 ms
+  apart, and one frame from the receiving OBS's own clock.
+
+The figures are the clocks as they read at a few moments in each recording.
+The files are in Git LFS: GitHub offers each to download, and plays none in
+the browser.
 
 ## Privacy
 

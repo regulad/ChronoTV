@@ -4,3 +4,6 @@
 # The build system comes from obsproject/obs-plugintemplate (at 3e7d7ac); it
 # isn't this project's code, and Linguist has no rule that knows that.
 cmake/** linguist-vendored
+
+# The README's sample recordings, in Git LFS: tens of megabytes each.
+samples/** filter=lfs diff=lfs merge=lfs -text

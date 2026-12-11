@@ -1515,6 +1515,15 @@ however well their stamps agree, and what such a source has to go by:
   takes, committed at its root as Parker asked (2026-12-08): the README
   shows `obs-clock.png`, and pages elsewhere, such as the dl30rock post on
   regulad.net, use the rest. A change to what they show takes them again.
+- `samples/` holds the README's sample recordings of an A/B test of the
+  receiver, which Parker recorded, in Git LFS (`.gitattributes`): his MKVs
+  with their AAC tracks dropped, the video copied as it was, so every frame
+  keeps its stamp (`*.noAudio.mkv`). The README links them: GitHub plays a
+  video inline only as an attachment uploaded through its editor, in MP4,
+  MOV or WebM, not one from the repository, and these are HEVC in
+  Matroska. Git LFS's own hooks aren't installed beside pre-commit's,
+  which hold `pre-push`, so an LFS file is pushed with `git lfs push origin
+  <branch>` before `git push`. CI's checkout fetches no LFS files.
 - `cmake/`, `CMakeLists.txt`, `CMakePresets.json`, `.clang-format`,
   `.gersemirc` and `src/`'s `plugin-support.c.in` and `plugin-support.h`
   come from `obsproject/obs-plugintemplate` at `3e7d7ac`. Changes from it:
