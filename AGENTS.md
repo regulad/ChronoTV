@@ -1417,9 +1417,12 @@ however well their stamps agree, and what such a source has to go by:
     where the template puts it in `bin/64bit` under it (see
     [Scope](#scope)). That's for `cmake --install`: the MSI takes its files
     from the build's folder;
-  - `cmake/windows/resources/resource.rc.in` puts the version's fourth
-    number in the DLL's version resource, where the template puts 0, since
-    ChronoTV's version has four (see [Versioning](#versioning));
+  - `cmake/windows/resources/resource.rc.in` puts a fourth number in the
+    DLL's version resource, where the template puts 0, and the version as
+    it's written in its text, where the template puts the numbers (see
+    [Versioning](#versioning));
+  - `src/plugin-support.c.in` gives the plugin the version as it's written,
+    `PLUGIN_VERSION`, where the template gives it `project()`'s numbers;
   - its CI (`.github/`) and format scripts (`build-aux/`) weren't taken:
     this project's own workflows and pre-commit replace them (see
     [Pipeline](#pipeline)).
@@ -1635,19 +1638,33 @@ however well their stamps agree, and what such a source has to go by:
   - **A change to what the plugin writes** that a reader built for the old
     stamps would misread is called out in the release's notes, since no
     number says so.
-  - **One release a day:** all four of the DLL's version fields hold the
-    version (`cmake/windows/resources/resource.rc.in`), and Windows
-    Installer leaves a DLL of an equal version in place, so a second release
-    on a day has no number. Parker's rule asks him first.
-- **The same string everywhere:** the tag, `v33.2026.12.10`; the package,
-  `ChronoTV-33.2026.12.10-x64.msi`; winget's version; Sentry's release,
-  `chronotv@33.2026.12.10`; OBS's log; and OBS's title bar.
+  - **A later release of the same day takes `_1`, then `_2`,** as
+    `33.2026.12.10_1`, by Parker's rule for date versions, as he decided.
+    It goes up to `_9`, all the package's `ProductVersion` has room for
+    (below).
+- **The same string everywhere:** the tag, `v33.2026.12.10_1`; the package,
+  `ChronoTV-33.2026.12.10_1-x64.msi`; Sentry's release,
+  `chronotv@33.2026.12.10_1`; OBS's log; OBS's title bar; and the DLL's
+  version resource, as its `FileVersion` and `ProductVersion` text. Three
+  places can't take it as it's written:
+  - The DLL's version resource holds four numbers too, which Windows
+    Installer compares to decide whether to replace an installed DLL. It
+    leaves one of an equal version in place. So they rise with every
+    release: OBS's major, the year, the month times 100 plus the day, and
+    the later release's number, as `33.2026.1210.1` (`CMakeLists.txt`,
+    before `project()`, which takes only numbers). The first date's,
+    `33.2026.12.10`, is below them all.
   - Windows Installer can't hold a year in its version, so the package's
-    `ProductVersion` is `33.26.1210` (`date_product_version` in `fe-msi-kit`:
-    the major, the year less 2000, and the month times 100 plus the day),
-    which Settings' installed apps show. It's above 0.2.0's, so an upgrade
-    from 0.2.0 replaces it. The version itself is the package's
-    `ChronoTVVersion` property, which winget's manifests carry.
+    `ProductVersion` is `33.26.12101` (`date_product_version` in
+    `fe-msi-kit`): the major, the year less 2000, and the month times 100
+    plus the day, times 10, plus the later release's number. Settings'
+    installed apps show it. The first date's recorded `33.26.1210`, below
+    them all, and 0.2.0's is below that. The version itself is the
+    package's `ChronoTVVersion` property, which the installer reads from
+    the DLL's `ProductVersion` text.
+  - winget ranks `10_1` below `10`, as it ranks a pre-release, so its
+    manifests carry `33.2026.12.10.1` (`date_package_version` in
+    `fe-msi-kit`), as Koala's manifests do.
 - **OBS's title bar shows it after OBS's own,** as Parker asked
   (2026-12-10): `OBS 33.0.3 - ChronoTV 33.2026.12.10 - Profile: ... -
   Scenes: ...` (`src/title-bar.cpp`). OBS's frontend API has nothing for the

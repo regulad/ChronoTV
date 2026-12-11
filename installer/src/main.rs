@@ -13,12 +13,14 @@
 //!
 //! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
 //! `target/msi/ChronoTV-<version>-x64.msi`, the version the
-//! plugin's own (`buildspec.json`, which CMake writes into the DLL): OBS's
-//! major and the release's date, as `33.2026.12.10` (AGENTS.md,
+//! plugin's own (`buildspec.json`, which CMake writes into the DLL's version
+//! resource as text): OBS's major and the release's date, as `33.2026.12.10`,
+//! with `_1` and so on for a later release of the day (AGENTS.md,
 //! "Versioning"). Windows Installer can't hold a year in its version, so the
 //! package's ProductVersion is fe-msi-kit's `date_product_version` of it,
-//! `33.26.1210`, which Settings' installed apps show. The version itself is
-//! the package's [`VERSION_PROPERTY`], which winget's manifests carry. It
+//! `33.26.12101` for `33.2026.12.10_1`, which Settings' installed apps show.
+//! The version itself is the package's [`VERSION_PROPERTY`], which winget's
+//! manifests carry, with `.1` for `_1` (`date_package_version`). It
 //! installs, for every user of the computer, into
 //! `C:\ProgramData\obs-studio\plugins\chronotv`, where OBS loads
 //! plugins from for all its users, in the layout OBS 33.0 reads there first
@@ -83,8 +85,8 @@ use fe_msi_kit::winget::{self, Dependency, Manifest};
 use fe_msi_kit::{
     CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT,
     LOCATOR_DIRECTORY, Payload, Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES,
-    UPGRADE_ONLY_DETECT, VcRuntime, date_product_version, file_table, file_version, media_table, n, new_guid,
-    package_properties, runtime_min, s, schema, sequence, with_sizes,
+    UPGRADE_ONLY_DETECT, VcRuntime, date_product_version, file_table, media_table, n, new_guid, package_properties,
+    runtime_min, s, schema, sequence, version_string, with_sizes,
 };
 
 // GUIDs that never change, each generated with PowerShell 7.6.10's
@@ -529,11 +531,14 @@ fn tables(
     all
 }
 
-/// The version of the plugin DLL at `plugin`, from its version resource,
-/// which CMake writes from `buildspec.json`, and the ProductVersion it maps
-/// to: `33.2026.12.10` and `33.26.1210`.
+/// The version of the plugin DLL at `plugin`, from its version resource's
+/// `ProductVersion` text, which CMake writes from `buildspec.json`, and the
+/// ProductVersion it maps to: `33.2026.12.10_1` and `33.26.12101`. The text,
+/// since the resource's numbers, `33.2026.1210.1`, aren't the version as
+/// written (`CMakeLists.txt`).
 fn versions_of(plugin: &Path) -> Result<(String, String)> {
-    let (version, _) = file_version(plugin).ok_or_else(|| format!("{}: no version resource", plugin.display()))?;
+    let version = version_string(plugin, "ProductVersion")
+        .ok_or_else(|| format!("{}: no ProductVersion in its version resource", plugin.display()))?;
     let product_version = date_product_version(&version)?;
     Ok((version, product_version))
 }
@@ -607,9 +612,11 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
 fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     let p = package_properties(msi)?;
     let get = |k: &str| p.get(k).map(String::as_str).ok_or_else(|| format!("{}: no {k} property", msi.display()));
-    // ChronoTV's version, which winget carries as its own; winget knows the
-    // installed product by its ProductVersion.
+    // ChronoTV's version, which winget carries as its own, with `.1` for `_1`
+    // (`date_package_version`); winget knows the installed product by its
+    // ProductVersion.
     let version = get(VERSION_PROPERTY)?;
+    let package_version = winget::date_package_version(version);
     let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: get(RUNTIME_MIN_PROPERTY)?.to_string() };
     let dependencies = [runtime.dependency(), Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
     let manifest = Manifest {
@@ -623,7 +630,7 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
         privacy_url: Some(format!("{REPOSITORY}/blob/v{version}/PRIVACY.md")),
         dependencies_note: Some("OBS Studio, which loads the plugin, and the Visual C++ runtime it links to."),
         dependencies: &dependencies,
-        package_version: Some(version),
+        package_version: Some(&package_version),
     };
     let manifests = winget::manifests(&manifest, msi, &p, url)?;
     let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(version));
@@ -674,7 +681,7 @@ mod tests {
     use super::*;
 
     fn all() -> Vec<Table> {
-        let versions = ("33.2026.12.10", "33.26.1210");
+        let versions = ("33.2026.12.10_1", "33.26.12101");
         tables(versions, "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
     }
 
@@ -686,10 +693,10 @@ mod tests {
         let all = all();
         let property = rows(&all, "Property");
         let value = |k: &str| property.iter().find(|r| r[0] == s(k)).and_then(|r| r[1].clone());
-        assert_eq!(value(VERSION_PROPERTY).as_deref(), Some("33.2026.12.10"));
-        assert_eq!(value("ProductVersion").as_deref(), Some("33.26.1210"));
+        assert_eq!(value(VERSION_PROPERTY).as_deref(), Some("33.2026.12.10_1"));
+        assert_eq!(value("ProductVersion").as_deref(), Some("33.26.12101"));
         let upgrade = rows(&all, "Upgrade");
-        assert!(upgrade.iter().all(|r| r[1] == s("33.26.1210") || r[2] == s("33.26.1210")));
+        assert!(upgrade.iter().all(|r| r[1] == s("33.26.12101") || r[2] == s("33.26.12101")));
         // The plugin's version is buildspec.json's own, at the top level, two
         // spaces in; OBS's is the first under its dependencies.
         let spec = std::fs::read_to_string(root().join("buildspec.json")).unwrap().replace("\r\n", "\n");
@@ -698,8 +705,10 @@ mod tests {
         let obs_major = obs.and_then(|rest| rest.split('.').next()).unwrap();
         assert!(version.starts_with(&format!("{obs_major}.")), "{version} isn't after OBS {obs_major}'s major");
         assert!(date_product_version(version).is_ok(), "{version}");
+        // Above the first date's, 33.2026.12.10, which recorded 33.26.1210
+        // before fe-msi-kit 0.4.0, and so above 0.2.0's.
         let as_numbers = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap()).collect::<Vec<_>>();
-        assert!(as_numbers(&date_product_version(version).unwrap()) > as_numbers("0.2.0"));
+        assert!(as_numbers(&date_product_version(version).unwrap()) > as_numbers("33.26.1210"));
     }
 
     fn rows<'a>(all: &'a [Table], name: &str) -> &'a [Vec<fe_msi_kit::Cell>] {

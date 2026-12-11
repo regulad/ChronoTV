@@ -67,7 +67,8 @@ clock.
 ## Versions
 
 A version is the OBS major version it's built for, then its release date:
-33.2026.12.10 runs on OBS 33.0 and later, and came out on 2026-12-10.
+33.2026.12.10 runs on OBS 33.0 and later, and came out on 2026-12-10. A
+later release on the same day adds `_1`, then `_2`: 33.2026.12.10_1.
 Earlier releases were numbered 0.1.0 to 0.2.0, and through 0.1.3 the
 plugin was called OpenClockInject. Installing a newer release replaces any
 of them.

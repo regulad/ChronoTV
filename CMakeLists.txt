@@ -2,7 +2,23 @@ cmake_minimum_required(VERSION 3.28...3.30)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
 
-project(${_name} VERSION ${_version})
+# ChronoTV's version, buildspec.json's (AGENTS.md, "Versioning"):
+# HOST.YYYY.M.D, or HOST.YYYY.M.D_N for a later release of the day, which
+# project() refuses. project() gets the four numbers of the DLL's version
+# resource, HOST.YYYY.MMDD.N, as 33.2026.1210.1 for 33.2026.12.10_1, which
+# rise with every release, so that Windows Installer replaces the DLL. The
+# version as it's written is PLUGIN_VERSION (bootstrap.cmake).
+if(NOT _version MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)\\.([0-9]+)(_([1-9]))?$")
+  message(FATAL_ERROR "buildspec.json's version, ${_version}, isn't HOST.YYYY.M.D or HOST.YYYY.M.D_N (N from 1 to 9)")
+endif()
+set(_version_numbers "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+set(_version_later "${CMAKE_MATCH_6}")
+math(EXPR _version_month_day "${CMAKE_MATCH_3} * 100 + ${CMAKE_MATCH_4}")
+if(NOT _version_later)
+  set(_version_later 0)
+endif()
+
+project(${_name} VERSION ${_version_numbers}.${_version_month_day}.${_version_later})
 
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 # For the plugin's labels in OBS's status bar and its settings dialog (src/).
@@ -110,9 +126,9 @@ else()
   set(_chronotv_tagged OFF)
 endif()
 if(_chronotv_tagged OR NOT _chronotv_commit)
-  set(_chronotv_release "chronotv@${PROJECT_VERSION}")
+  set(_chronotv_release "chronotv@${PLUGIN_VERSION}")
 else()
-  set(_chronotv_release "chronotv@${PROJECT_VERSION}+${_chronotv_commit}")
+  set(_chronotv_release "chronotv@${PLUGIN_VERSION}+${_chronotv_commit}")
 endif()
 if(_chronotv_tagged)
   set(_chronotv_environment production)
