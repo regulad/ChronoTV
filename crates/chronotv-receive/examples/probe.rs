@@ -4,14 +4,16 @@
 //!
 //! ```text
 //! chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN
-//! chronotv-receive-probe [--software] [--format NAME] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
+//! chronotv-receive-probe [--software] [--format NAME] [--bypass] live URL FPS_NUM FPS_DEN LATENCY_FRAMES SECONDS
 //! ```
 //!
 //! Each decodes on the GPU where it can, as the receiver source does by
 //! default, and says where it decoded; `--software` decodes in software.
 //! `live` reads the stream in FFmpeg's input format `NAME`, as `mpegts`, as
 //! the receiver source does by default, and tells the stream's format from
-//! its first bytes without one.
+//! its first bytes without one. `--bypass` shows the stream from when its
+//! first frame arrives, as the source's receiving bypass does, where
+//! `LATENCY_FRAMES` changes nothing.
 //!
 //! `list` decodes a whole file, or a stream until it ends, and says what
 //! stamps its frames carried and where they fall on the grid, as
@@ -33,7 +35,7 @@ use std::{env, thread};
 use chronotv_core::FrameRate;
 use chronotv_core::bitstream::Stamp;
 use chronotv_core::grid;
-use chronotv_receive::{Decoder, Layout, Receiver};
+use chronotv_receive::{Decoder, Layout, Options, Receiver};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::{Packet, media};
 
@@ -160,8 +162,8 @@ fn ptp_now_ns() -> i64 {
     grid::ptp_ns_from_utc(i64::try_from(utc.as_nanos()).unwrap_or(i64::MAX))
 }
 
-fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, format: &str, hardware: bool) -> Result<(), String> {
-    let receiver = Receiver::start(url, format, hardware, Box::new(|line| eprintln!("receiver: {line}")));
+fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, options: &Options) -> Result<(), String> {
+    let receiver = Receiver::start(url, options, Box::new(|line| eprintln!("receiver: {line}")));
     let period = Duration::from_nanos(u64::from(rate.den()) * 1_000_000_000 / u64::from(rate.num()));
     let started = Instant::now();
 
@@ -216,24 +218,22 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, format: &str, ha
 }
 
 fn run(mut args: &[String]) -> Result<(), String> {
-    let (mut hardware, mut format) = (true, "");
+    let mut options = Options { hardware: true, ..Options::default() };
     loop {
         match args {
-            [flag, rest @ ..] if flag == "--software" => (hardware, args) = (false, rest),
-            [flag, name, rest @ ..] if flag == "--format" => (format, args) = (name, rest),
+            [flag, rest @ ..] if flag == "--software" => (options.hardware, args) = (false, rest),
+            [flag, name, rest @ ..] if flag == "--format" => (options.format, args) = (name.clone(), rest),
+            [flag, rest @ ..] if flag == "--bypass" => (options.bypass, args) = (true, rest),
             _ => break,
         }
     }
     match args {
-        [mode, url, num, den] if mode == "list" && format.is_empty() => list(url, rate(num, den)?, hardware),
-        [mode, url, num, den, latency, seconds] if mode == "live" => live(
-            url,
-            rate(num, den)?,
-            number(latency, "LATENCY_FRAMES")?,
-            number(seconds, "SECONDS")?,
-            format,
-            hardware,
-        ),
+        [mode, url, num, den] if mode == "list" && options.format.is_empty() && !options.bypass => {
+            list(url, rate(num, den)?, options.hardware)
+        }
+        [mode, url, num, den, latency, seconds] if mode == "live" => {
+            live(url, rate(num, den)?, number(latency, "LATENCY_FRAMES")?, number(seconds, "SECONDS")?, &options)
+        }
         _ => Err(String::new()),
     }
 }
@@ -245,8 +245,8 @@ fn main() -> ExitCode {
         Err(error) if error.is_empty() => {
             eprintln!("usage: chronotv-receive-probe [--software] list URL FPS_NUM FPS_DEN");
             eprintln!(
-                "       chronotv-receive-probe [--software] [--format NAME] live URL FPS_NUM FPS_DEN LATENCY_FRAMES \
-                 SECONDS"
+                "       chronotv-receive-probe [--software] [--format NAME] [--bypass] live URL FPS_NUM FPS_DEN \
+                 LATENCY_FRAMES SECONDS"
             );
             ExitCode::from(2)
         }

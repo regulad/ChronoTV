@@ -71,6 +71,21 @@ const RETRY: Duration = Duration::from_millis(500);
 /// What the receiver says of its stream, for its user's log.
 pub type Log = Box<dyn Fn(String) + Send + Sync>;
 
+/// How a receiver takes its stream in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// FFmpeg's name for the stream's format, as `mpegts`, or empty, for
+    /// FFmpeg to tell it from the stream's first bytes ([`demuxer`]).
+    pub format: String,
+    /// Whether to decode on the GPU where it can ([`Decoder::new`]).
+    pub hardware: bool,
+    /// Whether to show the stream from when its first frame arrives, paced
+    /// by its stamps, as OBS's Media Source shows a stream, rather than each
+    /// frame in its own frame of the grid: for evaluation only
+    /// ([`Shelf::bypassed`]).
+    pub bypass: bool,
+}
+
 /// What the reader hands the decoder.
 enum Item {
     /// A stream opened: what its video is, to decode it by.
@@ -143,11 +158,8 @@ impl Receiver {
     /// Starts receiving `url`, which is anything FFmpeg opens: for SRT,
     /// `srt://host:port`, with `?mode=listener` to wait for the publisher's
     /// call. It keeps trying until the stream opens, and opens it again when
-    /// it ends. FFmpeg reads it in `format`, its name for one, as `mpegts`,
-    /// or tells its format from its first bytes, where `format` is empty
-    /// ([`demuxer`]). It decodes on the GPU where `hardware` asks for it and
-    /// it can.
-    pub fn start(url: &str, format: &str, hardware: bool, log: Log) -> Self {
+    /// it ends, as its `options` say.
+    pub fn start(url: &str, options: &Options, log: Log) -> Self {
         // Registers nothing since FFmpeg 5; the network is Winsock's start-up.
         let _ = ffmpeg::init();
         ffmpeg::format::network::init();
@@ -155,17 +167,17 @@ impl Receiver {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 queue: VecDeque::new(),
-                shelf: Shelf::default(),
+                shelf: if options.bypass { Shelf::bypassed() } else { Shelf::default() },
                 software_instead: None,
                 unstamped_codec: None,
             }),
             wake: Condvar::new(),
             stop: Arc::new(AtomicBool::new(false)),
-            hardware,
+            hardware: options.hardware,
             log,
         });
         let reader = {
-            let (shared, url, format) = (Arc::clone(&shared), url.to_owned(), format.to_owned());
+            let (shared, url, format) = (Arc::clone(&shared), url.to_owned(), options.format.clone());
             thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url, &format))
         };
         let decoder = {

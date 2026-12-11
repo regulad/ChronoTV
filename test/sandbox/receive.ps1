@@ -23,7 +23,10 @@ param(
     # is rendered for obs-websocket again and again (GetSourceScreenshot), on
     # its thread rather than OBS's graphics thread: for what happens only now
     # and then, such as a deadlock between the two (`receiver_source.rs`).
-    [int] $Stress = 0
+    [int] $Stress = 0,
+    # The receiver source's receiving bypass on: it shows the stream from when
+    # its first frame comes, not by the frame grid.
+    [switch] $Bypass
 )
 
 . C:\kit\guest.ps1
@@ -69,7 +72,7 @@ try {
         Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = @{ alignment = 0; positionX = 640; positionY = 90 } } | Out-Null
         # The receiver under it, at 0.6 of the stream's size, 768 x 432,
         # listening for FFmpeg's call.
-        $taken = @{ url = 'srt://127.0.0.1:9000?mode=listener' }
+        $taken = @{ url = 'srt://127.0.0.1:9000?mode=listener'; receiving_bypass = [bool] $Bypass }
         $item = (Send-Obs 'CreateInput' @{ sceneName = $scene; inputName = 'ChronoTV Receiver'; inputKind = 'chronotv_receiver'; inputSettings = $taken }).sceneItemId
         Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = @{ positionX = 256; positionY = 200; scaleX = 0.6; scaleY = 0.6 } } | Out-Null
         Start-Sleep -Seconds 3

@@ -409,7 +409,12 @@ a breaking change (see [Versioning](#versioning)).
   FPS,** in this order (`chronotv_status_bar_item` in `src/status-bar.h`):
   the frame's place on [the frame grid](#the-frame-grid) and the frame's
   time, both as Parker asked (2026-12-09), then the clock, as he asked first
-  (2026-12-08).
+  (2026-12-08). A fourth, `RECEIVING BYPASS`, shows after them, in bold
+  purple, as Parker asked, while any receiver source has its receiving
+  bypass on (see [Receiving](#receiving)), and hides again when none does
+  (`frame_status.rs`, which reads it with each frame). Purple has no class
+  or palette role in OBS's themes, so it's Yami's `--purple1`, `#997FDC`
+  (`level_style()` in `src/status-bar.cpp`).
   - The frame's place is how far the frame OBS renders falls from its
     alignment point, in milliseconds to two places, as Parker asked: `+`
     after it and `-` before, and `+/-0.00ms`, with a plus-minus sign for the
@@ -822,6 +827,27 @@ however well their stamps agree, and what such a source has to go by:
   `ffmpeg-next` 8.1.0 opens an input in a format or with an interrupt
   callback, never both, so the reader opens it as `input_with_interrupt()`
   does, but in the format (`open()` in the crate's `lib.rs`).
+- **`Receiving bypass`** (`receiving_bypass`, off by default) is for
+  evaluation only, as Parker asked: an A/B test of sync against no sync,
+  with the same source on both sides. It shows the stream from when its
+  first frame arrives, paced by its stamps, as the Media Source shows a
+  stream from when it first decoded a frame, paced by its timestamps.
+  - The first frame's turn comes 8 frames (`AHEAD`) after the frame asked
+    for as it's placed, which gives the decoder its room, and each frame
+    after it comes by its stamp's distance from the first; a stream that
+    opens again, or a new frame rate, starts its turns again (`Turns` in the
+    crate's `shelf.rs`). So each stream's offset is its own delay, as a
+    Media Source's is, without the Media Source's own buffering and audio.
+  - The source asks by this computer's own time, the clock slide taken back
+    out, so a slide moves nothing, and it warns only of a stream without
+    stamps, since it paces by them.
+  - It changes nothing that this OBS publishes: the stamps and the
+    disciplined clock are as they are without it, which its name says.
+  - While any receiver source is bypassed, the status bar shows it (see
+    [The status bar](#the-status-bar)), and the diagnostics' scope carries
+    it (see [Diagnostics](#diagnostics)).
+  - The release test's `-Receive -Bypass` has it on (`test/sandbox/`), and
+    the probe's `--bypass` does what it does.
 - **A stream takes 1.4 to 2.1 s to arrive over SRT on one computer,**
   encoded, sent and decoded, at 720p and 30 fps with x264 (OBS 33.0.0,
   Windows Sandbox).
@@ -1111,7 +1137,11 @@ however well their stamps agree, and what such a source has to go by:
     advice) as tags too, since Sentry keeps a transaction's tags but not
     its contexts (2026-12-06). Sentry merges the scope's tags into a
     transaction as it finishes, so a stream's carries the latest reading:
-    the one made as it started, or one the start-up check made later;
+    the one made as it started, or one the start-up check made later. The
+    scope's `receiving_bypass` says whether the receiver sources taking a
+    stream in are bypassed: `on`, `off`, or `mixed`. It's gone while none
+    takes one in (`count_receiving()` in `receiver_source.rs`). So a
+    recording made for an A/B test of them says which side it was;
   - the custom actions: a transaction for each, and one for the whole
     install, named by its kind, from `Finished`, `Failed` and `Cancelled`
     (`crates/chronotv-msi-ca`). `Finished` runs after `InstallFinalize`. With the full

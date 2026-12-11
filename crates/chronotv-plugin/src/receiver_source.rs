@@ -38,6 +38,15 @@
 //! stream's codec is one ChronoTV doesn't stamp ([`warn_codec`]), and where
 //! hardware decoding is on and the stream is decoded in software all the
 //! same ([`warn_software`]). The warnings name the source, not its URL.
+//!
+//! **Receiving bypass**, for evaluation only, as Parker asked, shows the stream
+//! from when its first frame arrives, paced by its stamps, as OBS's Media
+//! Source shows a stream, with the same reading and decoding as sync, so that
+//! the two can be compared with nothing else changed (`Shelf::bypassed` in
+//! `chronotv-receive`). It asks by this computer's own time, so the clock
+//! slide doesn't move it, and it warns only of a stream without stamps, which
+//! it paces by. It changes nothing that this OBS publishes. The diagnostics'
+//! scope carries whether the receivers are bypassed ([`count_receiving`]).
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -45,7 +54,7 @@ use std::sync::{Arc, Mutex};
 
 use chronotv_core::{FrameRate, grid};
 use chronotv_receive::judge::{self, Judge, Recent, Warning};
-use chronotv_receive::{Counts, Layout, Picture, Receiver, Space, Transfer};
+use chronotv_receive::{Counts, Layout, Options, Picture, Receiver, Space, Transfer};
 
 use crate::{clock, diagnostics, dialog, obs, sys};
 
@@ -58,6 +67,17 @@ const S_INPUT_FORMAT: &CStr = c"input_format";
 const DEFAULT_INPUT_FORMAT: &CStr = c"mpegts";
 /// The Media Source's name for the same setting.
 const S_HW_DECODE: &CStr = c"hw_decode";
+/// Receiving bypass: the stream shown from when its first frame arrives,
+/// rather than by the frame grid, for evaluation only. Off by default.
+const S_RECEIVING_BYPASS: &CStr = c"receiving_bypass";
+
+/// The diagnostics' tag for whether the receiver sources that take a stream
+/// in are bypassed: `on`, `off`, or `mixed` ([`count_receiving`]).
+const TAG_RECEIVING_BYPASS: &str = "receiving_bypass";
+
+/// How many receiver sources take a stream in, and how many of those are
+/// bypassed.
+static RECEIVING: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
 /// How many frames of OBS's go between the source's lines in the log.
 const REPORT_FRAMES: u64 = 600;
@@ -109,10 +129,8 @@ struct Judging {
 #[derive(Clone, PartialEq, Eq)]
 struct Settings {
     url: String,
-    /// FFmpeg's name for the stream's format, or empty, for FFmpeg to tell.
-    format: String,
-    /// Whether to decode on the GPU where it can.
-    hardware: bool,
+    /// Its format, its decoding, and whether it's bypassed.
+    options: Options,
 }
 
 struct Showing {
@@ -139,11 +157,14 @@ struct Source {
 /// Judges the window, once it's [`JUDGE_FRAMES`] long, and warns of what the
 /// judge finds. A stream whose codec was warned of has no stamps for that
 /// reason, which isn't warned of again.
+///
+/// Bypassed, only a stream without stamps is warned of: the rest is judged
+/// against the frame grid, which a bypassed stream isn't shown by.
 fn judge(
     judging: &mut Judging,
     receiver: &Receiver,
     rate: FrameRate,
-    codec_warned: bool,
+    (codec_warned, bypass): (bool, bool),
     url: &str,
     source: *mut sys::obs_source_t,
 ) {
@@ -168,7 +189,8 @@ fn judge(
         i64::try_from(i128::from(JUDGE_FRAMES) * i128::from(rate.den()) * 1_000_000_000 / i128::from(rate.num()))
             .unwrap_or(i64::MAX);
     for warning in judging.judge.window(&recent, span_ns) {
-        if !(codec_warned && matches!(warning, Warning::Unstamped)) {
+        let unstamped = matches!(warning, Warning::Unstamped);
+        if !(codec_warned && unstamped) && (unstamped || !bypass) {
             warn(warning, &recent, slide_ns, url, source);
         }
     }
@@ -274,17 +296,18 @@ fn report(showing: &Showing, counts: Counts) -> String {
         format!("; they came {:.1} to {:.1} ms before their turn", least as f64 / 1e6, most as f64 / 1e6)
     });
 
+    // Bypassed, the frames were asked for by this computer's own time.
+    let turns = if showing.settings.options.bypass {
+        "bypassing the frame grid and the clock slide".to_owned()
+    } else {
+        format!("under a clock slide of {:+.3} s", clock::slide_ns() as f64 / 1e9)
+    };
+
     format!(
-        "the receiver of {} asked for {asked} frames, under a clock slide of {:+.3} s: it showed {shown}{behind}, and \
-         held the frame before for {held} since its first; the stream opened {} times, and had {} packets, {} frames \
-         with a stamp and {} without, {} of them too late{margin}",
-        showing.settings.url,
-        clock::slide_ns() as f64 / 1e9,
-        counts.connections,
-        counts.packets,
-        counts.stamped,
-        counts.unstamped,
-        counts.late,
+        "the receiver of {} asked for {asked} frames, {turns}: it showed {shown}{behind}, and held the frame before for \
+         {held} since its first; the stream opened {} times, and had {} packets, {} frames with a stamp and {} without, \
+         {} of them too late{margin}",
+        showing.settings.url, counts.connections, counts.packets, counts.stamped, counts.unstamped, counts.late,
     )
 }
 
@@ -293,18 +316,56 @@ fn receive(settings: &Settings) -> Option<Receiver> {
     if settings.url.is_empty() {
         return None;
     }
+    let options = &settings.options;
     obs::info(&format!(
-        "a receiver source takes {} in, {}, decoding on the GPU {}",
+        "a receiver source takes {} in, {}, decoding on the GPU {}{}",
         settings.url,
-        if settings.format.is_empty() {
+        if options.format.is_empty() {
             "in the format FFmpeg tells".to_owned()
         } else {
-            format!("in FFmpeg's input format {:?}", settings.format)
+            format!("in FFmpeg's input format {:?}", options.format)
         },
-        if settings.hardware { "where it can" } else { "never" }
+        if options.hardware { "where it can" } else { "never" },
+        if options.bypass {
+            ", and bypassed: it shows the stream from when its first frame arrives, not by the frame grid"
+        } else {
+            ""
+        }
     ));
     let log = Box::new(|line: String| obs::info(&format!("receiver: {line}")));
-    Some(Receiver::start(&settings.url, &settings.format, settings.hardware, log))
+    Some(Receiver::start(&settings.url, options, log))
+}
+
+/// Whether a receiver source that takes a stream in is bypassed, which the
+/// status bar shows (`frame_status.rs`).
+pub fn bypassed() -> bool {
+    obs::lock(&RECEIVING).1 > 0
+}
+
+/// Counts a source that takes a stream in as it starts (`started`) or stops,
+/// and tags the diagnostics' scope with whether the sources that take one in
+/// are bypassed: `on`, `off`, or `mixed`, and with nothing while none does.
+/// Sentry merges the scope's tags into each output's transaction as it
+/// finishes (AGENTS.md, "Diagnostics"), so a stream or a recording made while
+/// the receivers were bypassed says so, as an A/B test of them needs.
+fn count_receiving(settings: &Settings, started: bool) {
+    if settings.url.is_empty() {
+        return;
+    }
+    let mut counts = obs::lock(&RECEIVING);
+    let (receiving, bypassed) = &mut *counts;
+    let step = |count: &mut u32| *count = if started { count.saturating_add(1) } else { count.saturating_sub(1) };
+
+    step(receiving);
+    if settings.options.bypass {
+        step(bypassed);
+    }
+    match (*receiving, *bypassed) {
+        (0, _) => diagnostics::untag(TAG_RECEIVING_BYPASS),
+        (_, 0) => diagnostics::tag(TAG_RECEIVING_BYPASS, "off"),
+        (receiving, bypassed) if bypassed >= receiving => diagnostics::tag(TAG_RECEIVING_BYPASS, "on"),
+        _ => diagnostics::tag(TAG_RECEIVING_BYPASS, "mixed"),
+    }
 }
 
 /// A source's settings. A latency that a scene saved from an earlier build
@@ -316,18 +377,18 @@ fn receive(settings: &Settings) -> Option<Receiver> {
 unsafe fn settings_of(settings: *mut sys::obs_data_t) -> Settings {
     // SAFETY: the names are terminated, and libobs returns a terminated
     // string, which is copied before the settings change.
-    let (url, format, hardware) = unsafe {
+    let (url, format, hardware, bypass) = unsafe {
         (
             obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())),
             obs::string(sys::obs_data_get_string(settings, S_INPUT_FORMAT.as_ptr())),
             sys::obs_data_get_bool(settings, S_HW_DECODE.as_ptr()),
+            sys::obs_data_get_bool(settings, S_RECEIVING_BYPASS.as_ptr()),
         )
     };
 
     Settings {
         url: url.unwrap_or_default().trim().to_owned(),
-        format: format.unwrap_or_default().trim().to_owned(),
-        hardware,
+        options: Options { format: format.unwrap_or_default().trim().to_owned(), hardware, bypass },
     }
 }
 
@@ -439,7 +500,10 @@ fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
     // SAFETY: it takes no arguments, and reads the frame's time.
     let cts = unsafe { sys::obs_get_video_frame_time() };
     let utc_ns = cts.cast_signed().wrapping_add(offset_ns);
-    let ptp_ns = grid::ptp_ns_from_utc(utc_ns);
+    let bypass = showing.settings.options.bypass;
+    // Bypassed, by this computer's own time: the slide, which the pairing of
+    // clocks adds, is taken back out, so that changing it moves nothing.
+    let ptp_ns = grid::ptp_ns_from_utc(if bypass { utc_ns.saturating_sub(clock::slide_ns()) } else { utc_ns });
     let want = grid::index(rate, ptp_ns);
 
     showing.tally.asked += 1;
@@ -457,7 +521,7 @@ fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
         obs::info(&report(showing, receiver.counts()));
     }
     warn_codec(&mut showing.warned_codec, receiver, &showing.settings.url, source.source);
-    judge(&mut showing.judging, receiver, rate, showing.warned_codec, &showing.settings.url, source.source);
+    judge(&mut showing.judging, receiver, rate, (showing.warned_codec, bypass), &showing.settings.url, source.source);
     warn_software(&mut showing.warned_software, receiver, &showing.settings.url, source.source);
     picture.map(|picture| (picture, cts))
 }
@@ -485,6 +549,7 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, source: *mut sys::ob
         // SAFETY: libobs passes the new source's settings.
         let settings = unsafe { settings_of(settings) };
         let receiver = receive(&settings);
+        count_receiving(&settings, true);
         let showing = Showing {
             settings,
             receiver,
@@ -522,6 +587,7 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
             if let Some(receiver) = &receiver {
                 obs::info(&report(&showing, receiver.counts()));
             }
+            count_receiving(&showing.settings, false);
             receiver
         };
 
@@ -544,7 +610,9 @@ unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
             // The old stream's threads end before the new one's start, so a
             // port is free to listen on again.
             drop(showing.receiver.take());
+            count_receiving(&showing.settings, false);
             showing.receiver = receive(&settings);
+            count_receiving(&settings, true);
             showing.settings = settings;
             showing.tally = Tally::default();
             showing.judging = Judging::default();
@@ -560,6 +628,7 @@ unsafe extern "C" fn defaults(settings: *mut sys::obs_data_t) {
     unsafe {
         sys::obs_data_set_default_string(settings, S_URL.as_ptr(), c"".as_ptr());
         sys::obs_data_set_default_string(settings, S_INPUT_FORMAT.as_ptr(), DEFAULT_INPUT_FORMAT.as_ptr());
+        sys::obs_data_set_default_bool(settings, S_RECEIVING_BYPASS.as_ptr(), false);
         sys::obs_data_set_default_bool(settings, S_HW_DECODE.as_ptr(), true);
     }
 }
@@ -591,6 +660,13 @@ unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_
                 S_HW_DECODE.as_ptr(),
                 obs::text_ptr(c"ReceiverSource.HardwareDecode"),
             );
+            let bypass = sys::obs_properties_add_bool(
+                properties,
+                S_RECEIVING_BYPASS.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.ReceivingBypass"),
+            );
+
+            sys::obs_property_set_long_description(bypass, obs::text_ptr(c"ReceiverSource.ReceivingBypassHelp"));
             properties
         }
     })

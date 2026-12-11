@@ -5,7 +5,7 @@
 # 7:
 #
 #   pwsh test/sandbox/run.ps1 [-Obs 33.0.0,latest] [-Msi <path>] [-From <path>]
-#       [-Seconds 30] [-Receive [-Slide 8]]
+#       [-Seconds 30] [-Receive [-Slide 8] [-Bypass]]
 #
 # It runs out of sight: it starts itself again on a desktop that nothing
 # shows, where Windows Sandbox's window opens too (host.ps1), and stops what
@@ -34,7 +34,9 @@
 # stream stamped on the frame grid. analyze-receive.ps1 goes by the source's
 # own account of its frames, in OBS's log, and fails where it warned of the
 # stream. Nothing is captured, so no stamp is read back. Give it a minute or
-# more: -Seconds 60.
+# more: -Seconds 60. With -Bypass, the receiver source's receiving bypass is
+# on: it must show the stream from when its first frame came, whatever the
+# slide, each frame as long after its stamp as the one before.
 #
 # It needs:
 # - Windows Sandbox, with its `wsb` command (Windows 11 24H2 or later);
@@ -56,6 +58,8 @@ param(
     [switch] $Receive,
     # With -Receive: how far OBS's clock is slid back, in seconds.
     [int] $Slide = 8,
+    # With -Receive: the receiver source's receiving bypass on.
+    [switch] $Bypass,
     # How many times OBS starts, streams or takes a stream in, and closes, in
     # one sandbox (receive.ps1, stream.ps1).
     [int] $Cycles = 1,
@@ -80,7 +84,7 @@ $kit = Resolve-Kit $Msi
 function Test-Obs($installer, [string] $out) {
     New-Item -ItemType Directory $out | Out-Null
     $id = Start-ChronoTVSandbox -Installer $installer -Kit $kit -Dl $dl -Out $out -FFmpeg $ffmpeg -From $older
-    $name, $arguments = $Receive ? ('receive', "-Seconds $Seconds -Slide $Slide -Cycles $Cycles -Stress $Stress") : ('stream', "-Seconds $Seconds -Cycles $Cycles$($Clock ? ' -Clock' : '')")
+    $name, $arguments = $Receive ? ('receive', "-Seconds $Seconds -Slide $Slide -Cycles $Cycles -Stress $Stress$($Bypass ? ' -Bypass' : '')") : ('stream', "-Seconds $Seconds -Cycles $Cycles$($Clock ? ' -Clock' : '')")
     # A cycle after the first takes OBS's start, its stream and its close.
     $minutes = [math]::Ceiling($Seconds / 60) + 6 + ($Cycles - 1) * [math]::Ceiling(($Seconds + 60) / 60)
     # Encoding the stream, and in each cycle, the slide twice over: before its
@@ -100,7 +104,7 @@ function Test-Obs($installer, [string] $out) {
         Stop-Sandbox $id
     }
     $(if ($Receive) {
-            & (Join-Path $PSScriptRoot 'analyze-receive.ps1') -Out $out -Seconds $Seconds -Slide $Slide
+            & (Join-Path $PSScriptRoot 'analyze-receive.ps1') -Out $out -Seconds $Seconds -Slide $Slide -Bypass:$Bypass
         } else {
             & (Join-Path $PSScriptRoot 'analyze.ps1') -Out $out
         }) | Tee-Object (Join-Path $out 'analysis.txt') | Out-Host

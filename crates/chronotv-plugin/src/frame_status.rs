@@ -10,16 +10,21 @@
 //! clock source does (`clock_source.rs`). The UI thread shows the latest: one
 //! task for it is queued at a time, so a busy UI thread skips frames rather
 //! than fall behind them.
+//!
+//! With them goes whether a receiver source is bypassed, which shows as
+//! `RECEIVING BYPASS`, in bold purple, as Parker asked, for as long as one is
+//! (`receiver_source::bypassed`): read with each frame, so that it shows from
+//! when the status bar does, whenever the source was made.
 
 use std::ffi::{CString, c_void};
 use std::ptr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use chronotv_clock_format as clock_format;
 use chronotv_core::grid;
 
-use crate::{clock, diagnostics, obs, shell, sys};
+use crate::{clock, diagnostics, obs, receiver_source, shell, sys};
 
 /// A frame's figures, from the graphics thread to the UI thread.
 struct Reading {
@@ -30,10 +35,19 @@ struct Reading {
     /// The genlock figure's tooltip, which says how long that line is.
     genlock_tooltip: CString,
     time: CString,
+    /// Whether a receiver source is bypassed.
+    bypassed: bool,
 }
 
 /// The latest frame's, until the UI thread takes them.
 static LATEST: Mutex<Option<Reading>> = Mutex::new(None);
+
+/// What the bypass's label shows, so that it's changed only when that does:
+/// [`UNSET`] until it's first shown or hidden.
+static BYPASS_LABEL: AtomicU8 = AtomicU8::new(UNSET);
+const UNSET: u8 = 0;
+const SHOWN: u8 = 1;
+const HIDDEN: u8 = 2;
 
 /// Whether a task that shows them is queued.
 static QUEUED: AtomicBool = AtomicBool::new(false);
@@ -59,6 +73,19 @@ fn show_reading(reading: &Reading) {
             reading.time.as_ptr(),
             obs::text_ptr(c"TimeStatus.Tooltip"),
         );
+        let bypass = if reading.bypassed { SHOWN } else { HIDDEN };
+        if BYPASS_LABEL.swap(bypass, Ordering::SeqCst) != bypass {
+            if reading.bypassed {
+                shell::chronotv_status_bar_set(
+                    shell::CHRONOTV_STATUS_BAR_BYPASS,
+                    shell::CHRONOTV_STATUS_BAR_EVALUATION,
+                    obs::text_ptr(c"BypassStatus"),
+                    obs::text_ptr(c"BypassStatus.Tooltip"),
+                );
+            } else {
+                shell::chronotv_status_bar_hide(shell::CHRONOTV_STATUS_BAR_BYPASS);
+            }
+        }
     }
 }
 
@@ -101,6 +128,7 @@ fn tick() {
         on_grid: phase_ns.unsigned_abs() <= line_ns,
         genlock_tooltip: obs::c_string(&obs::text(c"GenlockStatus.Tooltip").replace("%1", &line)),
         time: obs::c_string(&time),
+        bypassed: receiver_source::bypassed(),
     });
     if !QUEUED.swap(true, Ordering::SeqCst) {
         // SAFETY: show() takes nothing from its param.
@@ -138,4 +166,5 @@ pub fn stop() {
     // SAFETY: the callback and param it was added with.
     unsafe { sys::obs_remove_tick_callback(Some(on_tick), ptr::null_mut()) };
     *obs::lock(&LATEST) = None;
+    BYPASS_LABEL.store(UNSET, Ordering::SeqCst);
 }

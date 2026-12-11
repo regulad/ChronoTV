@@ -85,7 +85,10 @@ it can, unless you clear `Use hardware decoding when available` in its
 properties, and OBS shows the stream's colors as it shows a Media Source's,
 HDR included. Its `Input Format`, `mpegts` by default, has FFmpeg read the
 stream as MPEG-TS, which SRT carries; leave it empty for FFmpeg to tell the
-format from the stream.
+format from the stream. For an A/B test, `Receiving bypass` has it show the
+stream as OBS's Media Source would, from when its first frame arrives, while
+the status bar shows `RECEIVING BYPASS` in purple; it changes nothing that
+this OBS publishes.
 
 On each OBS that sends:
 

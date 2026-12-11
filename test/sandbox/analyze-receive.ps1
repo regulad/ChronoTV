@@ -8,6 +8,10 @@
 #   clock has locked;
 # - it warned of nothing: the stream came in time, stamped, and on the grid
 #   (AGENTS.md, "The receiver source").
+# With -Bypass, its receiving bypass was on, and in place of the second: it
+# says it was bypassed, and showed nearly every frame, each as long after its
+# stamp as the others, give or take a frame, and less long than the slide,
+# which it ignores.
 # The frames it held the one before for aren't counted: once the stream
 # stops, it holds its last until OBS closes. Whether the pictures look right
 # is for whoever looks at them.
@@ -15,7 +19,8 @@ param(
     [Parameter(Mandatory)] [string] $Out,
     # What receive.ps1 was given.
     [int] $Seconds = 60,
-    [int] $Slide = 8
+    [int] $Slide = 8,
+    [switch] $Bypass
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,12 +49,21 @@ $stamped = [int] $read.Groups[4].Value
 $least = [int] ($Seconds * $fps * 0.9)
 if ($stamped -lt $least) { $failed += "the stream had $stamped frames, fewer than $least" }
 if ($shown * 100 -lt $stamped * 99) { $failed += "it showed $shown of the stream's $stamped frames, fewer than 99%" }
+$bypassed = $account.Line -match 'bypassing the frame grid and the clock slide'
+if ($Bypass -ne $bypassed) { $failed += "its line says it was $(if (-not $bypassed) { 'not ' })bypassed" }
 if ($read.Groups[2].Success) {
     $period = 1000 / $fps
     $from, $to = [double] $read.Groups[2].Value, [double] $read.Groups[3].Value
-    "Slide: -$Slide s; the frames shown were stamped $('{0:n3}' -f ($from / $period)) to $('{0:n3}' -f ($to / $period)) frames before OBS's, by its slid clock."
-    if ([math]::Abs($from) -ge $period -or [math]::Abs($to) -ge $period) {
-        $failed += "its frames were stamped $from to $to ms before OBS's, a frame or more from its own"
+    if ($Bypass) {
+        # By OBS's own time, which the slide doesn't move.
+        "Bypassed, under a slide of -$Slide s: the frames shown were stamped $from to $to ms before OBS's own time."
+        if ($to - $from -ge $period) { $failed += "its frames were shown $from to $to ms after their stamps, more than a frame apart" }
+        if ($to -ge $Slide * 1000) { $failed += "its frames were shown $to ms after their stamps, as late as the slide, which it ignores" }
+    } else {
+        "Slide: -$Slide s; the frames shown were stamped $('{0:n3}' -f ($from / $period)) to $('{0:n3}' -f ($to / $period)) frames before OBS's, by its slid clock."
+        if ([math]::Abs($from) -ge $period -or [math]::Abs($to) -ge $period) {
+            $failed += "its frames were stamped $from to $to ms before OBS's, a frame or more from its own"
+        }
     }
 } else {
     $failed += "it didn't say how long before OBS's frames the ones it showed were stamped"

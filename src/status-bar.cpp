@@ -60,6 +60,7 @@ static const char *level_class(enum chronotv_status_bar_level level)
 		return "text-danger";
 	case CHRONOTV_STATUS_BAR_INFO:
 	case CHRONOTV_STATUS_BAR_PLAIN:
+	case CHRONOTV_STATUS_BAR_EVALUATION:
 		return "";
 	default:
 		return "text-muted";
@@ -69,10 +70,25 @@ static const char *level_class(enum chronotv_status_bar_level level)
 /* Blue is the theme's link color: OBS sets the Qt palette from a theme's
  * palette_ variables (OBSApp::SetTheme and PreparePalette,
  * UI/obs-app-theming.cpp), and Yami's
- * Link is its blue2 (--palette_link in UI/data/themes/Yami.obt). */
+ * Link is its blue2 (--palette_link in UI/data/themes/Yami.obt).
+ *
+ * Purple has neither a class nor a palette role, and a theme's variables are
+ * OBS's own, which a style sheet set here can't name, so it's Yami's
+ * --purple1, #997FDC, which Yami colors the text of a hidden mixer channel
+ * with (VolumeControl.volume-hidden .mixer-category, in OBS 33.0.0's
+ * frontend/data/themes/Yami.obt), and which its light variants keep. It's
+ * bold too, as Parker asked, so that a setting meant for evaluation stands
+ * out. */
 static const char *level_style(enum chronotv_status_bar_level level)
 {
-	return level == CHRONOTV_STATUS_BAR_INFO ? "color: palette(link);" : "";
+	switch (level) {
+	case CHRONOTV_STATUS_BAR_INFO:
+		return "color: palette(link);";
+	case CHRONOTV_STATUS_BAR_EVALUATION:
+		return "color: #997FDC; font-weight: bold;";
+	default:
+		return "";
+	}
 }
 
 /* OBS's setClasses() (shared/qt/wrappers/qt-wrappers.cpp), which isn't
@@ -145,6 +161,17 @@ void chronotv_status_bar_set(enum chronotv_status_bar_item which, enum chronotv_
 	/* Grows but never shrinks, so the status bar doesn't shift as the digits
 	 * change, as OBS keeps its FPS (OBSBasicStatusBar::UpdateCPUUsage). */
 	item.label->setMinimumWidth(qMax(item.label->minimumWidth(), item.label->sizeHint().width()));
+}
+
+void chronotv_status_bar_hide(enum chronotv_status_bar_item which)
+{
+	if (which < 0 || which >= CHRONOTV_STATUS_BAR_ITEMS)
+		return;
+
+	status_item &item = items[which];
+
+	if (item.widget)
+		item.widget->hide();
 }
 
 void chronotv_status_bar_destroy(void)

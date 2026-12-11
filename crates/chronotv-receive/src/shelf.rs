@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Where a stream's decoded frames wait for their turn: each under the frame
-//! of the compositor's grid that it belongs to, by its stamp.
+//! of the compositor's grid that it belongs to, by its stamp, or, bypassed,
+//! under the compositor's frame it comes to from when the first arrived
+//! ([`Turns`]).
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -40,9 +42,27 @@ pub struct Counts {
     pub margin_ns: Option<(i64, i64)>,
 }
 
-/// A stream's decoded frames, by the frame of the grid each belongs to.
+/// How a stream's frames are given their turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Turns {
+    /// By their stamps: the frame of the grid each belongs to.
+    #[default]
+    Grid,
+    /// From when the first frame arrives, and on by the stamps after it, as
+    /// OBS's Media Source plays a stream from when it first decoded a frame,
+    /// paced by its timestamps (AGENTS.md, "Receiving"), for evaluation: the
+    /// first frame's turn comes [`AHEAD`] frames after the frame last asked
+    /// for, which gives the decoder its room, and each frame's after it, by
+    /// its place on the grid. Holds how far the stream's frames of the grid
+    /// are from their turns, once the first has come.
+    Arrival(Option<i64>),
+}
+
+/// A stream's decoded frames, by the frame of the grid each belongs to, or,
+/// bypassed, by their turns ([`Turns`]).
 pub struct Shelf<T> {
     frames: BTreeMap<i64, T>,
+    turns: Turns,
     rate: Option<FrameRate>,
     /// The frame of the grid last asked for, and when.
     asked: Option<(i64, Instant)>,
@@ -57,6 +77,7 @@ impl<T> Default for Shelf<T> {
     fn default() -> Self {
         Self {
             frames: BTreeMap::new(),
+            turns: Turns::Grid,
             rate: None,
             asked: None,
             newest: None,
@@ -73,6 +94,12 @@ fn since(earlier: Instant, later: Instant) -> i64 {
 }
 
 impl<T> Shelf<T> {
+    /// A shelf that gives frames their turns from when the first arrives,
+    /// rather than by their stamps ([`Turns::Arrival`]).
+    pub fn bypassed() -> Self {
+        Self { turns: Turns::Arrival(None), ..Self::default() }
+    }
+
     /// The frame for one frame of the grid at `rate`, asked for at `now`.
     /// Every frame before it is let go.
     pub fn ask(&mut self, rate: FrameRate, index: i64, now: Instant) -> Option<T> {
@@ -81,6 +108,7 @@ impl<T> Shelf<T> {
             self.frames.clear();
             self.newest = None;
             self.rate = Some(rate);
+            self.start_turns_again();
         }
         self.asked = Some((index, now));
         let kept = self.frames.split_off(&index);
@@ -110,6 +138,10 @@ impl<T> Shelf<T> {
             return None;
         };
         let grid::Position { index, phase_ns } = grid::position(rate, ptp_ns);
+        let index = match &mut self.turns {
+            Turns::Grid => index,
+            Turns::Arrival(shift) => index.saturating_sub(*shift.get_or_insert(index - asked.saturating_add(AHEAD))),
+        };
         self.counts.stamped += 1;
         self.newest = Some(self.newest.map_or(index, |newest| newest.max(index)));
 
@@ -139,9 +171,22 @@ impl<T> Shelf<T> {
     }
 
     /// The stream opened again: what's decoded from here on is counted from
-    /// its own first frame.
+    /// its own first frame. Bypassed, its turns start again from that frame,
+    /// and the frames shelved for the old ones go.
     pub fn restart(&mut self) {
         self.newest = None;
+        if matches!(self.turns, Turns::Arrival(_)) {
+            self.counts.unasked += self.frames.len() as u64;
+            self.frames.clear();
+            self.start_turns_again();
+        }
+    }
+
+    /// Bypassed, the next frame placed sets the turns again.
+    fn start_turns_again(&mut self) {
+        if let Turns::Arrival(shift) = &mut self.turns {
+            *shift = None;
+        }
     }
 }
 
@@ -244,6 +289,44 @@ mod tests {
         let (least, most) = shelf.counts.margin_ns.unwrap();
         assert_eq!(most, 3 * 33_333_333 - 10_000_000);
         assert_eq!(least, -2 * 33_333_333 - 10_000_000);
+    }
+
+    /// Bypassed, the first frame's turn comes AHEAD frames after the frame
+    /// last asked for, wherever it falls on the grid, and each one after it
+    /// comes by its stamp's distance from the first.
+    #[test]
+    fn bypassed_frames_take_their_turns_from_the_first_to_arrive() {
+        let mut shelf = Shelf::bypassed();
+        let now = Instant::now();
+        // The compositor's frames are nowhere near the stream's on the grid.
+        let asked = 1_000;
+        assert_eq!(shelf.ask(rate(), asked, now), None);
+        assert!(shelf.wants_more());
+        for (k, off_us) in [(0, 0), (1, 9_000), (2, -9_000)] {
+            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), SIZE, now).unwrap();
+            assert_eq!(index, asked + AHEAD + k);
+            shelf.put(index, k);
+        }
+        assert_eq!(shelf.ask(rate(), asked + AHEAD, now), Some(0));
+        assert_eq!(shelf.ask(rate(), asked + AHEAD + 2, now), Some(2));
+        assert_eq!((shelf.counts.late, shelf.counts.unasked), (0, 1));
+    }
+
+    /// Bypassed, a stream that opens again takes its turns from its new first
+    /// frame, and a new rate does too.
+    #[test]
+    fn a_bypassed_stream_that_opens_again_starts_its_turns_again() {
+        let mut shelf = Shelf::bypassed();
+        let now = Instant::now();
+        shelf.ask(rate(), 1_000, now);
+        let index = shelf.place(Some(&stamp(FIRST, 0)), SIZE, now).unwrap();
+        shelf.put(index, ());
+        shelf.restart();
+        shelf.ask(rate(), 2_000, now);
+        assert_eq!(shelf.place(Some(&stamp(FIRST + 500, 0)), SIZE, now), Some(2_000 + AHEAD));
+        assert_eq!(shelf.counts.unasked, 1);
+        shelf.ask(FrameRate::new(60, 1).unwrap(), 3_000, now);
+        assert_eq!(shelf.place(Some(&stamp(FIRST + 900, 0)), SIZE, now), Some(3_000 + AHEAD));
     }
 
     #[test]
