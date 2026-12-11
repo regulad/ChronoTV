@@ -17,6 +17,8 @@ arrives.
 and the clock's offset at the right of its status
 bar](screenshots/obs-clock.png)
 
+See it in action [below](#chronotv-receiver).
+
 ## Features
 
 - **Genlock.** ChronoTV steers OBS's clock, and its audio with it, until
@@ -141,14 +143,14 @@ offers to download.
 The two streams' clocks read 1.822 to 1.831 s apart.
 [Full recording](samples/stockObsSource.noAudio.mkv).
 
-<!-- Player: stockObsSource.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
+https://github.com/user-attachments/assets/a386d5c3-409b-40b9-8ba8-ebc5a1892f6c
 
 ### ChronoTV Receiver, with receiving bypass
 
 The two streams' clocks read 77 to 86 ms apart.
 [Full recording](samples/chronoReceiverBypass.noAudio.mkv).
 
-<!-- Player: chronoReceiverBypass.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
+https://github.com/user-attachments/assets/015f0602-d67f-4eb1-aa29-7a6f038477a4
 
 ### ChronoTV Receiver
 
@@ -156,8 +158,7 @@ The two streams' clocks read 1 to 8 ms apart, and one frame from the
 receiving OBS's own clock.
 [Full recording](samples/chronoReceiverSyncing.noAudio.mkv).
 
-<!-- Player: chronoReceiverSyncing.noAudio.mp4, uploaded through GitHub's editor, its github.com/user-attachments URL alone on this line. -->
-
+https://github.com/user-attachments/assets/7fd37129-0b32-45ff-b9dc-7ab7a39939f5
 
 ## Privacy
 
