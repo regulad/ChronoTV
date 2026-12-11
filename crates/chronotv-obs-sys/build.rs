@@ -16,18 +16,29 @@ const FUNCTIONS: &str = "\
     |obs_encoder_(get_codec|get_id|get_display_name|video|packet_release)|video_output_get_info\
     |obs_output_((add|remove)_packet_callback|get_name|get_id|release|get_video_encoder2)\
     |obs_source_(create_private|release|update|properties|video_render|get_width|get_height|get_name)\
+    |obs_source_(showing|media_restart|media_play_pause|media_stop|media_started)\
+    |obs_hotkey_(register_source|pair_register_source|unregister|pair_unregister)|obs_hotkeys_save_source\
+    |obs_source_(create|get_ref|get_unversioned_id|get_settings|duplicate|filter_add|enabled|set_enabled)\
+    |obs_source_(remove|set_name|get_output_flags|enum_filters)|obs_get_source_by_name\
+    |obs_enum_(sources|scenes)|obs_(scene|group)_from_source|obs_scene_(enum_items|add)\
+    |obs_sceneitem_(get_source|get_info2|set_info2|get_crop|set_crop|visible|set_visible|locked|set_locked)\
+    |obs_sceneitem_(get|set)_(order_position|blending_method|blending_mode|scale_filter)\
+    |obs_sceneitem_(get|set)_(transition|transition_duration)|obs_sceneitem_(remove|get_scene|addref|release)\
+    |obs_data_has_user_value\
     |obs_get_source_(properties|defaults)\
     |obs_data_(create|release|apply|erase|first|get_string|get_default_obj|array_release)\
     |obs_data_(create_from_json_file_safe|save_json_safe)\
     |obs_data_set_(bool|string|int)|obs_data_get_(int|bool)|obs_data_set_default_(string|double|int|bool|obj|array)\
     |obs_data_item_(next|get_name|has_default_value|gettype|numtype)\
     |obs_data_item_get_default_(string|double|int|bool|obj|array)\
-    |obs_properties_(create|add_text|add_int|add_bool|remove_by_name|add_group)|obs_property_set_long_description\
+    |obs_properties_(create|add_text|add_int|add_bool|add_list|remove_by_name|add_group)\
+    |obs_property_set_long_description|obs_property_list_add_int\
     |obs_frontend_(get_(streaming|recording|replay_buffer)_output|(add|remove)_event_callback|get_main_window_handle)\
     |obs_frontend_add_tools_menu_item";
 
 /// Constants that no function's types bring with them.
-const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)|OBS_SOURCE_(VIDEO|ASYNC_VIDEO|CUSTOM_DRAW|SRGB)|MAX_OUTPUT_VIDEO_ENCODERS|MAX_AV_PLANES";
+const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)|OBS_SOURCE_(VIDEO|ASYNC_VIDEO|CUSTOM_DRAW|SRGB|CONTROLLABLE_MEDIA)\
+    |OBS_SOURCE_FRAME_LINEAR_ALPHA|MAX_OUTPUT_VIDEO_ENCODERS|MAX_AV_PLANES";
 
 /// Enums whose values no function's types bring with them: a frame's
 /// transfer is a byte (`obs_source_frame`'s `trc`), which holds one of these.

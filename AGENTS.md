@@ -735,8 +735,12 @@ however well their stamps agree, and what such a source has to go by:
   Its settings are the stream's URL; `Input Format` (`input_format`), as the
   Media Source names it, `mpegts` by default, as Parker asked; and
   `Use hardware decoding when available` (`hw_decode`, the Media Source's
-  name for it), on by default, as Parker decided (2026-12-10). From a tick
-  callback, it takes the `cts` of
+  name for it), on by default, as Parker decided (2026-12-10). After them
+  come the Media Source's own `YUV Color Range` (`color_range`), `Apply alpha
+  in linear space` (`linear_alpha`) and `FFmpeg Options` (`ffmpeg_options`),
+  under its names, with its values and defaults and in its order, as Parker
+  asked (see [The Media Source's settings](#the-media-sources-settings)).
+  From a tick callback, it takes the `cts` of
   the frame about to be rendered to UTC through the pairing of clocks that
   the stamps use, the [clock slide](#the-clock-slide) included, counts it on
   [the frame grid](#the-frame-grid) as frame `n`, and hands libobs the
@@ -890,7 +894,61 @@ however well their stamps agree, and what such a source has to go by:
   - It covers libsrt's sockets alone: FFmpeg's own, for `udp://`, `tcp://`
     and the rest, are `avformat-62.dll`'s, whose imports it leaves alone.
 - **What it doesn't do:** play the stream's audio, or stop decoding while
-  the source isn't shown.
+  the source isn't shown. It stays connected off program, as a Video
+  Capture Device does with its option to stop left off, so that it's in step
+  as soon as it's cut to, where a Media Source restarts as it's shown again
+  (`ffmpeg_source_deactivate` in `obs-ffmpeg-source.c`, OBS 33.0.0).
+
+### The Media Source's settings
+
+- **Color range and linear alpha change only how its frames are shown,** as
+  the Media Source's do (`mp_media_next_video` in `media.c`): Auto takes
+  each frame's own range, and Limited or Full takes its place; linear alpha
+  flags each frame `OBS_SOURCE_FRAME_LINEAR_ALPHA`. Neither opens the stream
+  again (`Look` in `receiver_source.rs`). H.264 and HEVC from OBS have no
+  alpha, so linear alpha changes nothing for ChronoTV's own streams.
+- **FFmpeg's options are parsed as the Media Source parses them,** `key=value`
+  pairs separated by spaces through `av_dict_parse_string`, and passed to
+  `avformat_open_input` (`FfmpegOptions` in `crates/chronotv-receive`). A
+  string that doesn't parse whole is logged, and what parsed is used, as
+  there, and an option FFmpeg doesn't take is logged too, once for the
+  source. They can hold a passphrase, as the URL can, so they stay in OBS's
+  log.
+- **OBS's media controls and the Media Source's hotkeys work on it,** as
+  Parker asked: it's controllable media (`OBS_SOURCE_CONTROLLABLE_MEDIA`),
+  and registers its hotkeys under the Media Source's names
+  (`MediaSource.Restart`, `MediaSource.Play` and `MediaSource.Pause`, and
+  `MediaSource.Stop`), acting only while it's shown, as those do. A live
+  stream has no duration, so the controls' slider and timer stay off.
+  - Restart takes the stream in again, as a new connection.
+  - Stop lets the stream go and clears the picture, until Play or Restart.
+  - Pause freezes the picture while the stream keeps coming, as Parker
+    decided: the source keeps asking for each frame's turn, so frames go as
+    their turns pass, and Play shows the live one again, with no delay left
+    behind.
+
+## Converting Media Sources
+
+- **`Convert Media Sources to ChronoTV Receivers`,** in OBS's Tools menu, as
+  Parker asked, puts a ChronoTV Receiver in the place of each Media Source
+  that plays a network stream that's ticked in its dialog, ticked by default
+  for `srt://` (`convert.rs` in the plugin's crate, and
+  `src/convert-dialog.cpp`, which only asks).
+- **It carries over** the name; the stream, `input_format`, `hw_decode`,
+  `color_range`, `linear_alpha` and `ffmpeg_options`, where the Media Source
+  was given them, and the receiver's defaults where it wasn't; the hotkeys'
+  bindings (`obs_hotkeys_save_source`), under the names both register; each
+  scene item in every scene and group, with its transform, crop, visibility,
+  lock, blending, scale filter, show and hide transitions and order; and the
+  video filters, as `obs_source_copy_filters` copies filters, but for audio
+  ones, which a source without audio has no use for.
+- **Audio and what only the Media Source does don't:** the mixer's settings,
+  network buffering, reconnect delay, and the rest. The dialog says so.
+- **There's no undo:** OBS's undo history has nothing for a source whose
+  kind changes, so the dialog asks first, and says so.
+- The Media Source takes a free name first, `<name> (Media Source)`, so that
+  the receiver can take its name, and goes once nothing shows it. Until it's
+  gone, a receiver listening on its port retries, every 0.5 s.
 
 ## The hook
 
@@ -1233,7 +1291,8 @@ however well their stamps agree, and what such a source has to go by:
 - **The plugin is Rust,** as Parker decided (2026-12-09), by his rule for
   new low-level code, calling libobs through FFI. Four things aren't Rust:
   what goes through Qt, which is C++
-  (`status-bar.cpp`, `settings-dialog.cpp` and `title-bar.cpp`); the `__try`
+  (`status-bar.cpp`, `settings-dialog.cpp`, `title-bar.cpp` and
+  `convert-dialog.cpp`); the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
   which Rust has no syntax for; the module's `module.c`, since OBS's macros
   that declare a module are C's; and sentry-native, another project's C.
@@ -1284,7 +1343,8 @@ however well their stamps agree, and what such a source has to go by:
     disciplined clock (see [The frame grid](#the-frame-grid)),
     `receiver_source.rs` the receiver source, and `socket_inheritance.rs`
     keeps libsrt's sockets out of the processes OBS starts (see
-    [Receiving](#receiving));
+    [Receiving](#receiving)). `convert.rs` converts Media Sources to
+    receivers (see [Converting Media Sources](#converting-media-sources));
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
@@ -1379,7 +1439,17 @@ however well their stamps agree, and what such a source has to go by:
   with `-Stress`, `obs-websocket` renders the scene on a thread of its own
   again and again, which is how the receiver's deadlock was found (see
   [Receiving](#receiving)). `-Cycles` starts, streams with and closes OBS
-  that many times in one sandbox. An OBS that stops answering
+  that many times in one sandbox. With `-Convert`, the receiver starts as a
+  Media Source, in two scenes, with a crop, a range and a video filter,
+  which the conversion in the Tools menu turns into a receiver
+  (`Convert-MediaSources` in `receive.ps1`). UI Automation, which Qt's
+  widgets answer, opens the `Tools` menu by expanding it: Qt invokes a menu
+  bar's item by triggering its action, which opens nothing. The item is
+  picked by keys posted to the menu's window, since invoking it through UI
+  Automation runs the dialog's modal loop inside that call, and Qt's
+  accessibility then answers nothing of the dialog until it closes. UI
+  Automation presses the dialog's Convert button. An OBS that stops
+  answering
   `obs-websocket` is dumped in full (`Save-Dump` in `guest.ps1`) and killed,
   and fails the run.
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same

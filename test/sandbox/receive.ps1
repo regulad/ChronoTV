@@ -7,6 +7,8 @@
 # chronotv-stamp-file on the frame grid from a moment ahead, and sent over SRT
 # at the pace of its stamps, as test/check-receive.ps1 sends one. OBS's scene
 # has the clock source and, under it, the receiver source, listening for it.
+# With -Convert, the receiver source is a Media Source first, which the Tools
+# menu's conversion makes one, and what it left is kept in convert.json.
 # Keeps pictures of the scene, and OBS's logs and FFmpeg's, in C:\out.
 param(
     # How long FFmpeg sends, after its first 15 s and the slide.
@@ -26,10 +28,83 @@ param(
     [int] $Stress = 0,
     # The receiver source's receiving bypass on: it shows the stream from when
     # its first frame comes, not by the frame grid.
-    [switch] $Bypass
+    [switch] $Bypass,
+    # The receiver made from a Media Source, by the Tools menu's conversion
+    # (convert.rs), rather than as one.
+    [switch] $Convert
 )
 
 . C:\kit\guest.ps1
+
+# The name of the Tools menu's conversion, and its dialog's.
+$conversion = 'Convert Media Sources to ChronoTV Receivers'
+
+# Converts the Media Sources as the Tools menu's conversion does, with each
+# ticked as the dialog ticks it: it opens the Tools menu through UI
+# Automation, which Qt's widgets answer, by expanding it, since Qt invokes a
+# menu bar's item by triggering its action, which opens nothing
+# (`QAccessibleMenuItem` in Qt's `qaccessiblemenu.cpp`). It picks the item by
+# keys posted to the menu's window, Down to it and Enter, so that Qt
+# triggers it from its own event loop: invoked through UI Automation, the
+# dialog's modal loop would run inside that call, and Qt's accessibility
+# would answer nothing of the dialog until it closed. Then it presses the
+# dialog's Convert button through UI Automation.
+function Convert-MediaSources([IntPtr] $Main) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    if (-not ('ChronoTV.Keys' -as [type])) {
+        Add-Type -Name Keys -Namespace ChronoTV -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);'
+    }
+    $A = [Windows.Automation.AutomationElement]
+    $named = { param($Name) New-Object Windows.Automation.PropertyCondition ($A::NameProperty), $Name }
+    $typed = { param($Type) New-Object Windows.Automation.PropertyCondition ($A::ControlTypeProperty), $Type }
+    # A key's press and release, as Windows posts them (WM_KEYDOWN, WM_KEYUP).
+    $press = {
+        param([IntPtr] $Window, [int] $Key)
+        [ChronoTV.Keys]::PostMessageW($Window, 0x100, [IntPtr] $Key, [IntPtr] 1) | Out-Null
+        [ChronoTV.Keys]::PostMessageW($Window, 0x101, [IntPtr] $Key, [IntPtr] ([long] 0xC0000001)) | Out-Null
+        Start-Sleep -Milliseconds 100
+    }
+
+    $tools = $A::FromHandle($Main).FindFirst('Descendants', (& $named 'Tools'))
+    if (-not $tools) { throw 'OBS has no Tools menu that UI Automation sees' }
+    $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $entry = $A::RootElement.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::MenuItem)), (& $named $conversion)))
+    } until ($entry -or $sw.Elapsed.TotalSeconds -gt 20)
+    if (-not $entry) { throw "the Tools menu has no $conversion" }
+    # The menu, and its window, which the keys go to.
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $menu = $walker.GetParent($entry)
+    $popup = $menu
+    while ($popup -and $popup.Current.NativeWindowHandle -eq 0) { $popup = $walker.GetParent($popup) }
+    if (-not $popup) { throw 'the Tools menu has no window' }
+    # Down moves past separators and disabled items, onto each enabled one.
+    $before = 0
+    for ($item = $walker.GetFirstChild($menu); $item -and -not $item.Equals($entry); $item = $walker.GetNextSibling($item)) {
+        if ($item.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -and $item.Current.IsEnabled) { $before++ }
+    }
+    $window = [IntPtr] $popup.Current.NativeWindowHandle
+    foreach ($step in 0..$before) { & $press $window 0x28 }
+    & $press $window 0x0D
+    "picked $conversion, $($before + 1) down the Tools menu"
+
+    $dialogNamed = New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::Window)), (& $named $conversion)
+    $buttonNamed = New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::Button)), (& $named 'Convert')
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 500
+        $button = $A::RootElement.FindFirst('Descendants', $buttonNamed)
+    } until ($button -or $sw.Elapsed.TotalSeconds -gt 30)
+    Save-Screen 'screen-convert'
+    if (-not $button) {
+        $dialog = $A::RootElement.FindFirst('Descendants', $dialogNamed)
+        throw "no Convert button in a $conversion dialog ($(if ($dialog) { 'which is open' } else { 'which never opened' }))"
+    }
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    "converting at $((Get-Date).ToUniversalTime().ToString('o'))"
+}
 Start-Transcript -Path "$out\receive.txt" | Out-Null
 $send = $null
 try {
@@ -72,9 +147,44 @@ try {
         Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = @{ alignment = 0; positionX = 640; positionY = 90 } } | Out-Null
         # The receiver under it, at 0.6 of the stream's size, 768 x 432,
         # listening for FFmpeg's call.
-        $taken = @{ url = 'srt://127.0.0.1:9000?mode=listener'; receiving_bypass = [bool] $Bypass }
-        $item = (Send-Obs 'CreateInput' @{ sceneName = $scene; inputName = 'ChronoTV Receiver'; inputKind = 'chronotv_receiver'; inputSettings = $taken }).sceneItemId
-        Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = @{ positionX = 256; positionY = 200; scaleX = 0.6; scaleY = 0.6 } } | Out-Null
+        $url = 'srt://127.0.0.1:9000?mode=listener'
+        $placed = @{ positionX = 256; positionY = 200; scaleX = 0.6; scaleY = 0.6 }
+        if ($Convert) {
+            # A Media Source in its place, with a range of its own, a crop,
+            # a video filter, and a second scene it's in, which the
+            # conversion carries over.
+            $media = @{ is_local_file = $false; input = $url; color_range = 1 }
+            $item = (Send-Obs 'CreateInput' @{ sceneName = $scene; inputName = 'ChronoTV Receiver'; inputKind = 'ffmpeg_source'; inputSettings = $media }).sceneItemId
+            Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = $placed + @{ cropLeft = 16; cropBottom = 8 } } | Out-Null
+            Send-Obs 'CreateSourceFilter' @{ sourceName = 'ChronoTV Receiver'; filterName = 'Color Correction'; filterKind = 'color_filter_v2'; filterSettings = @{} } | Out-Null
+            Send-Obs 'CreateScene' @{ sceneName = 'Second' } | Out-Null
+            Send-Obs 'CreateSceneItem' @{ sceneName = 'Second'; sourceName = 'ChronoTV Receiver' } | Out-Null
+            Start-Sleep -Seconds 2
+            Convert-MediaSources $main
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 500
+                $kind = (Send-Obs 'GetInputList').inputs | Where-Object inputName -EQ 'ChronoTV Receiver' | ForEach-Object inputKind
+            } until ($kind -eq 'chronotv_receiver' -or $sw.Elapsed.TotalSeconds -gt 20)
+            # What the conversion left, for analyze-receive.ps1.
+            $converted = [ordered] @{
+                kind = $kind
+                settings = (Send-Obs 'GetInputSettings' @{ inputName = 'ChronoTV Receiver' }).inputSettings
+                filters = @((Send-Obs 'GetSourceFilterList' @{ sourceName = 'ChronoTV Receiver' }).filters | ForEach-Object filterName)
+                scenes = @(foreach ($name in $scene, 'Second') {
+                        $found = (Send-Obs 'GetSceneItemList' @{ sceneName = $name }).sceneItems | Where-Object sourceName -EQ 'ChronoTV Receiver'
+                        if ($found) { $name }
+                    })
+                transform = (Send-Obs 'GetSceneItemTransform' @{ sceneName = $scene; sceneItemId = (Send-Obs 'GetSceneItemId' @{ sceneName = $scene; sourceName = 'ChronoTV Receiver' }).sceneItemId }).sceneItemTransform
+                media_sources = @((Send-Obs 'GetInputList' @{ inputKind = 'ffmpeg_source' }).inputs | ForEach-Object inputName)
+            }
+            $converted | ConvertTo-Json -Depth 6 | Set-Content "$out\convert$tag.json"
+            "converted to: $kind"
+        } else {
+            $taken = @{ url = $url; receiving_bypass = [bool] $Bypass }
+            $item = (Send-Obs 'CreateInput' @{ sceneName = $scene; inputName = 'ChronoTV Receiver'; inputKind = 'chronotv_receiver'; inputSettings = $taken }).sceneItemId
+            Send-Obs 'SetSceneItemTransform' @{ sceneName = $scene; sceneItemId = $item; sceneItemTransform = $placed } | Out-Null
+        }
         Start-Sleep -Seconds 3
 
         # Stamped on the grid from a moment ahead, and sent from then on.
@@ -112,6 +222,19 @@ try {
         # Every frame sent gets its turn, the slide after it's stamped, before
         # OBS closes.
         Start-Sleep -Seconds ($Slide + 3)
+        if ($Convert) {
+            # OBS's media controls on the receiver, through obs-websocket,
+            # which calls what the controls do (TriggerMediaInputAction), and
+            # the state each leaves it in, for analyze-receive.ps1.
+            $states = [ordered] @{ before = (Send-Obs 'GetMediaInputStatus' @{ inputName = 'ChronoTV Receiver' }).mediaState }
+            foreach ($action in 'PAUSE', 'PLAY', 'STOP', 'PLAY', 'RESTART') {
+                Send-Obs 'TriggerMediaInputAction' @{ inputName = 'ChronoTV Receiver'; mediaAction = "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_$action" } | Out-Null
+                Start-Sleep -Milliseconds 500
+                $states["$($states.Count) $action"] = (Send-Obs 'GetMediaInputStatus' @{ inputName = 'ChronoTV Receiver' }).mediaState
+            }
+            $states | ConvertTo-Json | Set-Content "$out\controls$tag.json"
+            "controls: $(($states.GetEnumerator() | ForEach-Object { "$($_.Key) -> $($_.Value)" }) -join ', ')"
+        }
         Stop-Obs $obs 'OBS' "screen-OBS-stuck$tag"
         "OBS exited at $((Get-Date).ToUniversalTime().ToString('o'))"
     }

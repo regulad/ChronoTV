@@ -41,8 +41,8 @@ use chronotv_core::FrameRate;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::codec::Parameters;
 use ffmpeg_next::ffi::{
-    AVInputFormat, av_find_input_format, avformat_alloc_context, avformat_close_input, avformat_find_stream_info,
-    avformat_open_input,
+    AV_DICT_IGNORE_SUFFIX, AVDictionary, AVInputFormat, av_dict_free, av_dict_get, av_dict_parse_string,
+    av_find_input_format, avformat_alloc_context, avformat_close_input, avformat_find_stream_info, avformat_open_input,
 };
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::interrupt;
@@ -77,6 +77,9 @@ pub struct Options {
     /// FFmpeg's name for the stream's format, as `mpegts`, or empty, for
     /// FFmpeg to tell it from the stream's first bytes ([`demuxer`]).
     pub format: String,
+    /// Options for FFmpeg as it opens the stream, `key=value` pairs
+    /// separated by spaces, as OBS's Media Source takes them ([`open`]).
+    pub ffmpeg_options: String,
     /// Whether to decode on the GPU where it can ([`Decoder::new`]).
     pub hardware: bool,
     /// Whether to show the stream from when its first frame arrives, paced
@@ -177,8 +180,8 @@ impl Receiver {
             log,
         });
         let reader = {
-            let (shared, url, format) = (Arc::clone(&shared), url.to_owned(), options.format.clone());
-            thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url, &format))
+            let (shared, url, options) = (Arc::clone(&shared), url.to_owned(), options.clone());
+            thread::Builder::new().name("chronotv receive: read".into()).spawn(move || read(&shared, &url, &options))
         };
         let decoder = {
             let shared = Arc::clone(&shared);
@@ -240,10 +243,23 @@ impl Drop for Receiver {
 }
 
 /// The reader's thread: opens the stream, and again whenever it ends.
-fn read(shared: &Arc<Shared>, url: &str, format: &str) {
-    let demuxer = demuxer(shared, format);
+fn read(shared: &Arc<Shared>, url: &str, options: &Options) {
+    let demuxer = demuxer(shared, &options.format);
+    // Said once, rather than at every opening.
+    let mut said = false;
     while !shared.stopped() {
-        match session(shared, url, demuxer) {
+        let ffmpeg_options = FfmpegOptions::parse(&options.ffmpeg_options, &mut |line| {
+            if !said {
+                (shared.log)(line);
+            }
+        });
+        let result = session(shared, url, demuxer, ffmpeg_options, &mut |line| {
+            if !said {
+                (shared.log)(line);
+            }
+        });
+        said = true;
+        match result {
             Ok(()) => (shared.log)(format!("{url} ended")),
             Err(ffmpeg::Error::Exit) => {}
             Err(error) => (shared.log)(format!("{url}: {error}")),
@@ -271,21 +287,85 @@ fn demuxer(shared: &Shared, format: &str) -> *const AVInputFormat {
     found
 }
 
+/// FFmpeg's options for opening a stream, as the Media Source parses them
+/// (`init_avformat` in `media.c`, OBS 33.0.0): `key=value` pairs separated by
+/// spaces, through `av_dict_parse_string`. A string it can't parse whole is
+/// logged, and what it parsed of it is used, as there.
+struct FfmpegOptions(*mut AVDictionary);
+
+impl FfmpegOptions {
+    fn parse(text: &str, log: &mut dyn FnMut(String)) -> Self {
+        let mut options = Self(ptr::null_mut());
+        if text.trim().is_empty() {
+            return options;
+        }
+        let Ok(pairs) = CString::new(text) else {
+            log("its FFmpeg options hold a NUL character, so none is used".to_owned());
+            return options;
+        };
+        // SAFETY: terminated strings; FFmpeg allocates the dictionary, which
+        // drop() frees.
+        let parsed = unsafe { av_dict_parse_string(&mut options.0, pairs.as_ptr(), c"=".as_ptr(), c" ".as_ptr(), 0) };
+        if parsed < 0 {
+            log(format!("its FFmpeg options aren't all key=value pairs: {}", ffmpeg::Error::from(parsed)));
+        }
+        options
+    }
+
+    /// The keys left, which FFmpeg didn't take.
+    fn keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        let mut entry = ptr::null();
+        loop {
+            // SAFETY: the dictionary is FFmpeg's, or null, and `entry` is one
+            // of its entries or null; the empty key with IGNORE_SUFFIX matches
+            // every entry in turn.
+            entry = unsafe { av_dict_get(self.0, c"".as_ptr(), entry, AV_DICT_IGNORE_SUFFIX) };
+            if entry.is_null() {
+                return keys;
+            }
+            // SAFETY: an entry's key is a terminated string.
+            keys.push(unsafe { std::ffi::CStr::from_ptr((*entry).key) }.to_string_lossy().into_owned());
+        }
+    }
+}
+
+impl Drop for FfmpegOptions {
+    fn drop(&mut self) {
+        // SAFETY: FFmpeg's dictionary, or null, which it takes too.
+        unsafe { av_dict_free(&mut self.0) };
+    }
+}
+
 /// Opens `url` as ffmpeg-next's `input_with_interrupt()` does (8.1.0's
-/// `src/format/mod.rs`), but in `demuxer`'s format, where there's one, which
-/// that can't take. FFmpeg asks `interrupt` while it waits.
-fn open(url: &str, demuxer: *const AVInputFormat, interrupt: impl FnMut() -> bool) -> Result<Input, ffmpeg::Error> {
+/// `src/format/mod.rs`), but in `demuxer`'s format, where there's one, and
+/// with `options`, neither of which that can take. FFmpeg asks `interrupt`
+/// while it waits. Options FFmpeg didn't take are logged.
+fn open(
+    url: &str,
+    demuxer: *const AVInputFormat,
+    mut options: FfmpegOptions,
+    log: &mut dyn FnMut(String),
+    interrupt: impl FnMut() -> bool,
+) -> Result<Input, ffmpeg::Error> {
     let path = CString::new(url).map_err(|_| ffmpeg::Error::InvalidData)?;
     // SAFETY: as input_with_interrupt() does: the context is FFmpeg's, which
     // avformat_open_input() frees where it fails, and the closure is FFmpeg's
-    // for good (`session()`). `demuxer` is null or one of FFmpeg's.
+    // for good (`session()`). `demuxer` is null or one of FFmpeg's, and the
+    // options are FFmpeg's dictionary, which it leaves what it didn't take
+    // in.
     unsafe {
         let mut context = avformat_alloc_context();
         if context.is_null() {
             return Err(ffmpeg::Error::Other { errno: ffmpeg::util::error::ENOMEM });
         }
         (*context).interrupt_callback = interrupt::new(Box::new(interrupt)).interrupt;
-        match avformat_open_input(&mut context, path.as_ptr(), demuxer, ptr::null_mut()) {
+        let opened = avformat_open_input(&mut context, path.as_ptr(), demuxer, &mut options.0);
+        let unused = options.keys();
+        if !unused.is_empty() {
+            log(format!("FFmpeg didn't take these of its FFmpeg options: {}", unused.join(", ")));
+        }
+        match opened {
             0 => match avformat_find_stream_info(context, ptr::null_mut()) {
                 found if found >= 0 => Ok(Input::wrap(context)),
                 error => {
@@ -300,7 +380,13 @@ fn open(url: &str, demuxer: *const AVInputFormat, interrupt: impl FnMut() -> boo
 
 /// One connection: every packet of its video goes to the decoder, until the
 /// stream ends or fails, or the receiver stops.
-fn session(shared: &Arc<Shared>, url: &str, demuxer: *const AVInputFormat) -> Result<(), ffmpeg::Error> {
+fn session(
+    shared: &Arc<Shared>,
+    url: &str,
+    demuxer: *const AVInputFormat,
+    ffmpeg_options: FfmpegOptions,
+    log: &mut dyn FnMut(String),
+) -> Result<(), ffmpeg::Error> {
     // FFmpeg asks this while it waits, on the network above all, and gives
     // up with `Exit` once it's true. ffmpeg-next never frees it: its
     // `interrupt::new()` hands FFmpeg the closure with `Box::into_raw`, and
@@ -313,7 +399,7 @@ fn session(shared: &Arc<Shared>, url: &str, demuxer: *const AVInputFormat) -> Re
         let stop = Arc::clone(&shared.stop);
         move || stop.load(Ordering::SeqCst)
     };
-    let mut input = open(url, demuxer, interrupt)?;
+    let mut input = open(url, demuxer, ffmpeg_options, log, interrupt)?;
     let (index, parameters) = {
         let stream = input.streams().best(media::Type::Video).ok_or(ffmpeg::Error::StreamNotFound)?;
         (stream.index(), stream.parameters())

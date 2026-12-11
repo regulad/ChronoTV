@@ -70,6 +70,21 @@ const S_HW_DECODE: &CStr = c"hw_decode";
 /// Receiving bypass: the stream shown from when its first frame arrives,
 /// rather than by the frame grid, for evaluation only. Off by default.
 const S_RECEIVING_BYPASS: &CStr = c"receiving_bypass";
+/// The Media Source's names for the same settings, with its values and
+/// defaults (`obs-ffmpeg-source.c`, OBS 33.0.0): Auto, and off.
+const S_COLOR_RANGE: &CStr = c"color_range";
+const S_LINEAR_ALPHA: &CStr = c"linear_alpha";
+/// The Media Source's name for the same setting: FFmpeg's options, which
+/// can hold a passphrase, as the URL can, so they stay out of the
+/// diagnostics too.
+const S_FFMPEG_OPTIONS: &CStr = c"ffmpeg_options";
+
+/// The Media Source's names for its hotkeys, so that the bindings of one
+/// converted to a receiver carry over (`convert.rs`).
+const HOTKEY_RESTART: &CStr = c"MediaSource.Restart";
+const HOTKEY_PLAY: &CStr = c"MediaSource.Play";
+const HOTKEY_PAUSE: &CStr = c"MediaSource.Pause";
+const HOTKEY_STOP: &CStr = c"MediaSource.Stop";
 
 /// The diagnostics' tag for whether the receiver sources that take a stream
 /// in are bypassed: `on`, `off`, or `mixed` ([`count_receiving`]).
@@ -125,16 +140,43 @@ struct Judging {
     judge: Judge,
 }
 
-/// What the source is set to receive.
+/// What the source is set to receive, and how it shows it.
 #[derive(Clone, PartialEq, Eq)]
 struct Settings {
     url: String,
-    /// Its format, its decoding, and whether it's bypassed.
+    /// Its format, FFmpeg's options, its decoding, and whether it's
+    /// bypassed: a change to any of them opens the stream again.
     options: Options,
+    /// How its frames are shown, which changes without opening it again.
+    look: Look,
+}
+
+/// How a source shows its frames, as the Media Source's settings of the same
+/// names do (`mp_media_next_video` in `media.c`, OBS 33.0.0).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Look {
+    /// `color_range`: Auto, each frame's own range, or Limited or Full in
+    /// its place (the Media Source's `force_range`).
+    range: sys::video_range_type,
+    /// `linear_alpha`: its frames flagged `OBS_SOURCE_FRAME_LINEAR_ALPHA`,
+    /// which has OBS apply their alpha in linear space.
+    linear_alpha: bool,
+}
+
+/// Where OBS's media controls and the source's hotkeys have left it, as the
+/// Media Source's are: playing, paused, which freezes its picture while the
+/// stream keeps coming, so that playing again goes back to the stream's live
+/// frame, or stopped, which lets the stream go, and clears the picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Playing,
+    Paused,
+    Stopped,
 }
 
 struct Showing {
     settings: Settings,
+    control: Control,
     receiver: Option<Receiver>,
     /// The clocks' last pairing, kept through a failed one.
     offset_ns: Option<i64>,
@@ -148,10 +190,37 @@ struct Showing {
     warned_codec: bool,
 }
 
+impl Showing {
+    /// Starts receiving what the settings name, where there's a URL, from a
+    /// fresh count of its frames and warnings, and counts it as receiving
+    /// ([`count_receiving`]).
+    fn start(&mut self) {
+        self.receiver = receive(&self.settings);
+        if self.receiver.is_some() {
+            count_receiving(self.settings.options.bypass, true);
+        }
+        self.tally = Tally::default();
+        self.judging = Judging::default();
+        self.warned_software = false;
+        self.warned_codec = false;
+    }
+
+    /// Lets the stream go, and counts it out. Its threads end before this
+    /// returns, so a port is free to listen on again.
+    fn end(&mut self) {
+        if let Some(receiver) = self.receiver.take() {
+            count_receiving(self.settings.options.bypass, false);
+            drop(receiver);
+        }
+    }
+}
+
 struct Source {
     /// libobs's source, which outlives this.
     source: *mut sys::obs_source_t,
     showing: Mutex<Showing>,
+    /// Its hotkeys, as the Media Source's: Restart, Play and Pause, and Stop.
+    hotkeys: (sys::obs_hotkey_id, sys::obs_hotkey_pair_id, sys::obs_hotkey_id),
 }
 
 /// Judges the window, once it's [`JUDGE_FRAMES`] long, and warns of what the
@@ -342,22 +411,20 @@ pub fn bypassed() -> bool {
     obs::lock(&RECEIVING).1 > 0
 }
 
-/// Counts a source that takes a stream in as it starts (`started`) or stops,
-/// and tags the diagnostics' scope with whether the sources that take one in
-/// are bypassed: `on`, `off`, or `mixed`, and with nothing while none does.
-/// Sentry merges the scope's tags into each output's transaction as it
-/// finishes (AGENTS.md, "Diagnostics"), so a stream or a recording made while
-/// the receivers were bypassed says so, as an A/B test of them needs.
-fn count_receiving(settings: &Settings, started: bool) {
-    if settings.url.is_empty() {
-        return;
-    }
+/// Counts a source's receiver, `bypass`ed or not, as it starts (`started`)
+/// or stops, and tags the diagnostics' scope with whether the sources that
+/// take a stream in are bypassed: `on`, `off`, or `mixed`, and with nothing
+/// while none does. Sentry merges the scope's tags into each output's
+/// transaction as it finishes (AGENTS.md, "Diagnostics"), so a stream or a
+/// recording made while the receivers were bypassed says so, as an A/B test
+/// of them needs.
+fn count_receiving(bypass: bool, started: bool) {
     let mut counts = obs::lock(&RECEIVING);
     let (receiving, bypassed) = &mut *counts;
     let step = |count: &mut u32| *count = if started { count.saturating_add(1) } else { count.saturating_sub(1) };
 
     step(receiving);
-    if settings.options.bypass {
+    if bypass {
         step(bypassed);
     }
     match (*receiving, *bypassed) {
@@ -377,18 +444,32 @@ fn count_receiving(settings: &Settings, started: bool) {
 unsafe fn settings_of(settings: *mut sys::obs_data_t) -> Settings {
     // SAFETY: the names are terminated, and libobs returns a terminated
     // string, which is copied before the settings change.
-    let (url, format, hardware, bypass) = unsafe {
+    let (url, format, ffmpeg_options, hardware, bypass, range, linear_alpha) = unsafe {
         (
             obs::string(sys::obs_data_get_string(settings, S_URL.as_ptr())),
             obs::string(sys::obs_data_get_string(settings, S_INPUT_FORMAT.as_ptr())),
+            obs::string(sys::obs_data_get_string(settings, S_FFMPEG_OPTIONS.as_ptr())),
             sys::obs_data_get_bool(settings, S_HW_DECODE.as_ptr()),
             sys::obs_data_get_bool(settings, S_RECEIVING_BYPASS.as_ptr()),
+            sys::obs_data_get_int(settings, S_COLOR_RANGE.as_ptr()),
+            sys::obs_data_get_bool(settings, S_LINEAR_ALPHA.as_ptr()),
         )
     };
+    // Anything but Limited or Full is Auto, as the Media Source has it.
+    let range = [sys::VIDEO_RANGE_PARTIAL, sys::VIDEO_RANGE_FULL]
+        .into_iter()
+        .find(|known| i64::from(*known) == range)
+        .unwrap_or(sys::VIDEO_RANGE_DEFAULT);
 
     Settings {
         url: url.unwrap_or_default().trim().to_owned(),
-        options: Options { format: format.unwrap_or_default().trim().to_owned(), hardware, bypass },
+        options: Options {
+            format: format.unwrap_or_default().trim().to_owned(),
+            ffmpeg_options: ffmpeg_options.unwrap_or_default().trim().to_owned(),
+            hardware,
+            bypass,
+        },
+        look: Look { range, linear_alpha },
     }
 }
 
@@ -444,16 +525,25 @@ const fn video_trc(transfer: Transfer) -> u8 {
 /// the GPU, by the matrix and range OBS's media pipeline gives such a frame
 /// (`mp_media_next_video` in `shared/media-playback/media-playback/media.c`).
 /// Its peak brightness is left unknown, as that pipeline leaves it for a
-/// stream that MPEG-TS carries (`chronotv_receive`'s `decode.rs`).
-fn output(source: *mut sys::obs_source_t, picture: &Picture, timestamp: u64) {
+/// stream that MPEG-TS carries (`chronotv_receive`'s `decode.rs`). Its range
+/// is the frame's own, or the one `look` puts in its place, and it's flagged
+/// for linear alpha where `look` asks, as that pipeline does both.
+fn output(source: *mut sys::obs_source_t, picture: &Picture, timestamp: u64, look: Look) {
     let color = picture.color();
+    let full_range = match look.range {
+        sys::VIDEO_RANGE_FULL => true,
+        sys::VIDEO_RANGE_PARTIAL => false,
+        _ => color.full_range,
+    };
     let mut frame = sys::obs_source_frame {
         width: picture.width(),
         height: picture.height(),
         timestamp,
         format: video_format(picture.layout()),
-        full_range: color.full_range,
+        full_range,
         trc: video_trc(color.transfer),
+        // A frame's flags are a byte, and the flag, 1 << 0, a #define's int.
+        flags: if look.linear_alpha { sys::OBS_SOURCE_FRAME_LINEAR_ALPHA as u8 } else { 0 },
         ..Default::default()
     };
     for (plane, (rows, stride)) in picture.planes().take(sys::MAX_AV_PLANES as usize).enumerate() {
@@ -462,7 +552,7 @@ fn output(source: *mut sys::obs_source_t, picture: &Picture, timestamp: u64) {
         frame.data[plane] = rows.as_ptr().cast_mut();
         frame.linesize[plane] = stride;
     }
-    let range = if color.full_range { sys::VIDEO_RANGE_FULL } else { sys::VIDEO_RANGE_DEFAULT };
+    let range = if full_range { sys::VIDEO_RANGE_FULL } else { sys::VIDEO_RANGE_DEFAULT };
     // SAFETY: libobs fills the frame's arrays, of the sizes it declares them
     // with. It reads the planes, which the picture keeps until this returns,
     // as it copies them into a frame of its own (`cache_video`), and keeps
@@ -483,9 +573,20 @@ fn output(source: *mut sys::obs_source_t, picture: &Picture, timestamp: u64) {
     }
 }
 
+/// What [`take`] got for the frame OBS is about to render: the picture, that
+/// frame's time, and how to show it; and whether it's the first the stream
+/// showed since it was taken in.
+struct Taken {
+    frame: Option<(Arc<Picture>, u64, Look)>,
+    first: bool,
+}
+
 /// Asks the stream for the frame that belongs to the frame OBS is about to
-/// render, and counts what it got: the picture, and that frame's time.
-fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
+/// render, and counts what it got. Paused, it asks all the same, so that the
+/// stream's frames are let go as their turns pass and playing again shows
+/// the live one, but it shows and counts none.
+fn take(source: &Source) -> Taken {
+    let nothing = Taken { frame: None, first: false };
     let mut showing = obs::lock(&source.showing);
     let showing = &mut *showing;
 
@@ -495,7 +596,7 @@ fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
     }
     let (Some(offset_ns), Some(rate), Some(receiver)) = (showing.offset_ns, obs::frame_rate(), &showing.receiver)
     else {
-        return None;
+        return nothing;
     };
     // SAFETY: it takes no arguments, and reads the frame's time.
     let cts = unsafe { sys::obs_get_video_frame_time() };
@@ -506,8 +607,12 @@ fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
     let ptp_ns = grid::ptp_ns_from_utc(if bypass { utc_ns.saturating_sub(clock::slide_ns()) } else { utc_ns });
     let want = grid::index(rate, ptp_ns);
 
-    showing.tally.asked += 1;
     let picture = receiver.take(rate, want);
+    if showing.control == Control::Paused {
+        return nothing;
+    }
+    let first = picture.is_some() && showing.tally.shown == 0;
+    showing.tally.asked += 1;
     match &picture {
         Some(picture) => {
             let stamped = grid::ptp_ns_from_misp(picture.stamp().misp_us);
@@ -523,7 +628,7 @@ fn take(source: &Source) -> Option<(Arc<Picture>, u64)> {
     warn_codec(&mut showing.warned_codec, receiver, &showing.settings.url, source.source);
     judge(&mut showing.judging, receiver, rate, (showing.warned_codec, bypass), &showing.settings.url, source.source);
     warn_software(&mut showing.warned_software, receiver, &showing.settings.url, source.source);
-    picture.map(|picture| (picture, cts))
+    Taken { frame: picture.map(|picture| (picture, cts, showing.settings.look)), first }
 }
 
 /// libobs's tick callback, before it ticks any source.
@@ -533,9 +638,170 @@ unsafe extern "C" fn on_tick(data: *mut c_void, _seconds: f32) {
     let source = unsafe { &*data.cast::<Source>() };
 
     diagnostics::guard((), || {
-        // The source's state is let go before libobs takes the picture.
-        if let Some((picture, cts)) = take(source) {
-            output(source.source, &picture, cts);
+        // The source's state is let go before libobs takes the picture, and
+        // before it tells OBS's media controls the stream has started, whose
+        // handlers ask the source's state.
+        let taken = take(source);
+        if let Some((picture, cts, look)) = taken.frame {
+            output(source.source, &picture, cts, look);
+        }
+        if taken.first {
+            // SAFETY: libobs's source, alive until destroy() has removed
+            // this callback; the controls show the stream playing from here.
+            unsafe { sys::obs_source_media_started(source.source) };
+        }
+    });
+}
+
+/// OBS's media controls and the hotkeys: plays, or pauses, which freezes the
+/// picture ([`Control`]). Playing a stopped source takes its stream in
+/// again. libobs runs it in the source's own tick, on the graphics thread
+/// (`process_media_actions` in `obs-source.c`).
+unsafe extern "C" fn media_play_pause(data: *mut c_void, pause: bool) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        let mut showing = obs::lock(&source.showing);
+        match (pause, showing.control) {
+            (true, Control::Playing) => showing.control = Control::Paused,
+            (false, Control::Paused) => showing.control = Control::Playing,
+            (false, Control::Stopped) => {
+                showing.control = Control::Playing;
+                showing.start();
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Takes the stream in again, as a new connection, as the Media Source's
+/// Restart does.
+unsafe extern "C" fn media_restart(data: *mut c_void) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        let mut showing = obs::lock(&source.showing);
+        showing.end();
+        showing.control = Control::Playing;
+        showing.start();
+    });
+}
+
+/// Lets the stream go, and clears the picture, until Play or Restart.
+unsafe extern "C" fn media_stop(data: *mut c_void) {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        {
+            let mut showing = obs::lock(&source.showing);
+            showing.end();
+            showing.control = Control::Stopped;
+        }
+        // SAFETY: a null frame clears the source's picture, outside its
+        // state's lock, as on_tick() hands one over.
+        unsafe { sys::obs_source_output_video(source.source, ptr::null()) };
+    });
+}
+
+/// Where the controls have left it: opening until its first frame shows,
+/// and nothing without a URL.
+unsafe extern "C" fn media_get_state(data: *mut c_void) -> sys::obs_media_state {
+    // SAFETY: data is the source create() made, alive until destroy().
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard(sys::OBS_MEDIA_STATE_NONE, || {
+        let showing = obs::lock(&source.showing);
+        match showing.control {
+            Control::Stopped => sys::OBS_MEDIA_STATE_STOPPED,
+            Control::Paused => sys::OBS_MEDIA_STATE_PAUSED,
+            Control::Playing if showing.receiver.is_none() => sys::OBS_MEDIA_STATE_NONE,
+            Control::Playing if showing.tally.shown == 0 => sys::OBS_MEDIA_STATE_OPENING,
+            Control::Playing => sys::OBS_MEDIA_STATE_PLAYING,
+        }
+    })
+}
+
+/// Whether a hotkey of the source's should act: pressed, while the source
+/// shows, as the Media Source's hotkeys act (`obs-ffmpeg-source.c`).
+fn acts(source: &Source, pressed: bool) -> bool {
+    // SAFETY: libobs's source outlives this one's data.
+    pressed && unsafe { sys::obs_source_showing(source.source) }
+}
+
+unsafe extern "C" fn restart_hotkey(
+    data: *mut c_void,
+    _id: sys::obs_hotkey_id,
+    _hotkey: *mut sys::obs_hotkey_t,
+    pressed: bool,
+) {
+    // SAFETY: data is the source create() made, whose hotkeys destroy()
+    // unregisters before it goes.
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        if acts(source, pressed) {
+            // SAFETY: libobs's source, which queues the restart for its tick.
+            unsafe { sys::obs_source_media_restart(source.source) };
+        }
+    });
+}
+
+unsafe extern "C" fn play_hotkey(
+    data: *mut c_void,
+    _id: sys::obs_hotkey_pair_id,
+    _hotkey: *mut sys::obs_hotkey_t,
+    pressed: bool,
+) -> bool {
+    // SAFETY: as restart_hotkey()'s.
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard(false, || {
+        let playing = obs::lock(&source.showing).control == Control::Playing;
+        if playing || !acts(source, pressed) {
+            return false;
+        }
+        // SAFETY: libobs's source, which queues the play for its tick.
+        unsafe { sys::obs_source_media_play_pause(source.source, false) };
+        true
+    })
+}
+
+unsafe extern "C" fn pause_hotkey(
+    data: *mut c_void,
+    _id: sys::obs_hotkey_pair_id,
+    _hotkey: *mut sys::obs_hotkey_t,
+    pressed: bool,
+) -> bool {
+    // SAFETY: as restart_hotkey()'s.
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard(false, || {
+        let playing = obs::lock(&source.showing).control == Control::Playing;
+        if !playing || !acts(source, pressed) {
+            return false;
+        }
+        // SAFETY: libobs's source, which queues the pause for its tick.
+        unsafe { sys::obs_source_media_play_pause(source.source, true) };
+        true
+    })
+}
+
+unsafe extern "C" fn stop_hotkey(
+    data: *mut c_void,
+    _id: sys::obs_hotkey_id,
+    _hotkey: *mut sys::obs_hotkey_t,
+    pressed: bool,
+) {
+    // SAFETY: as restart_hotkey()'s.
+    let source = unsafe { &*data.cast::<Source>() };
+
+    diagnostics::guard((), || {
+        if acts(source, pressed) {
+            // SAFETY: libobs's source, which queues the stop for its tick.
+            unsafe { sys::obs_source_media_stop(source.source) };
         }
     });
 }
@@ -548,22 +814,52 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, source: *mut sys::ob
     diagnostics::guard(ptr::null_mut(), || {
         // SAFETY: libobs passes the new source's settings.
         let settings = unsafe { settings_of(settings) };
-        let receiver = receive(&settings);
-        count_receiving(&settings, true);
-        let showing = Showing {
+        let mut showing = Showing {
             settings,
-            receiver,
+            control: Control::Playing,
+            receiver: None,
             offset_ns: None,
             tally: Tally::default(),
             judging: Judging::default(),
             warned_software: false,
             warned_codec: false,
         };
-        let data: *mut Source = Box::into_raw(Box::new(Source { source, showing: Mutex::new(showing) }));
+        showing.start();
+        let data: *mut Source =
+            Box::into_raw(Box::new(Source { source, showing: Mutex::new(showing), hotkeys: (0, 0, 0) }));
 
         // SAFETY: the source is the one libobs is creating, and the data
-        // stays where it is until destroy() has removed the callback.
+        // stays where it is until destroy() has removed the callback and
+        // unregistered the hotkeys; nothing else has it yet. The hotkeys'
+        // names and descriptions are terminated, and libobs copies them.
         unsafe {
+            (*data).hotkeys = (
+                sys::obs_hotkey_register_source(
+                    source,
+                    HOTKEY_RESTART.as_ptr(),
+                    obs::text_ptr(c"ReceiverSource.Restart"),
+                    Some(restart_hotkey),
+                    data.cast(),
+                ),
+                sys::obs_hotkey_pair_register_source(
+                    source,
+                    HOTKEY_PLAY.as_ptr(),
+                    obs::text_ptr(c"ReceiverSource.Play"),
+                    HOTKEY_PAUSE.as_ptr(),
+                    obs::text_ptr(c"ReceiverSource.Pause"),
+                    Some(play_hotkey),
+                    Some(pause_hotkey),
+                    data.cast(),
+                    data.cast(),
+                ),
+                sys::obs_hotkey_register_source(
+                    source,
+                    HOTKEY_STOP.as_ptr(),
+                    obs::text_ptr(c"ReceiverSource.Stop"),
+                    Some(stop_hotkey),
+                    data.cast(),
+                ),
+            );
             sys::obs_source_set_async_unbuffered(source, true);
             sys::obs_add_tick_callback(Some(on_tick), data.cast());
         }
@@ -578,21 +874,22 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
         // this returns, and none runs after.
         unsafe { sys::obs_remove_tick_callback(Some(on_tick), data) };
         // SAFETY: data is the source create() made, which nothing uses after
-        // this.
-        let source = unsafe { Box::from_raw(data.cast::<Source>()) };
-        let receiver = {
-            let mut showing = obs::lock(&source.showing);
-            let receiver = showing.receiver.take();
-
-            if let Some(receiver) = &receiver {
-                obs::info(&report(&showing, receiver.counts()));
-            }
-            count_receiving(&showing.settings, false);
-            receiver
+        // this: its hotkeys go first, as the Media Source's do, and libobs
+        // calls a hotkey under the lock that unregistering it takes.
+        let source = unsafe {
+            let (restart, play_pause, stop) = (*data.cast::<Source>()).hotkeys;
+            sys::obs_hotkey_unregister(restart);
+            sys::obs_hotkey_pair_unregister(play_pause);
+            sys::obs_hotkey_unregister(stop);
+            Box::from_raw(data.cast::<Source>())
         };
+        let mut showing = obs::lock(&source.showing);
 
+        if let Some(receiver) = &showing.receiver {
+            obs::info(&report(&showing, receiver.counts()));
+        }
         // Its threads end here.
-        drop(receiver);
+        showing.end();
     });
 }
 
@@ -606,18 +903,16 @@ unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
         let settings = unsafe { settings_of(settings) };
         let mut showing = obs::lock(&source.showing);
 
-        if settings != showing.settings {
+        if settings.url != showing.settings.url || settings.options != showing.settings.options {
             // The old stream's threads end before the new one's start, so a
-            // port is free to listen on again.
-            drop(showing.receiver.take());
-            count_receiving(&showing.settings, false);
-            showing.receiver = receive(&settings);
-            count_receiving(&settings, true);
+            // port is free to listen on again. New settings play, as the
+            // Media Source's restart it.
+            showing.end();
             showing.settings = settings;
-            showing.tally = Tally::default();
-            showing.judging = Judging::default();
-            showing.warned_software = false;
-            showing.warned_codec = false;
+            showing.control = Control::Playing;
+            showing.start();
+        } else {
+            showing.settings.look = settings.look;
         }
     });
 }
@@ -630,6 +925,9 @@ unsafe extern "C" fn defaults(settings: *mut sys::obs_data_t) {
         sys::obs_data_set_default_string(settings, S_INPUT_FORMAT.as_ptr(), DEFAULT_INPUT_FORMAT.as_ptr());
         sys::obs_data_set_default_bool(settings, S_RECEIVING_BYPASS.as_ptr(), false);
         sys::obs_data_set_default_bool(settings, S_HW_DECODE.as_ptr(), true);
+        sys::obs_data_set_default_int(settings, S_COLOR_RANGE.as_ptr(), i64::from(sys::VIDEO_RANGE_DEFAULT));
+        sys::obs_data_set_default_bool(settings, S_LINEAR_ALPHA.as_ptr(), false);
+        sys::obs_data_set_default_string(settings, S_FFMPEG_OPTIONS.as_ptr(), c"".as_ptr());
     }
 }
 
@@ -660,6 +958,34 @@ unsafe extern "C" fn properties(_data: *mut c_void) -> *mut sys::obs_properties_
                 S_HW_DECODE.as_ptr(),
                 obs::text_ptr(c"ReceiverSource.HardwareDecode"),
             );
+            // In the Media Source's order, with its values.
+            let range = sys::obs_properties_add_list(
+                properties,
+                S_COLOR_RANGE.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.ColorRange"),
+                sys::OBS_COMBO_TYPE_LIST,
+                sys::OBS_COMBO_FORMAT_INT,
+            );
+            for (text, value) in [
+                (c"ReceiverSource.ColorRange.Auto", sys::VIDEO_RANGE_DEFAULT),
+                (c"ReceiverSource.ColorRange.Partial", sys::VIDEO_RANGE_PARTIAL),
+                (c"ReceiverSource.ColorRange.Full", sys::VIDEO_RANGE_FULL),
+            ] {
+                sys::obs_property_list_add_int(range, obs::text_ptr(text), i64::from(value));
+            }
+            sys::obs_properties_add_bool(
+                properties,
+                S_LINEAR_ALPHA.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.LinearAlpha"),
+            );
+            let options = sys::obs_properties_add_text(
+                properties,
+                S_FFMPEG_OPTIONS.as_ptr(),
+                obs::text_ptr(c"ReceiverSource.FFmpegOptions"),
+                sys::OBS_TEXT_DEFAULT,
+            );
+
+            sys::obs_property_set_long_description(options, obs::text_ptr(c"ReceiverSource.FFmpegOptionsHelp"));
             let bypass = sys::obs_properties_add_bool(
                 properties,
                 S_RECEIVING_BYPASS.as_ptr(),
@@ -677,7 +1003,9 @@ pub fn register() {
     let info = sys::obs_source_info {
         id: c"chronotv_receiver".as_ptr(),
         type_: sys::OBS_SOURCE_TYPE_INPUT,
-        output_flags: sys::OBS_SOURCE_ASYNC_VIDEO,
+        // With OBS's media controls, as the Media Source has them: a live
+        // stream has no duration, so their slider and timer stay off.
+        output_flags: sys::OBS_SOURCE_ASYNC_VIDEO | sys::OBS_SOURCE_CONTROLLABLE_MEDIA,
         icon_type: sys::OBS_ICON_TYPE_MEDIA,
         get_name: Some(name),
         create: Some(create),
@@ -685,6 +1013,10 @@ pub fn register() {
         update: Some(update),
         get_defaults: Some(defaults),
         get_properties: Some(properties),
+        media_play_pause: Some(media_play_pause),
+        media_restart: Some(media_restart),
+        media_stop: Some(media_stop),
+        media_get_state: Some(media_get_state),
         ..Default::default()
     };
 

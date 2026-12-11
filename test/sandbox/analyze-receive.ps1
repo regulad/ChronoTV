@@ -12,6 +12,9 @@
 # says it was bypassed, and showed nearly every frame, each as long after its
 # stamp as the others, give or take a frame, and less long than the slide,
 # which it ignores.
+# With -Convert, the receiver source was a Media Source first, which the
+# conversion must have made a receiver of, with its stream and color range,
+# its crop and filter, in both its scenes, leaving no Media Source behind.
 # The frames it held the one before for aren't counted: once the stream
 # stops, it holds its last until OBS closes. Whether the pictures look right
 # is for whoever looks at them.
@@ -20,7 +23,8 @@ param(
     # What receive.ps1 was given.
     [int] $Seconds = 60,
     [int] $Slide = 8,
-    [switch] $Bypass
+    [switch] $Bypass,
+    [switch] $Convert
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,8 +37,12 @@ $failed = @()
 $slid = "the clock slide is -$Slide.000 s, from ChronoTV's settings"
 if (-not ($logs | Select-String -SimpleMatch $slid)) { $failed += "OBS never logged: $slid" }
 
-# The receiver source logs under the plugin's name, chronotv.
-$account = $logs | Select-String -Pattern '\[chronotv\].*the receiver of .* asked for' | Select-Object -Last 1
+# The receiver source logs under the plugin's name, chronotv: its fullest
+# account, which is its last, unless the media controls started it over
+# (-Convert).
+$account = $logs | Select-String -Pattern '\[chronotv\].*the receiver of .* asked for' |
+    Sort-Object { [int] [regex]::Match($_.Line, 'it showed (\d+)').Groups[1].Value } |
+    Select-Object -Last 1
 if (-not $account) {
     "FAIL: the receiver source logged nothing. Did OBS load the plugin, which links OBS's FFmpeg by its major versions?"
     exit 1
@@ -72,6 +80,38 @@ if ($read.Groups[2].Success) {
 # stream should set off.
 foreach ($warning in $logs | Select-String -Pattern 'gets its stream too late|without MISB ST 0604 stamps|off ST 2059-1''s frame grid') {
     $failed += "it warned: $($warning.Line)"
+}
+if ($Convert) {
+    $file = Join-Path $Out 'convert.json'
+    if (-not (Test-Path $file)) {
+        $failed += 'receive.ps1 kept no convert.json: the conversion never ran'
+    } else {
+        $converted = Get-Content $file -Raw | ConvertFrom-Json
+        "Converted: $($converted.kind), in $($converted.scenes -join ', '), with filters $($converted.filters -join ', ')."
+        if ($converted.kind -ne 'chronotv_receiver') { $failed += "the source is $($converted.kind) after the conversion" }
+        if ($converted.settings.url -ne 'srt://127.0.0.1:9000?mode=listener') { $failed += "its URL is $($converted.settings.url)" }
+        if ($converted.settings.color_range -ne 1) { $failed += "its color range is $($converted.settings.color_range), not Limited's 1" }
+        if ($converted.filters -notcontains 'Color Correction') { $failed += 'its video filter is gone' }
+        if (@($converted.scenes).Count -ne 2) { $failed += "it's in $(@($converted.scenes).Count) scenes, not 2" }
+        if ($converted.transform.cropLeft -ne 16 -or $converted.transform.cropBottom -ne 8) { $failed += 'its crop is gone' }
+        if ([math]::Abs($converted.transform.scaleX - 0.6) -gt 0.001) { $failed += "its scale is $($converted.transform.scaleX)" }
+        if (@($converted.media_sources).Count) { $failed += "Media Sources are left: $($converted.media_sources -join ', ')" }
+    }
+    if (-not ($logs | Select-String -SimpleMatch 'converted the Media Source "ChronoTV Receiver"')) {
+        $failed += "OBS never logged the conversion"
+    }
+    # OBS's media controls: playing once it showed frames, paused and
+    # playing again, stopped, and opening once played or restarted without
+    # a sender.
+    $file = Join-Path $Out 'controls.json'
+    if (-not (Test-Path $file)) {
+        $failed += 'receive.ps1 kept no controls.json: the media controls were never tried'
+    } else {
+        $states = @((Get-Content $file -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $_.Value -replace '^OBS_MEDIA_STATE_', '' })
+        $expected = 'PLAYING', 'PAUSED', 'PLAYING', 'STOPPED', 'OPENING', 'OPENING'
+        "Media controls: $($states -join ', ')."
+        if (($states -join ',') -ne ($expected -join ',')) { $failed += "the media controls left it $($states -join ', '), not $($expected -join ', ')" }
+    }
 }
 $pictures = @(Get-ChildItem $Out -Filter 'receive-*.png')
 "Pictures of the scene: $($pictures.Count), in $Out"

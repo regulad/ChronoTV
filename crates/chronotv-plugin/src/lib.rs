@@ -38,6 +38,7 @@ compile_error!("ChronoTV is an OBS plugin for Windows (AGENTS.md, \"Scope\")");
 
 mod clock_source;
 mod clock_status;
+mod convert;
 mod dialog;
 mod disciplined_clock;
 mod frame_status;
@@ -178,6 +179,7 @@ fn load() {
     clock_source::register();
     receiver_source::register();
     settings::add_menu_item();
+    convert::add_menu_item();
     // SAFETY: the callback is removed, with the same null param, as the
     // module unloads.
     unsafe { sys::obs_frontend_add_event_callback(Some(on_frontend_event), ptr::null_mut()) };
