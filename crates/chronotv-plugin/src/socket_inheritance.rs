@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Keeps libsrt's sockets out of the processes OBS starts, which OBS passes
-//! every inheritable handle on to (AGENTS.md, "Receiving";
-//! obsproject/obs-studio#13506).
+//! every inheritable handle on to (AGENTS.md, "Receiving").
+//!
+//! This is a workaround for <https://github.com/obsproject/obs-studio/issues/13506>.
 //!
 //! OBS starts a recording's muxer, `obs-ffmpeg-mux.exe`, with every
 //! inheritable handle of its own: `os_process_pipe_create` in
