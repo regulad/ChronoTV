@@ -39,7 +39,7 @@ chronotv-timesync = { path = "crates/chronotv-timesync" }
 
 # From crates.io, each pinned by its checksum in Cargo.lock, which the builds
 # keep to (--locked); Dependabot proposes their releases.
-bindgen = "0.72"
+bindgen = "0.73"
 bitflags = "2"
 cc = "1"
 # FFmpeg, for the receiver (AGENTS.md, "Receiving"), as Koala links it. Its
