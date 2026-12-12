@@ -15,10 +15,14 @@ dialogs
 DSN
 eduroam
 FILETIME
+filtergraph
+FreeType
 genlock
 genlocks
 gersemi
+glibc
 gnulib
+GnuTLS
 GStreamer
 GTF
 gtf
@@ -32,12 +36,15 @@ libcaption
 libclang
 libobs
 libsrt
+mbedTLS
+Mbit
 mday
 MISB
 MISP
 modeline
 monospace
 MPack
+multiarch
 muxed
 MXL
 NAL
@@ -57,6 +64,7 @@ rustfmt
 sdr
 SEI
 SMPTE
+strftime
 subkey
 sws
 swscale
@@ -80,6 +88,7 @@ WinHTTP
 Winsock
 wtoi
 xorg
+Xvfb
 Yami
 yday
 YUV

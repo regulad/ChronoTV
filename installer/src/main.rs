@@ -551,7 +551,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let (version, product_version) = versions_of(&plugin)?;
     let notices = target(root).join(notices::FILE);
     std::fs::create_dir_all(notices.parent().ok_or("no folder for the notices")?)?;
-    std::fs::write(&notices, notices::generate(root)?)?;
+    std::fs::write(&notices, notices::generate(root, notices::Product::Windows)?)?;
     // The File key, the component, the `short|long` name, the source, and
     // whether it's vital.
     let mut payload = vec![
@@ -643,11 +643,34 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
 }
 
 const USAGE: &str = "usage: chronotv-msi [--build-dir DIR] [--config NAME] [--out PATH]\n       \
-                     chronotv-msi winget MSI --installer-url URL [--out DIR]";
+                     chronotv-msi winget MSI --installer-url URL [--out DIR]\n       \
+                     chronotv-msi linux-notices [--out PATH]";
+
+/// Writes Linux's tarball's third-party notices to `out` (by default
+/// `target/notices/linux/THIRD-PARTY-NOTICES.txt`), which build.yml packs
+/// into each tarball.
+fn linux_notices(root: &Path, out: Option<PathBuf>) -> Result<()> {
+    let out = out.unwrap_or_else(|| target(root).join("notices").join("linux").join(notices::FILE));
+    std::fs::create_dir_all(out.parent().ok_or("no folder for --out")?)?;
+    std::fs::write(&out, notices::generate(root, notices::Product::Linux)?)?;
+    println!("{}", out.display());
+    Ok(())
+}
 
 fn main() -> Result<()> {
     let root = root();
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "linux-notices") {
+        args.next();
+        let mut out = None;
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
+                _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
+            }
+        }
+        return linux_notices(&root, out);
+    }
     if args.peek().is_some_and(|a| a == "winget") {
         args.next();
         let (mut msi, mut url, mut out) = (None, None, None);

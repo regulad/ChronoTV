@@ -14,7 +14,7 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #![allow(clippy::all)]
 
-#[cfg(not(windows))]
-compile_error!("ChronoTV is an OBS plugin for Windows (AGENTS.md, \"Scope\")");
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("ChronoTV is an OBS plugin for Windows and Linux (AGENTS.md, \"Scope\")");
 
 include!(concat!(env!("OUT_DIR"), "/obs.rs"));

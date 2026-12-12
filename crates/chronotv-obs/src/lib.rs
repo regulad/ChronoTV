@@ -15,8 +15,8 @@
 //!   module's name, which has `obs_log()`, for OBS's log under that name
 //!   ([`log`]), and the version, `buildspec.json`'s ([`version`]).
 
-#[cfg(not(windows))]
-compile_error!("ChronoTV's OBS modules are for Windows (AGENTS.md, \"Scope\")");
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("ChronoTV's OBS modules are for Windows and Linux (AGENTS.md, \"Scope\")");
 
 pub mod clock;
 
@@ -84,8 +84,13 @@ pub fn text(key: &CStr) -> String {
     unsafe { string(text_ptr(key)) }.unwrap_or_default()
 }
 
-/// A line in OBS's log, under the module's name.
-pub fn log(level: c_int, text: &str) {
+/// A line in OBS's log, under the module's name, at `level`, one of libobs's
+/// `LOG_*`. Those are an anonymous enum's, whose type is the compiler's to
+/// choose: MSVC's `int` on Windows, and GCC's and Clang's `unsigned int` on
+/// Linux, where all its values are positive. So any integer will do, and
+/// `obs_log()` gets it as its `int`.
+pub fn log(level: impl Into<i64>, text: &str) {
+    let level = c_int::try_from(level.into()).unwrap_or(c_int::MAX);
     let text = c_string(text);
 
     // SAFETY: obs_log() takes a printf format and what it names: one

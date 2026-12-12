@@ -17,11 +17,14 @@ doctest = false
 [dependencies]
 chronotv-clock-format.workspace = true
 chronotv-core.workspace = true
-chronotv-diagnostics.workspace = true
 chronotv-imports.workspace = true
 chronotv-obs.workspace = true
 chronotv-obs-sys.workspace = true
 chronotv-receive.workspace = true
+
+# What's Windows' alone (lib.rs).
+[target.'cfg(windows)'.dependencies]
+chronotv-diagnostics.workspace = true
 chronotv-timesync.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
@@ -29,6 +32,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
 
 [build-dependencies]
 bindgen.workspace = true

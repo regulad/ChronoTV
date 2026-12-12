@@ -74,6 +74,9 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "chronotv-clock-format"
 version = "0.0.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "chronotv-core"
@@ -96,6 +99,8 @@ dependencies = [
 name = "chronotv-imports"
 version = "0.0.0"
 dependencies = [
+ "libc",
+ "plt-rs",
  "windows-sys",
 ]
 
@@ -122,6 +127,7 @@ dependencies = [
  "bindgen",
  "chronotv-core",
  "chronotv-obs-sys",
+ "libc",
  "windows-sys",
 ]
 
@@ -145,6 +151,7 @@ dependencies = [
  "chronotv-obs-sys",
  "chronotv-receive",
  "chronotv-timesync",
+ "libc",
  "windows-sys",
 ]
 
@@ -358,6 +365,15 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "plt-rs"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "940fc4b1dc48f59b36045bb64fb977d89db72b92072105a4734d26ad729b16d9"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "prettyplease"

@@ -10,7 +10,10 @@
 # preset's generator names (CMakePresets.json; actions/runner-images'
 # README). The CI preset, windows-ci-x64, adds warnings as errors.
 #
-# What the job downloads or builds outside this repository is cached, and
+# Linux has a job for each architecture, which builds and tests in
+# docker/Dockerfile (below).
+#
+# What the jobs download or build outside this repository is cached, and
 # only a push to master saves the caches: pull requests read them, and so do
 # build.yml's jobs, which never save.
 name: Check
@@ -204,3 +207,38 @@ jobs:
       # From what CMake built, as build.yml packages it, but unsigned.
       - name: Package
         run: cargo run --locked -p chronotv-msi
+
+  # Linux's build, on each architecture's own runner (AGENTS.md, "Linux"):
+  # docker/Dockerfile builds OBS from source, then ChronoTV against it, with
+  # its warnings as errors, and runs CTest; then the test publisher, so that
+  # its image builds too. The layers go to GitHub Actions' cache, OBS's build
+  # above all, which only a push to master saves, as the Windows job's.
+  linux:
+    name: Linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      # With Corrosion, which CMake builds the crates through.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The checkout as the context, submodules and all, not the Git context
+      # the action defaults to.
+      - name: Build and test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: publisher
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/master' && format('type=gha,mode=max,scope=linux-{0}', matrix.arch) || '' }}

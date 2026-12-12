@@ -51,13 +51,21 @@ stamps to line up streams from separate OBS machines.
   other encoder for it. A stream whose video encoder makes another codec,
   as over RTMP with AV1, gets a warning as it starts (see
   [The hook](#the-hook)).
-- **Platform: Windows 11 on x64 only, at the x86-64-v3 level** (see
-  [Building](#building)), which the README states as a requirement: an
-  x86-64 PC whose processor has AVX2. Arm64 is out of scope, as Parker
-  decided (2026-12-05), and so is OBS's x64 build under emulation on an Arm
-  PC. OBS itself has had a Windows Arm64 build since 31.1.0. The template's
-  macOS and Ubuntu build files stay, so the template can still be updated
-  from upstream, but nothing is built or tested there.
+- **Platforms: Windows 11 and Linux, each on x86-64 and ARM64,** as Parker
+  decided (2026-12-11), widening the first scope, Windows 11 on x64 alone
+  (2026-12-05):
+  - **Windows 11 on x64, at the x86-64-v3 level** (see
+    [Building](#building)), which the README states as a requirement: an
+    x86-64 PC whose processor has AVX2; and **on ARM64, natively,** for
+    OBS's Windows ARM64 build, which OBS has had since 31.1.0. OBS's x64
+    build under emulation on an Arm PC stays out of scope. Each has an MSI
+    of its own.
+  - **Linux, on x86-64-v3 and aarch64,** with a release of its own, a
+    tarball for OBS's per-user plugin folder (see [Linux](#linux)), as
+    Parker decided (2026-12-11). The test publisher runs it (see
+    [The test publisher](#the-test-publisher)).
+  - The template's macOS build files stay, so the template can still be
+    updated from upstream, but nothing is built or tested there.
 - **Minimum OBS: 33.0.0,** as Parker decided (2026-12-09): the first that
   loads a plugin from where the MSI puts it, the DLL in the plugin's own
   folder, beside `data`, in `C:\ProgramData\obs-studio\plugins\<name>`
@@ -1157,6 +1165,9 @@ however well their stamps agree, and what such a source has to go by:
   `crates/chronotv-diagnostics` is the only code that calls the SDK, through
   declarations that `bindgen` reads from its `sentry.h`: the plugin and the
   custom actions call the crate.
+- **On Linux, nothing is sent** (see [Linux](#linux)): `PRIVACY.md` says
+  so, and the plugin's stand-in for the crate only stops a panic at its
+  entry point and logs it.
 - **Only a release sends anything.** The DSNs are built in for a tag's build
   on GitHub (`GITHUB_REF_TYPE` is `tag`) and for a trial
   (`-DCHRONOTV_DIAGNOSTICS=ON`), as in Warlock (`CHRONOTV_DSNS`, which CMake
@@ -1271,6 +1282,13 @@ however well their stamps agree, and what such a source has to go by:
     sentry-native means reading its `CMakeLists.txt` again for what it
     compiles in.
 
+  Linux's tarballs carry notices of their own, which the same builder
+  writes, on Windows (`chronotv-msi linux-notices`): the plugin's crates as
+  Linux links them, `plt-rs` and `libc` in Windows' place, and no
+  sentry-native (`Product::Linux`). The kit hands cargo-about no targets of
+  its own, so it's given a copy of `about.toml` with Linux's
+  (`target/notices/about-linux.toml`).
+
   `about.toml` configures cargo-about. Its `accepted` is
   `deny.toml`'s `allow`, MIT first, which a test holds equal. The kit
   refuses a text that names nobody: a template nobody filled in, or the
@@ -1336,8 +1354,8 @@ however well their stamps agree, and what such a source has to go by:
 - **The plugin is Rust,** as Parker decided (2026-12-09), by his rule for
   new low-level code, calling libobs through FFI. Four things aren't Rust:
   what goes through Qt, which is C++
-  (`status-bar.cpp`, `settings-dialog.cpp`, `title-bar.cpp` and
-  `convert-dialog.cpp`); the `__try`
+  (`status-bar.cpp`, `settings-dialog.cpp`, `title-bar.cpp`,
+  `convert-dialog.cpp`, and on Linux `warning-dialog.cpp`); the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
   which Rust has no syntax for; the module's `module.c`, since OBS's macros
   that declare a module are C's; and sentry-native, another project's C.
@@ -1349,16 +1367,20 @@ however well their stamps agree, and what such a source has to go by:
     (`grid.rs`, `discipline.rs`), and how long a line of a raster takes
     under VESA's GTF (`gtf.rs`);
   - `chronotv-timesync` is the clock check, and what the status bar shows
-    of it (see [Keeping the clock accurate](#keeping-the-clock-accurate));
-  - `chronotv-clock-format` is the clock source's format;
+    of it (see [Keeping the clock accurate](#keeping-the-clock-accurate)),
+    Windows' alone, and empty elsewhere;
+  - `chronotv-clock-format` is the clock source's format, through each
+    platform's C runtime (`windows.rs`, `linux.rs`);
   - `chronotv-diagnostics` is the diagnostics (see
-    [Diagnostics](#diagnostics));
-  - `chronotv-imports` finds one import of a loaded module in its import
-    address table, by its name, or by its DLL and ordinal, and puts another
-    function in its place, for the disciplined clock (see
-    [The frame grid](#the-frame-grid)) and libsrt's sockets (see
-    [Receiving](#receiving)), with no libobs in it, so its tests run on the
-    test program's own imports;
+    [Diagnostics](#diagnostics)), Windows' alone, and empty elsewhere, as
+    `chronotv-msi-ca` is;
+  - `chronotv-imports` finds one import of a loaded module, in its import
+    address table, by its name, or by its DLL and ordinal (`pe.rs`), or on
+    Linux in its global offset table, by its name (`elf.rs`), and puts
+    another function in its place, for the disciplined clock (see
+    [The frame grid](#the-frame-grid) and [Linux](#linux)) and libsrt's
+    sockets (see [Receiving](#receiving)), with no libobs in it, so its
+    tests run on the test program's own imports;
   - `chronotv-receive` is the receiving side's reader: it takes a stream in
     and decodes it with OBS's FFmpeg, as OBS's Media Source decodes, and
     hands out the frame that belongs to each frame of the grid, and the audio
@@ -1407,6 +1429,11 @@ however well their stamps agree, and what such a source has to go by:
   which is built in, and Corrosion (`corrosion-rs/corrosion`, MIT, at
   v0.6), which has cargo build the crates as targets of CMake's build, as
   Parker approved (2026-12-09).
+- `docker/` builds on Linux (see [Linux](#linux)): its `Dockerfile` builds
+  OBS and the plugin, and the test publisher, whose settings and card are
+  `docker/publisher/` (see [The test publisher](#the-test-publisher)).
+  `.dockerignore` is at the root, beside the context it trims, where Docker
+  and Podman read it.
 - `installer/` builds the MSI: a Rust crate on `regulad/fe-msi-kit`, as
   Warlock's and Koala's installers are. Its module docs
   (`installer/src/main.rs`) say how to run it, what it installs where, and
@@ -1650,6 +1677,29 @@ however well their stamps agree, and what such a source has to go by:
     no `buildspec.json`. Its `macos-universal` key is the template's `macos`.
   - The template pins OBS 31.1.1, and its bootstrap built 33.0.0's libobs
     and `obs-frontend-api` as it is (2026-12-09).
+  - Windows ARM64's (`windows-arm64`), as Parker decided (2026-12-11):
+    `prebuilt`'s, `qt6`'s and its debug symbols' copied from the same
+    preset; `obs-studio`'s is the `.zip`'s, as for x64, since the
+    bootstrap looks a hash up by platform (`_check_dependencies` in
+    `cmake/common/buildspec_common.cmake`).
+  - Linux's container build takes the `.tar.gz`'s hash, the `macos` key's,
+    from `buildspec.json` itself (`docker/Dockerfile`'s `obs-spec` stage).
+- **On Linux, the build is the Dockerfile's,** on Ubuntu 26.04 (see
+  [Linux](#linux)): `podman build -f docker/Dockerfile --target plugin .`
+  builds OBS 33.0.0 from its sources, then ChronoTV with CMake, its warnings
+  as errors, and runs CTest, from the repository's root as the context,
+  which `.dockerignore` keeps small. Rust's toolchain is the official
+  `rust` image's, by its digest. On amd64, OBS and the plugin are compiled
+  for x86-64-v3; on arm64, for the compilers' baseline. CMake's Linux path
+  takes FFmpeg from `pkg-config`, and gives `ffmpeg-sys-next` a folder of its
+  own of links to its headers and libraries, since a distribution's
+  multiarch layout has no one folder with both, and Cargo would otherwise
+  take `.cargo/config.toml`'s.
+  - GNU `ld` looks in a static library only for what's still missing as it
+    gets to it, so the Rust's static library has to come before
+    `plugin-support`, which defines the `obs_log()` it calls:
+    `corrosion_link_libraries` makes the one depend on the other. Without
+    it, `chronotv.so` didn't load: `undefined symbol: obs_log`.
 - `git submodule update --init` first, for sentry-native and Corrosion,
   without `--recursive`: sentry-native's own submodules are for backends the
   build doesn't use.
@@ -1739,6 +1789,97 @@ however well their stamps agree, and what such a source has to go by:
   `.deps`, which libobs's bindings are generated from, and sentry-native's
   library.
 
+## Linux
+
+- **The plugin is the same code on Linux,** as `chronotv.so`, built against
+  OBS 33.0.0 from its sources in a container (`docker/Dockerfile`'s `obs`
+  and `plugin` stages; see [Building](#building)). Where Windows has an API
+  of its own, a module of the same calls stands in (`lib.rs` in the plugin's
+  crate):
+  - **The disciplined clock** stands in for `CLOCK_MONOTONIC` in libobs's
+    calls of `clock_gettime`, in the global offset table of `libobs.so`, and
+    passes any other clock through (`disciplined_clock.rs`; `elf.rs` in
+    `chronotv-imports`). libobs reads `CLOCK_MONOTONIC` only in
+    `os_gettime_ns()`, its one other call reads `CLOCK_REALTIME`, and it
+    sleeps for a span, never until a time (`libobs/util/platform-nix.c` and
+    `util/threading-posix.c`, OBS 33.0.0). `plt-rs` finds the entries, each
+    `GLOB_DAT` and `JUMP_SLOT` for the function, and an entry is written
+    with its page made writable for the moment, and given back the
+    protection `/proc/self/maps` says it had. In the test publisher, it
+    locked within 2 to 15 s of OBS starting, as on Windows (2026-12-12).
+  - **The clock source** draws with OBS's Text (FreeType 2),
+    `text_ft2_source_v2`, in Liberation Mono, which has Courier New's
+    metrics (`clock_source.rs`). Its format goes through glibc's
+    `strftime_l` in the `"C"` locale, with Microsoft's `#` flag, which drops
+    a number's leading zeros, made glibc's `-` (`linux.rs` in
+    `chronotv-clock-format`).
+  - **The warnings** are Qt's message box, over OBS's window, which doesn't
+    wait (`src/warning-dialog.cpp`).
+  - **Windows' alone:** the diagnostics, sentry-native's Windows build
+    behind C's `__try`, so Linux sends nothing (`diagnostics.rs`, which
+    only stops a panic at its entry point and logs it); the clock check and
+    its figures in the status bar, which read Windows Time, so the clock
+    isn't checked, and the log says so once (`unchecked_clock.rs`); and
+    keeping libsrt's sockets out of the processes OBS starts, Windows'
+    handle inheritance's bug (`socket_inheritance.rs`).
+- **OBS 33.0.0 needs Ubuntu 26.04 to build from its packages:** its libobs,
+  frontend and media playback require FFmpeg 8.0, and obs-outputs mbedTLS 3,
+  where 24.04 has FFmpeg 6.1.1 and mbedTLS 2.28.8. OBS's own CI builds
+  Ubuntu on `ubuntu-26.04` (`.github/workflows/build-project.yaml`). So the
+  plugin is built there, against 26.04's FFmpeg 8.0.1, which `ffmpeg-next`
+  8.1.0 builds against, and its Qt 6.10.
+- **libsrt is 26.04's GnuTLS build,** which Ubuntu's FFmpeg links, so that
+  OBS's SRT output and FFmpeg's `srt://` share one libsrt: with the OpenSSL
+  build that OBS's CI installs, both were loaded in one process. OBS's
+  finder looks only for `libsrt.so`, so the `obs` stage names
+  `srt-gnutls`.
+- **A user installs it in OBS's plugin folder,**
+  `$XDG_DATA_HOME/obs-studio/plugins/chronotv/`, which is
+  `~/.local/share/obs-studio/plugins/chronotv/` by default, `chronotv.so`
+  beside `data`, where OBS 33 looks first for a user's plugins
+  (`PluginModuleLoader_Linux.cpp` in OBS's `frontend/plugin-manager`).
+  `~/.config/obs-studio/plugins/<name>/bin/64bit/` is the legacy folder,
+  which 33 still loads from, as on Windows (see [Scope](#scope)). The
+  release's tarball unpacks into the first (see [Pipeline](#pipeline)).
+
+## The test publisher
+
+- **`docker/Dockerfile`'s `publisher` target is OBS with ChronoTV,
+  streaming a test card,** as Parker asked (2026-12-11): 1080p at 59.94 fps
+  (`60000/1001`), x264 at 12 Mbit/s, and 48 kHz stereo AAC, over SRT as a
+  listener on `9000/udp`, from as soon as OBS has loaded, under Xvfb with
+  Mesa's software OpenGL. Its settings are `docker/publisher/`: the
+  profile, the user settings, which skip the first-run wizard and the
+  preview, and the scene collection.
+- **The card is ChronoTV's own, and very non-standard,** for checking by eye,
+  not for measuring with instruments, as Parker asked the README to say
+  (2026-12-11). It's FFmpeg's `avsynctest`, a flash and a beep every 3.003 s
+  with a runner and readouts, with SMPTE RP 219's HD bars, but for their
+  bottom row, below the runner, OBS's own action-safe and title-safe guides
+  (3.5% and 5%, `display-helpers.hpp`), and the ChronoTV Clock in the band
+  above the flash, as Parker laid it out. It's dedicated to the public
+  domain, as he asked of it (CC0 1.0).
+- **FFmpeg generates it live, inside OBS:** the Media Source opens its
+  filtergraph (`card.lavfi`) through FFmpeg's `lavfi` input, so it never
+  loops, and has no seam. OBS shows a network input's video only from a
+  frame flagged as a keyframe (`mp_media_next_video` in `media.c`), which
+  FFmpeg's `color` source flags every frame as, and `avsynctest` none: so
+  `avsynctest`'s picture is drawn onto a black `color` canvas, and an
+  overlay passes on its main input's frames. Without it, OBS played the beep
+  and showed nothing.
+- **Over SRT from Windows to Podman in WSL, the receiver's probe got every
+  frame it asked for,** 1,618 of them, 180 frames behind the grid, each the
+  one asked for, and 27.5 s of audio, each block within 6 us of the end of
+  the one before; the frames came 1.67 to 1.73 s before their turn
+  (2026-12-12).
+- **The entry point starts Xvfb itself** (`docker/publisher/entrypoint.sh`):
+  `xvfb-run` waits for Xvfb's `SIGUSR1`, which never came with it as the
+  container's first process. It also clears OBS's crash sentinel, since OBS
+  asks whether to start in safe mode after a run that didn't shut down
+  cleanly, and nobody can answer. OBS saves and quits on `SIGTERM`
+  (`OBSApp::processSigTerm`), but took longer than `podman stop`'s 10 s to
+  end, twice, so Podman killed it (2026-12-12).
+
 ## Pipeline
 
 - `.github/workflows/check.yml` checks every pull request and every push to
@@ -1751,6 +1892,12 @@ however well their stamps agree, and what such a source has to go by:
   missing, before a check could fail for want of it.
   LTeX+ and Codebook are skipped (`SKIP=ltex-plus,codebook`): CI doesn't
   have the settings they run with.
+  - Linux's jobs, `Linux (amd64)` and `Linux (arm64)`, build
+    `docker/Dockerfile`'s `publisher`, and with it the plugin and its
+    tests, on each architecture's own runner (`ubuntu-24.04` and
+    `ubuntu-24.04-arm`). Their layers go to GitHub Actions' cache, a scope
+    for each architecture, which only `master` saves. `master` requires
+    them, as it does `Hooks and tests`.
 - `.github/workflows/build.yml` builds, signs and packages, as Warlock's and
   Koala's `build.yml` do. Releases sign everything: Azure Artifact Signing
   signs every binary built here, the plugin DLL and the installer's
@@ -1762,9 +1909,17 @@ however well their stamps agree, and what such a source has to go by:
   - A run started by hand signs from the `testing` environment, with a test
     certificate, `CN=Parker Wahle(TEST ONLY)`, which Windows doesn't trust.
     A `v*` tag signs from `release` and publishes a GitHub release with the
-    MSI and winget's manifests, the annotated tag's message as its notes.
-    The tag names `buildspec.json`'s version: `v33.2026.12.10` for
-    `ChronoTV-33.2026.12.10-x64.msi` (see [Versioning](#versioning)).
+    MSI, winget's manifests and Linux's tarballs, the annotated tag's
+    message as its notes. The tag names `buildspec.json`'s version:
+    `v33.2026.12.10` for `ChronoTV-33.2026.12.10-x64.msi` (see
+    [Versioning](#versioning)).
+  - Linux's tarballs, `ChronoTV-<version>-linux-x86_64.tar.xz` and
+    `-linux-aarch64.tar.xz`, hold the folder `chronotv/` that a user's
+    plugin folder takes (see [Linux](#linux)): the Dockerfile's `release`
+    stage, built on each architecture's own runner, with `LICENSE.md`,
+    `PRIVACY.md`, and Linux's third-party notices (see
+    [Diagnostics](#diagnostics)). An artifact keeps no file modes, so the
+    job that packs them sets them. Nothing on Linux is signed.
   - `master`'s `build.yml` doesn't submit the manifests to winget (#1). The
     `winget-pipeline` branch's does, as regubot, with Komac, as Koala's and
     Warlock's do.
@@ -1822,7 +1977,7 @@ however well their stamps agree, and what such a source has to go by:
     It goes up to `_9`, all the package's `ProductVersion` has room for
     (below).
 - **The same string everywhere:** the tag, `v33.2026.12.10_1`; the package,
-  `ChronoTV-33.2026.12.10_1-x64.msi`; Sentry's release,
+  `ChronoTV-33.2026.12.10_1-x64.msi`, and Linux's tarballs; Sentry's release,
   `chronotv@33.2026.12.10_1`; OBS's log; OBS's title bar; and the DLL's
   version resource, as its `FileVersion` and `ProductVersion` text. Three
   places can't take it as it's written:

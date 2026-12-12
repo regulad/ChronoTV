@@ -13,7 +13,7 @@ publish.workspace = true
 name = "chronotv-timesync-probe"
 path = "examples/probe.rs"
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 bitflags.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

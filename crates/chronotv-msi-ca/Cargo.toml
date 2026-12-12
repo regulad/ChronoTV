@@ -13,7 +13,7 @@ publish.workspace = true
 # this crate's.
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 chronotv-diagnostics.workspace = true
 chronotv-timesync.workspace = true
 windows-sys = { workspace = true, features = [

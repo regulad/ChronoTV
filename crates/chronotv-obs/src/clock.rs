@@ -11,7 +11,9 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::FILETIME;
+#[cfg(windows)]
 use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 
 use chronotv_obs_sys as sys;
@@ -55,6 +57,7 @@ const ATTEMPTS: u32 = 4;
 /// 100-nanosecond intervals from 1601-01-01, `FILETIME`'s epoch, to
 /// 1970-01-01: from Microsoft Learn's "Converting a `time_t` value to a
 /// `FILETIME`".
+#[cfg(windows)]
 const FILETIME_UNIX_EPOCH: i64 = 116_444_736_000_000_000;
 
 fn monotonic_ns() -> u64 {
@@ -65,6 +68,7 @@ fn monotonic_ns() -> u64 {
 /// UTC in nanoseconds since 1970-01-01. `GetSystemTimePreciseAsFileTime()`
 /// reads the system time "with the highest possible level of precision
 /// (<1us)" (Microsoft Learn).
+#[cfg(windows)]
 fn utc_now_ns() -> i64 {
     let mut time = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
 
@@ -73,6 +77,18 @@ fn utc_now_ns() -> i64 {
     let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
 
     (ticks.cast_signed() - FILETIME_UNIX_EPOCH) * 100
+}
+
+/// UTC in nanoseconds since 1970-01-01, from `CLOCK_REALTIME`, the system
+/// clock, to the nanosecond.
+#[cfg(unix)]
+fn utc_now_ns() -> i64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+
+    // SAFETY: time is a local of the type the function writes; the clock is
+    // one every Linux has.
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut time) };
+    time.tv_sec.saturating_mul(1_000_000_000).saturating_add(time.tv_nsec)
 }
 
 /// UTC + the clock slide - `os_gettime_ns()`, in nanoseconds: UTC is read

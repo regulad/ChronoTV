@@ -73,8 +73,8 @@
 //! Only `install.rs`, which calls Windows Installer, and `windows.rs`, which
 //! calls Windows, have `unsafe`.
 
-#[cfg(not(windows))]
-compile_error!("The custom actions are Windows Installer's to run; ChronoTV supports only Windows (AGENTS.md, Scope).");
+// Windows Installer's alone, so empty on any other platform.
+#![cfg(windows)]
 
 #[forbid(unsafe_code)]
 mod actions;

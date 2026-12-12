@@ -46,10 +46,18 @@ cc = "1"
 # version is FFmpeg's own, not SemVer: 8.1 for the FFmpeg 8.1 that obs-deps
 # has, pinned exactly, and moved with buildspec.json's `prebuilt`.
 ffmpeg-next = { version = "=8.1.0", default-features = false, features = ["codec", "format", "software-scaling"] }
+# Linux's C library, for the clocks, the dynamic linker and page protection.
+# Follows SemVer: its README says so, and 0.2's releases since 2015 agree
+# (checked 2026-12-11).
+libc = "0.2"
 # The disciplined clock's PI servo (crates/chronotv-core/src/discipline.rs),
 # its no_std core alone. Not confirmed to follow SemVer, so pinned exactly
 # (checked 2026-12-09).
 pidgeon = { version = "=1.0.1", default-features = false }
+# Finds a loaded ELF library's relocation for a symbol, for the disciplined
+# clock on Linux (crates/chronotv-imports). Its version is 0.x, which SemVer
+# promises nothing for, so pinned exactly (checked 2026-12-11).
+plt-rs = "=0.4.1"
 windows-sys = "0.61"
 
 # The plugin's and the custom actions' debug information goes from their

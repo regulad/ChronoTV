@@ -9,17 +9,30 @@
 set(_chronotv_cargo "$<TARGET_FILE:Rust::Cargo>")
 set(_chronotv_cargo_tests "")
 
-add_test(NAME cargo COMMAND "${_chronotv_cargo}" test --workspace --locked WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+# On Linux, all but the MSI's builder, which needs what CMake's Windows build
+# makes.
+if(OS_WINDOWS)
+  set(_chronotv_cargo_excluded "")
+else()
+  set(_chronotv_cargo_excluded --exclude chronotv-msi)
+endif()
+add_test(
+  NAME cargo
+  COMMAND "${_chronotv_cargo}" test --workspace ${_chronotv_cargo_excluded} --locked
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
 list(APPEND _chronotv_cargo_tests cargo)
 
 # Reads this computer's clock settings, as the plugin does; passes when every
-# reading succeeds, whatever the verdict.
-add_test(
-  NAME timesync-read
-  COMMAND "${_chronotv_cargo}" run --locked --package chronotv-timesync --example chronotv-timesync-probe
-  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-)
-list(APPEND _chronotv_cargo_tests timesync-read)
+# reading succeeds, whatever the verdict. Windows Time's, so Windows' alone.
+if(OS_WINDOWS)
+  add_test(
+    NAME timesync-read
+    COMMAND "${_chronotv_cargo}" run --locked --package chronotv-timesync --example chronotv-timesync-probe
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+  )
+  list(APPEND _chronotv_cargo_tests timesync-read)
+endif()
 
 # Stamps a file as the plugin stamps OBS's packets, for the check below.
 add_test(
@@ -52,6 +65,23 @@ set_tests_properties(
   ${_chronotv_cargo_tests}
   PROPERTIES RESOURCE_LOCK cargo ENVIRONMENT_MODIFICATION "CARGO_BUILD_RUSTC=set:$<TARGET_FILE:Rust::Rustc>"
 )
+
+# On Linux, cargo by hand would take OBS's headers and FFmpeg from where the
+# Windows preset leaves them (.cargo/config.toml), so the tests get this
+# build's, as the plugin's crate does (CMakeLists.txt). The system's FFmpeg is
+# on the dynamic linker's path already, and the checks below are still
+# Windows' (their .exe paths).
+if(NOT OS_WINDOWS)
+  set_property(
+    TEST ${_chronotv_cargo_tests}
+    APPEND
+    PROPERTY
+      ENVIRONMENT_MODIFICATION
+        "CHRONOTV_OBS_INCLUDE=set:${_chronotv_obs_include}"
+        "FFMPEG_DIR=set:${_chronotv_ffmpeg_dir}"
+  )
+  return()
+endif()
 
 # The receiver's tests load FFmpeg's DLLs, which are obs-deps' (CMakeLists.txt).
 set_property(TEST cargo APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_chronotv_ffmpeg_dir}/bin")

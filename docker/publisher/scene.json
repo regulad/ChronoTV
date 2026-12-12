@@ -1,0 +1,77 @@
+{
+  "name": "ChronoTV Publisher",
+  "current_scene": "Publisher",
+  "current_program_scene": "Publisher",
+  "scene_order": [{ "name": "Publisher" }],
+  "sources": [
+    {
+      "id": "ffmpeg_source",
+      "versioned_id": "ffmpeg_source",
+      "name": "Card",
+      "settings": {
+        "is_local_file": false,
+        "input": "",
+        "input_format": "lavfi",
+        "buffering_mb": 0,
+        "hw_decode": false,
+        "restart_on_activate": false,
+        "close_when_inactive": false
+      },
+      "volume": 1.0,
+      "muted": false,
+      "mixers": 255,
+      "enabled": true
+    },
+    {
+      "id": "chronotv_clock",
+      "versioned_id": "chronotv_clock",
+      "name": "Clock",
+      "settings": {
+        "font": { "face": "Liberation Mono", "size": 72, "style": "Regular", "flags": 0 }
+      },
+      "enabled": true
+    },
+    {
+      "id": "scene",
+      "versioned_id": "scene",
+      "name": "Publisher",
+      "settings": {
+        "id_counter": 2,
+        "custom_size": false,
+        "items": [
+          {
+            "name": "Card",
+            "id": 1,
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "rot": 0.0,
+            "align": 5,
+            "bounds_type": 0
+          },
+          {
+            "name": "Clock",
+            "id": 2,
+            "visible": true,
+            "locked": true,
+            "pos": { "x": 960.0, "y": 245.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "rot": 0.0,
+            "align": 0,
+            "bounds_type": 0
+          }
+        ]
+      },
+      "enabled": true
+    }
+  ],
+  "groups": [],
+  "transitions": [],
+  "quick_transitions": [],
+  "saved_projectors": [],
+  "current_transition": "Fade",
+  "transition_duration": 300,
+  "preview_locked": false,
+  "modules": {}
+}

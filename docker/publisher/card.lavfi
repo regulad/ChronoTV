@@ -1,0 +1,9 @@
+avsynctest=s=1920x1080:fr=60000/1001:sr=48000[out1][sync];
+color=c=black:s=1920x1080:r=60000/1001[canvas];
+[canvas][sync]overlay=0:0[v];
+[v]split[base][r];
+[r]crop=1920:40:0:955[readouts];
+smptehdbars=s=1920x1080:r=60000/1001,crop=1920:810:0:0,scale=1920:250[bars];
+[base][readouts]overlay=0:670[b1];
+[b1][bars]overlay=0:830[b2];
+[b2]drawbox=x=67:y=38:w=1786:h=1004:color=yellow:t=2,drawbox=x=96:y=54:w=1728:h=972:color=cyan:t=2,drawtext=fontfile=/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf:expansion=none:text='ACTION SAFE 93%':fontsize=14:fontcolor=yellow:x=75:y=41,drawtext=fontfile=/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf:expansion=none:text='TITLE SAFE 90%':fontsize=14:fontcolor=cyan:x=104:y=60[out0]

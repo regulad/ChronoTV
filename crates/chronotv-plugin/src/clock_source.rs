@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The clock source (AGENTS.md, "The clock source"): OBS's own Text (GDI+), as
-//! a private child, whose text is the time of the frame being rendered, the
-//! same instant that frame's stamp carries.
+//! The clock source (AGENTS.md, "The clock source"): OBS's own Text (GDI+) on
+//! Windows, or Text (FreeType 2) on Linux, as a private child, whose text is
+//! the time of the frame being rendered, the same instant that frame's stamp
+//! carries. Below, "the GDI+ source" is that child on either.
 //!
 //! A tick callback, which libobs runs before any source ticks
 //! (`tick_sources()` in `libobs/obs-video.c`), sets the child's text from
@@ -24,7 +25,12 @@ use chronotv_clock_format as clock_format;
 use crate::{clock, diagnostics, obs, sys};
 
 /// OBS's Text (GDI+), as obs-text registers it (`plugins/obs-text/gdiplus`).
+#[cfg(windows)]
 const TEXT_ID: &CStr = c"text_gdiplus_v3";
+/// OBS's Text (FreeType 2), its second version, as text-freetype2 registers
+/// it (`plugins/text-freetype2/text-freetype2.c`), and libobs names it.
+#[cfg(not(windows))]
+const TEXT_ID: &CStr = c"text_ft2_source_v2";
 
 const S_FORMAT: &CStr = c"format";
 const S_STYLE: &CStr = c"style";
@@ -37,13 +43,24 @@ const S_FONT: &CStr = c"font";
 /// (AGENTS.md, "The clock source"). It's one of Windows' core fonts, as
 /// Parker chose: Consolas, the default before it, was missing from computers
 /// he tested on.
+#[cfg(windows)]
 const DEFAULT_FACE: &CStr = c"Courier New";
+/// On Linux, Liberation Mono, which has Courier New's metrics, so that a
+/// clock lays out as it does on Windows.
+#[cfg(not(windows))]
+const DEFAULT_FACE: &CStr = c"Liberation Mono";
 
 /// The GDI+ source's settings that the clock sets itself, and so leaves out of
 /// its properties and defaults: `S_TEXT`, `S_USE_FILE`, `S_FILE`,
 /// `S_CHATLOG_MODE` and `S_CHATLOG_LINES` in
 /// `plugins/obs-text/gdiplus/obs-text.cpp`.
+#[cfg(windows)]
 const TEXT_OWN: [&CStr; 5] = [c"text", c"read_from_file", c"file", c"chatlog", c"chatlog_lines"];
+/// The FreeType 2 source's: its text, whether it's from a file, the file, and
+/// its chat log mode and lines (`ft2_source_properties` in
+/// `text-freetype2.c`).
+#[cfg(not(windows))]
+const TEXT_OWN: [&CStr; 5] = [c"text", c"from_file", c"text_file", c"log_mode", c"log_lines"];
 
 /// The longest text the clock shows, in bytes, with the NUL that ends it.
 const SHOWN_MAX: usize = 256;
@@ -183,7 +200,10 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, _source: *mut sys::o
     };
 
     if text.is_null() {
-        obs::warning("a clock source found no Text (GDI+) source to draw with, so it draws nothing");
+        obs::warning(&format!(
+            "a clock source found no {} source to draw with, so it draws nothing",
+            TEXT_ID.to_string_lossy()
+        ));
     }
 
     let clock = Box::into_raw(Box::new(Clock {

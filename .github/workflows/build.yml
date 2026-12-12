@@ -15,11 +15,18 @@
 # started by hand) from `testing`, which signs with a test certificate.
 # Parker's homelab configuration manages both and their secrets.
 #
+# Linux gets a tarball for each architecture,
+# ChronoTV-<version>-linux-<x86_64|aarch64>.tar.xz, of the plugin's folder as
+# OBS loads a user's plugin (AGENTS.md, "Linux"), built in docker/Dockerfile
+# on that architecture's own runner, with the license, the privacy policy and
+# Linux's third-party notices, which the package builder writes. Nothing on
+# Linux is signed.
+#
 # A tag is also published: winget's manifests are written for the signed
 # package (they depend on OBS Studio and the Visual C++ runtime, which
-# winget then installs first), and a GitHub release carries the package and
-# the manifests, with the annotated tag's message as its notes. Again the
-# job that can write (the release) builds nothing.
+# winget then installs first), and a GitHub release carries the package, the
+# manifests and the tarballs, with the annotated tag's message as its notes.
+# Again the job that can write (the release) builds nothing.
 #
 # A tag's build has the Sentry DSNs built in (CMakeLists.txt reads
 # GITHUB_REF_TYPE; AGENTS.md, "Diagnostics"), and its debug files go to
@@ -254,6 +261,87 @@ jobs:
           path: target/msi/*.msi
           if-no-files-found: error
           retention-days: 1
+      # Linux's, for its tarballs (installer/src/notices.rs).
+      - name: Linux's notices
+        run: cargo run --locked -p chronotv-msi -- linux-notices --out linux-notices/THIRD-PARTY-NOTICES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-notices
+          path: linux-notices/THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  # The plugin's files on Linux, from docker/Dockerfile's `release` stage, on
+  # each architecture's own runner. The `plugin` stage before it runs CTest.
+  # The layers come from Check's cache, which only master's runs save.
+  linux:
+    name: Linux (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # As in check.yml, but exported: `release/chronotv/`.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: release
+          outputs: type=local,dest=release
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-package:
+    name: Linux's tarballs
+    needs: [linux, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The license, the privacy policy, and buildspec.json's version.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          path: artifacts
+      # An artifact keeps no file modes, so they're set here, and the
+      # tarball's owner is root, whoever unpacks it.
+      - name: Pack
+        run: |
+          version="$(jq -r .version buildspec.json)"
+          mkdir -p tarballs
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch="${pair%%:*}" name="${pair#*:}"
+            dir="artifacts/linux-$arch/chronotv"
+            cp LICENSE.md PRIVACY.md artifacts/linux-notices/THIRD-PARTY-NOTICES.txt "$dir/"
+            find "$dir" -type d -exec chmod 755 {} +
+            find "$dir" -type f -exec chmod 644 {} +
+            chmod 755 "$dir/chronotv.so"
+            tar -C "artifacts/linux-$arch" --owner=0 --group=0 --numeric-owner --sort=name \
+              -cJf "tarballs/ChronoTV-$version-linux-$name.tar.xz" chronotv
+          done
+          for t in tarballs/*; do echo "$t:"; tar -tvJf "$t"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-tarballs
+          path: tarballs/*.tar.xz
+          if-no-files-found: error
 
   sign-package:
     name: Sign the package
@@ -365,7 +453,7 @@ jobs:
 
   release:
     name: Release
-    needs: manifests
+    needs: [manifests, linux-package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -395,13 +483,17 @@ jobs:
         with:
           name: manifests
           path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-tarballs
+          path: assets
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           ls -l assets
-          gh release create "$TAG" assets/*.msi assets/*.yaml \
+          gh release create "$TAG" assets/*.msi assets/*.yaml assets/*.tar.xz \
             --title "ChronoTV for OBS ${TAG#v}" --notes-from-tag --verify-tag
 
   # The release in Sentry, named as the plugin and the custom actions name it

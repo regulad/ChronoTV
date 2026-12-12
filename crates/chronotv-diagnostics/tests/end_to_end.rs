@@ -18,6 +18,9 @@
 //! process's. With `CHRONOTV_SHOW_DIAGNOSTICS=1` it prints what would have
 //! been sent.
 
+// The diagnostics are Windows' alone.
+#![cfg(windows)]
+
 use std::ffi::{c_int, c_void};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};

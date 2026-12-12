@@ -15,7 +15,12 @@ doctest = false
 [dependencies]
 chronotv-core.workspace = true
 chronotv-obs-sys.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [build-dependencies]
 bindgen.workspace = true

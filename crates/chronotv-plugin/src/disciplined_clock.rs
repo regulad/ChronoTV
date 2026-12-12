@@ -2,8 +2,8 @@
 
 //! The disciplined clock in OBS (AGENTS.md, "The frame grid"), always on, as
 //! Parker decided (2026-12-09). libobs is shown a counter of ChronoTV's in
-//! `QueryPerformanceCounter`'s place, steered once a frame until OBS renders
-//! its frames on the frame grid, and stays there.
+//! place of the raw clock it paces itself on, steered once a frame until OBS
+//! renders its frames on the frame grid, and stays there.
 //! `chronotv_core::discipline` is that counter and what steers it; this
 //! module puts the counter where libobs reads it, and steers it from OBS's
 //! graphics thread.
@@ -15,14 +15,21 @@
 //!
 //! # Where the counter goes
 //!
-//! libobs reads `QueryPerformanceCounter` (QPC) only in
-//! `libobs/util/platform-windows.c`: in `os_gettime_ns()`, and in the
-//! functions that sleep until a time on that clock. So `obs.dll`'s import of
-//! QPC is the clock of everything that paces itself through libobs: its
-//! render loop, its audio thread, and every plugin that calls
-//! `os_gettime_ns()`. The counter goes in that import's slot
-//! (`chronotv_imports`). A module that reads QPC for itself, as Qt does, keeps
-//! the raw counter.
+//! - On Windows, libobs reads `QueryPerformanceCounter` (QPC) only in
+//!   `libobs/util/platform-windows.c`: in `os_gettime_ns()`, and in the
+//!   functions that sleep until a time on that clock. So `obs.dll`'s import
+//!   of QPC is the clock of everything that paces itself through libobs: its
+//!   render loop, its audio thread, and every plugin that calls
+//!   `os_gettime_ns()`. The counter goes in that import's slot
+//!   (`chronotv_imports`). A module that reads QPC for itself, as Qt does,
+//!   keeps the raw counter.
+//! - On Linux, libobs reads `CLOCK_MONOTONIC` only in `os_gettime_ns()`, and
+//!   its one other call of `clock_gettime`, in `util/threading-posix.c`,
+//!   reads `CLOCK_REALTIME` (`libobs/util/platform-nix.c`, OBS 33.0.0). It
+//!   sleeps for a span, never until a time, with `nanosleep()`. So the
+//!   counter goes in `libobs.so`'s global offset table, in its entries for
+//!   `clock_gettime`, and stands for `CLOCK_MONOTONIC` alone: any other
+//!   clock is read as it is.
 //!
 //! The counter shows the raw one until it's first steered, so putting it in
 //! changes nothing by itself, whichever thread is reading the clock
@@ -30,28 +37,25 @@
 //!
 //! # It stays for the life of the process
 //!
-//! Put back while OBS runs, QPC would step OBS's clock by all that the counter
-//! had gained or lost on it, backward if it had gained, and libobs subtracts
-//! readings as unsigned numbers. So the counter stays in the slot, and only
-//! stops being steered as the plugin unloads: it runs on at QPC's rate, from
-//! where it was. This module is kept loaded with it, pinned, or libobs would
-//! call into a module that's gone.
+//! Put back while OBS runs, the raw clock would step OBS's clock by all that
+//! the counter had gained or lost on it, backward if it had gained, and
+//! libobs subtracts readings as unsigned numbers. So the counter stays in the
+//! slot, and only stops being steered as the plugin unloads: it runs on at the
+//! raw clock's rate, from where it was. This module is kept loaded with it,
+//! pinned, or libobs would call into a module that's gone.
 
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 use chronotv_core::discipline::{Discipline, Rate, Steered, Steering};
-use chronotv_imports::Slot;
-use windows_sys::Win32::Foundation::{HMODULE, TRUE};
-use windows_sys::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW, GetModuleHandleW,
-};
-use windows_sys::core::BOOL;
-use windows_sys::w;
+use platform::{RAW_CLOCK, install, raw};
 
 use crate::{clock, diagnostics, obs, sys};
+
+#[cfg(windows)]
+pub(crate) use platform::pin;
 
 // The clock counts as locked once a frame is on the grid, within a line of its
 // raster's active video of its alignment point (`obs::Video::line_ns()`), as
@@ -67,15 +71,8 @@ const LOST_LINES: u64 = 2;
 /// steered.
 const PROGRESS_FRAMES: u64 = 300;
 
-/// `QueryPerformanceCounter()`'s type.
-type Counter = unsafe extern "system" fn(*mut i64) -> BOOL;
-
 /// The counter libobs is shown.
 static STEERED: Steered = Steered::new();
-
-/// The counter libobs read before: what was in the slot, QPC unless something
-/// else had stood in for it already. Set before [`shown`] goes in the slot.
-static RAW: OnceLock<Counter> = OnceLock::new();
 
 /// Whether the tick callback that steers is registered.
 static STEERING: AtomicBool = AtomicBool::new(false);
@@ -108,73 +105,213 @@ static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
     discipline: None,
 });
 
-/// The raw counter.
-fn raw() -> i64 {
-    let mut count = 0;
+/// On Windows: the counter in `QueryPerformanceCounter`'s place.
+#[cfg(windows)]
+mod platform {
+    use std::ptr;
+    use std::sync::OnceLock;
 
-    if let Some(counter) = RAW.get() {
-        // SAFETY: the function libobs called for QPC, with a local for it to
-        // write.
-        unsafe { counter(&mut count) };
+    use chronotv_imports::Slot;
+    use windows_sys::Win32::Foundation::{HMODULE, TRUE};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW, GetModuleHandleW,
+    };
+    use windows_sys::core::BOOL;
+    use windows_sys::w;
+
+    use super::STEERED;
+
+    /// The raw clock, as the log names it.
+    pub const RAW_CLOCK: &str = "QPC";
+
+    /// `QueryPerformanceCounter()`'s type.
+    type Counter = unsafe extern "system" fn(*mut i64) -> BOOL;
+
+    /// The counter libobs read before: what was in the slot, QPC unless
+    /// something else had stood in for it already. Set before [`shown`] goes
+    /// in the slot.
+    static RAW: OnceLock<Counter> = OnceLock::new();
+
+    /// The raw counter.
+    pub fn raw() -> i64 {
+        let mut count = 0;
+
+        if let Some(counter) = RAW.get() {
+            // SAFETY: the function libobs called for QPC, with a local for
+            // it to write.
+            unsafe { counter(&mut count) };
+        }
+        count
     }
-    count
+
+    /// What libobs calls for `QueryPerformanceCounter()`, from any thread, in
+    /// its loops that wait out the last of a sleep too.
+    ///
+    /// An entry point that isn't under the diagnostics' crash filter: it
+    /// reads atomics and multiplies, and nothing in it can panic. It can
+    /// fault only where QPC itself would, on a pointer of the caller's that's
+    /// bad.
+    unsafe extern "system" fn shown(count: *mut i64) -> BOOL {
+        let value = STEERED.read(raw);
+
+        // SAFETY: the caller's own `LARGE_INTEGER`, as QPC takes it.
+        unsafe { count.write(value) };
+        // QPC always succeeds, on Windows XP and later (Microsoft Learn).
+        TRUE
+    }
+
+    /// Keeps this module loaded until the process ends, whatever unloads it,
+    /// for a function of its own in another module's import slot: here, and
+    /// in `socket_inheritance.rs`.
+    pub fn pin() -> bool {
+        let mut module: HMODULE = ptr::null_mut();
+        let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+
+        // SAFETY: with that flag, the name is an address in the module meant,
+        // and the handle is a local of the type the function writes.
+        unsafe { GetModuleHandleExW(flags, (shown as Counter as usize) as *const u16, &mut module) != 0 }
+    }
+
+    /// Puts [`shown`] in the slot of libobs's import of QPC, once for the
+    /// process.
+    pub fn install() -> Result<(), String> {
+        if RAW.get().is_some() {
+            return Ok(());
+        }
+        // SAFETY: the name is terminated. libobs is loaded: it's what loaded
+        // this module.
+        let libobs = unsafe { GetModuleHandleW(w!("obs.dll")) };
+        if libobs.is_null() {
+            return Err("obs.dll isn't loaded under that name".to_owned());
+        }
+        // SAFETY: libobs stays loaded for as long as this module runs.
+        let slot = unsafe { Slot::find(libobs, c"QueryPerformanceCounter") }
+            .ok_or("obs.dll doesn't import QueryPerformanceCounter by name")?;
+        if !pin() {
+            return Err("this module couldn't be kept loaded".to_owned());
+        }
+
+        // SAFETY: what the loader, or whatever stood in for QPC before, put
+        // in the slot of an import with QPC's type; never null, in a loaded
+        // module.
+        let before =
+            unsafe { std::mem::transmute::<usize, Option<Counter>>(slot.get()) }.ok_or("the import's slot is empty")?;
+        // Before the slot changes: shown() reads it from the first call.
+        let _ = RAW.set(before);
+        // SAFETY: shown() has QPC's type, and this module is pinned.
+        unsafe { slot.replace(shown as Counter as usize) }
+            .map_err(|error| format!("its slot couldn't be written: {error}"))?;
+        Ok(())
+    }
 }
 
-/// What libobs calls for `QueryPerformanceCounter()`, from any thread, in its
-/// loops that wait out the last of a sleep too.
-///
-/// An entry point that isn't under the diagnostics' crash filter: it reads
-/// atomics and multiplies, and nothing in it can panic. It can fault only
-/// where QPC itself would, on a pointer of the caller's that's bad.
-unsafe extern "system" fn shown(count: *mut i64) -> BOOL {
-    let value = STEERED.read(raw);
+/// On Linux: the counter in `CLOCK_MONOTONIC`'s place, in libobs's calls of
+/// `clock_gettime`.
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::ffi::{c_int, c_void};
+    use std::mem::MaybeUninit;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    // SAFETY: the caller's own `LARGE_INTEGER`, as QPC takes it.
-    unsafe { count.write(value) };
-    // QPC always succeeds, on Windows XP and later (Microsoft Learn).
-    TRUE
-}
+    use chronotv_imports::Slot;
 
-/// Keeps this module loaded until the process ends, whatever unloads it, for
-/// a function of its own in another module's import slot: here, and in
-/// `socket_inheritance.rs`.
-pub(crate) fn pin() -> bool {
-    let mut module: HMODULE = ptr::null_mut();
-    let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+    use super::STEERED;
 
-    // SAFETY: with that flag, the name is an address in the module meant, and
-    // the handle is a local of the type the function writes.
-    unsafe { GetModuleHandleExW(flags, (shown as Counter as usize) as *const u16, &mut module) != 0 }
-}
+    /// The raw clock, as the log names it.
+    pub const RAW_CLOCK: &str = "CLOCK_MONOTONIC";
 
-/// Puts [`shown`] in the slot of libobs's import of QPC, once for the process.
-fn install() -> Result<(), String> {
-    if RAW.get().is_some() {
-        return Ok(());
-    }
-    // SAFETY: the name is terminated. libobs is loaded: it's what loaded this
-    // module.
-    let libobs = unsafe { GetModuleHandleW(w!("obs.dll")) };
-    if libobs.is_null() {
-        return Err("obs.dll isn't loaded under that name".to_owned());
-    }
-    // SAFETY: libobs stays loaded for as long as this module runs.
-    let slot = unsafe { Slot::find(libobs, c"QueryPerformanceCounter") }
-        .ok_or("obs.dll doesn't import QueryPerformanceCounter by name")?;
-    if !pin() {
-        return Err("this module couldn't be kept loaded".to_owned());
+    /// `clock_gettime()`'s type.
+    type Counter = unsafe extern "C" fn(libc::clockid_t, *mut libc::timespec) -> c_int;
+
+    /// Whether [`shown`] is in libobs's slots.
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+    const NS_PER_S: i64 = 1_000_000_000;
+
+    /// The raw counter, in nanoseconds: `CLOCK_MONOTONIC`, read through this
+    /// module's own import of `clock_gettime`, which nothing stands in for.
+    pub fn raw() -> i64 {
+        let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+
+        // SAFETY: a local of the type the function writes, and a clock every
+        // Linux has.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+        time.tv_sec.saturating_mul(NS_PER_S).saturating_add(time.tv_nsec)
     }
 
-    // SAFETY: what the loader, or whatever stood in for QPC before, put in
-    // the slot of an import with QPC's type; never null, in a loaded module.
-    let before =
-        unsafe { std::mem::transmute::<usize, Option<Counter>>(slot.get()) }.ok_or("the import's slot is empty")?;
-    // Before the slot changes: shown() reads it from the first call.
-    let _ = RAW.set(before);
-    // SAFETY: shown() has QPC's type, and this module is pinned.
-    unsafe { slot.replace(shown as Counter as usize) }
-        .map_err(|error| format!("its slot couldn't be written: {error}"))?;
-    Ok(())
+    /// What libobs calls for `clock_gettime()`, from any thread: the counter
+    /// for `CLOCK_MONOTONIC`, and the system's own reading for any other
+    /// clock.
+    ///
+    /// An entry point that isn't under the diagnostics' guard: it reads
+    /// atomics and multiplies, and nothing in it can panic. It can fault only
+    /// where `clock_gettime` itself would, on a pointer of the caller's
+    /// that's bad.
+    unsafe extern "C" fn shown(clock: libc::clockid_t, time: *mut libc::timespec) -> c_int {
+        if clock != libc::CLOCK_MONOTONIC {
+            // SAFETY: the caller's own arguments, as it passed them.
+            return unsafe { libc::clock_gettime(clock, time) };
+        }
+        let ns = STEERED.read(raw);
+
+        // SAFETY: the caller's own timespec, as clock_gettime() takes it.
+        unsafe { time.write(libc::timespec { tv_sec: ns.div_euclid(NS_PER_S), tv_nsec: ns.rem_euclid(NS_PER_S) }) };
+        0
+    }
+
+    /// Keeps this module loaded until the process ends, whatever unloads it:
+    /// the dynamic linker never unloads a library opened with
+    /// `RTLD_NODELETE`, and opening it again, by its own path, with
+    /// `RTLD_NOLOAD`, marks it so (dlopen(3)).
+    fn pin() -> bool {
+        let mut info = MaybeUninit::<libc::Dl_info>::zeroed();
+
+        // SAFETY: an address in this module, and a local of the type the
+        // function writes.
+        if unsafe { libc::dladdr((shown as Counter as usize) as *const c_void, info.as_mut_ptr()) } == 0 {
+            return false;
+        }
+        // SAFETY: dladdr() filled it in.
+        let info = unsafe { info.assume_init() };
+        if info.dli_fname.is_null() {
+            return false;
+        }
+        // SAFETY: the path the dynamic linker gave, a terminated string. The
+        // handle is left open on purpose.
+        !unsafe { libc::dlopen(info.dli_fname, libc::RTLD_NOW | libc::RTLD_NOLOAD | libc::RTLD_NODELETE) }.is_null()
+    }
+
+    /// Whether a library the dynamic linker loaded from `path` is libobs:
+    /// `libobs.so`, with its version after it, wherever it's installed.
+    fn is_libobs(path: &str) -> bool {
+        Path::new(path).file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("libobs.so"))
+    }
+
+    /// Puts [`shown`] in every slot of libobs's import of `clock_gettime`,
+    /// once for the process.
+    pub fn install() -> Result<(), String> {
+        if INSTALLED.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        // SAFETY: libobs stays loaded for as long as this module runs: it's
+        // what loaded it.
+        let slots = unsafe { Slot::find_all(is_libobs, "clock_gettime") };
+        if slots.is_empty() {
+            return Err("libobs.so doesn't import clock_gettime, or isn't loaded under that name".to_owned());
+        }
+        if !pin() {
+            return Err("this module couldn't be kept loaded".to_owned());
+        }
+        for slot in slots {
+            // SAFETY: shown() has clock_gettime's type, and this module is
+            // pinned.
+            unsafe { slot.replace(shown as Counter as usize) }
+                .map_err(|error| format!("its slot couldn't be written: {error}"))?;
+        }
+        INSTALLED.store(true, Ordering::SeqCst);
+        Ok(())
+    }
 }
 
 fn ms(ns: i64) -> f64 {
@@ -214,7 +351,7 @@ fn note(progress: &mut Progress, steering: Steering, line_ns: u64) {
         progress.locked_max_ns = phase_ns;
         obs::info(&format!(
             "the disciplined clock locked: after {} frames, a frame fell {:+.3} ms from its alignment point, within a \
-             line of {:.3} us, with OBS's clock run {:+.1} ppm against QPC",
+             line of {:.3} us, with OBS's clock run {:+.1} ppm against {RAW_CLOCK}",
             progress.frames,
             ms(phase_ns),
             line_ns as f64 / 1e3,
@@ -223,7 +360,7 @@ fn note(progress: &mut Progress, steering: Steering, line_ns: u64) {
     } else if progress.frames % PROGRESS_FRAMES == 1 {
         obs::info(&format!(
             "the disciplined clock is steering: after {} frames, a frame fell {:+.3} ms from its alignment point, and \
-             OBS's clock runs {:+.1} ppm against QPC",
+             OBS's clock runs {:+.1} ppm against {RAW_CLOCK}",
             progress.frames,
             ms(phase_ns),
             ppm(steering)
@@ -276,7 +413,7 @@ pub fn start() {
     obs::info("the disciplined clock is on: it steers OBS's clock so that its frames fall on ST 2059-1's frame grid");
 }
 
-/// Stops steering. The counter stays where libobs reads it, at QPC's rate from
+/// Stops steering. The counter stays where libobs reads it, at the raw clock's rate from
 /// here on (see the module's docs).
 pub fn stop() {
     if !STEERING.swap(false, Ordering::SeqCst) {
@@ -290,7 +427,7 @@ pub fn stop() {
 
     let mut progress = obs::lock(&PROGRESS);
     let mut discipline = progress.discipline.take().unwrap_or_default();
-    // What the servo found OBS's clock had to run at against QPC.
+    // What the servo found OBS's clock had to run at against the raw clock.
     let integral = ppm_of(discipline.integral());
 
     discipline.stop(&STEERED, raw);
@@ -309,7 +446,7 @@ pub fn stop() {
 
     obs::info(&format!(
         "the disciplined clock stopped steering after {} frames, and {} it couldn't pair the clocks for: {locked}; \
-         its servo had OBS's clock run {integral:+.3} ppm against QPC",
+         its servo had OBS's clock run {integral:+.3} ppm against {RAW_CLOCK}",
         progress.frames, progress.unpaired
     ));
 }

@@ -5,9 +5,10 @@
 //! OBS rendered it, and shows stamped streams in step with its own frames
 //! (AGENTS.md).
 //!
-//! CMake links this crate into `chronotv.dll` beside a little C and C++
-//! (`shell.rs`), whose `module.c` is the module libobs loads, and calls
-//! [`chronotv_plugin_load`] and [`chronotv_plugin_unload`]. From there:
+//! CMake links this crate into `chronotv.dll`, or `chronotv.so` on Linux,
+//! beside a little C and C++ (`shell.rs`), whose `module.c` is the module
+//! libobs loads, and calls [`chronotv_plugin_load`] and
+//! [`chronotv_plugin_unload`]. From there:
 //!
 //! - `hook.rs` stamps the packets of the stream, the recording and the replay
 //!   buffer (AGENTS.md, "The hook");
@@ -32,13 +33,22 @@
 //! its body under the diagnostics' crash filter
 //! (`chronotv_diagnostics::guard`), which also stops a panic there (AGENTS.md,
 //! "Diagnostics").
+//!
+//! On Linux, three of these are Windows' alone, and modules of the same
+//! calls stand in for them: the diagnostics (`diagnostics.rs`), which send
+//! nothing; the clock's check and its figures in the status bar
+//! (`unchecked_clock.rs`), which read Windows Time; and keeping libsrt's
+//! sockets out of other processes, which Windows' handle inheritance needs.
 
-#[cfg(not(windows))]
-compile_error!("ChronoTV is an OBS plugin for Windows (AGENTS.md, \"Scope\")");
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("ChronoTV is an OBS plugin for Windows and Linux (AGENTS.md, \"Scope\")");
 
 mod clock_source;
+#[cfg(windows)]
 mod clock_status;
 mod convert;
+#[cfg(not(windows))]
+mod diagnostics;
 mod dialog;
 mod disciplined_clock;
 mod frame_status;
@@ -46,17 +56,26 @@ mod hook;
 mod receiver_source;
 mod settings;
 mod shell;
+#[cfg(windows)]
 mod socket_inheritance;
+#[cfg(windows)]
 mod timesync_warning;
+#[cfg(not(windows))]
+mod unchecked_clock;
 
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr;
 
+#[cfg(windows)]
 use chronotv_diagnostics as diagnostics;
 use chronotv_obs::{self as obs, clock};
 use chronotv_obs_sys as sys;
 use hook::Output;
+#[cfg(not(windows))]
+use unchecked_clock as clock_status;
+#[cfg(not(windows))]
+use unchecked_clock as timesync_warning;
 
 /// The release every event names, as CMake composes it (`CMakeLists.txt`):
 /// `chronotv@<version>`, with `+<commit>` for any build but a tag's.
@@ -173,6 +192,7 @@ fn load() {
     start_diagnostics();
     // Before any source or output opens an SRT socket: OBS loads its scenes
     // and starts its outputs after every module has loaded.
+    #[cfg(windows)]
     socket_inheritance::start();
     // Before anything is dated: the clock slide.
     settings::load();

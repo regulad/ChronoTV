@@ -47,10 +47,12 @@ branches:
         strict: false
         # Required. The list of status checks to require in order to merge
         # into this branch
-        # The job in workflows/check.yml, which runs on every pull request, by
-        # name.
+        # The jobs in workflows/check.yml, which run on every pull request, by
+        # name: Windows', and Linux's on each architecture.
         contexts:
           - Hooks and tests
+          - Linux (amd64)
+          - Linux (arm64)
       # Required. Enforce all configured restrictions for administrators. Set
       # to true to enforce required status checks for repository
       # administrators. Set to null to disable.

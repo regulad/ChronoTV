@@ -5,7 +5,7 @@
 //! writes them, as the package is built.
 //!
 //! **The crates** linked into the plugin's DLL and the custom actions'
-//! ([`SHIPPED`]), the receiver's FFmpeg bindings among the plugin's (AGENTS.md,
+//! ([`PLUGIN`], [`CUSTOM_ACTIONS`]), the receiver's FFmpeg bindings among the plugin's (AGENTS.md,
 //! "Receiving"). FFmpeg's own DLLs, which the plugin loads, are OBS's. The kit has
 //! cargo-about read each crate's license from its own files, so
 //! `cargo-about` has to be on `PATH`. `about.toml`, in the root, is its
@@ -26,6 +26,12 @@
 //! OBS's libraries and Qt are OBS's own, which the plugin links to and
 //! doesn't ship, and the C runtime linked into the custom actions is
 //! Microsoft's, which needs no notice.
+//!
+//! **Linux's tarball** has notices of its own ([`Product::Linux`]): the
+//! plugin's crates as they're linked on Linux, where it calls `libc` and
+//! `plt-rs` in Windows' place, and no sentry-native (AGENTS.md, "Linux").
+//! They're written here too, on Windows, since only this builder has
+//! fe-msi-kit's `notices`.
 
 use std::path::{Path, PathBuf};
 
@@ -38,17 +44,95 @@ pub const FILE: &str = "THIRD-PARTY-NOTICES.txt";
 /// cargo-about's configuration, in the root.
 const CONFIG: &str = "about.toml";
 
-/// The crates whose binaries every package installs: the plugin, which CMake
-/// links into `chronotv.dll`, and the custom actions' DLL.
-const SHIPPED: [&str; 2] = ["crates/chronotv-plugin/Cargo.toml", "crates/chronotv-msi-ca/Cargo.toml"];
+/// The plugin's crate, which CMake links into `chronotv.dll` and
+/// `chronotv.so`.
+const PLUGIN: &str = "crates/chronotv-plugin/Cargo.toml";
 
-/// What the list opens with.
-const INTRO: &str = "\
+/// The custom actions' crate, their DLL.
+const CUSTOM_ACTIONS: &str = "crates/chronotv-msi-ca/Cargo.toml";
+
+/// The targets Linux's tarballs are built for (AGENTS.md, "Scope").
+const LINUX_TARGETS: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+
+/// What a set of notices is for.
+#[derive(Clone, Copy, Debug)]
+pub enum Product {
+    /// The MSI: the plugin's DLL and the custom actions', for about.toml's
+    /// `targets`.
+    Windows,
+    /// Linux's tarball: the plugin's `.so`, for [`LINUX_TARGETS`].
+    Linux,
+}
+
+impl Product {
+    /// The crates whose binaries it ships.
+    fn manifests(self) -> &'static [&'static str] {
+        match self {
+            Product::Windows => &[PLUGIN, CUSTOM_ACTIONS],
+            Product::Linux => &[PLUGIN],
+        }
+    }
+
+    /// What isn't a crate.
+    fn linked(self) -> &'static [Linked] {
+        match self {
+            Product::Windows => &LINKED,
+            Product::Linux => &[],
+        }
+    }
+
+    /// What the list opens with.
+    fn intro(self) -> &'static str {
+        match self {
+            Product::Windows => {
+                "\
 ChronoTV's OBS modules and its installer's custom actions are built
 with the following free software: Rust crates, each taken under the
 license its entry names first, and Sentry's SDK for C, which sends
 ChronoTV's diagnostics (PRIVACY.md). Each license follows, by number,
-after the list. ChronoTV's own license is in LICENSE.md.";
+after the list. ChronoTV's own license is in LICENSE.md."
+            }
+            Product::Linux => {
+                "\
+ChronoTV's OBS plugin for Linux is built with the following free
+software: Rust crates, each taken under the license its entry names
+first. Each license follows, by number, after the list. ChronoTV's own
+license is in LICENSE.md."
+            }
+        }
+    }
+
+    /// cargo-about's configuration for it: about.toml, or for Linux a copy
+    /// with Linux's targets in place of its `targets`, under `target/`. The
+    /// kit passes cargo-about no targets of its own, so they're the
+    /// configuration's.
+    fn config(self, root: &Path) -> Result<PathBuf> {
+        let config = root.join(CONFIG);
+        let Product::Linux = self else { return Ok(config) };
+        let text = std::fs::read_to_string(&config).map_err(|e| format!("{CONFIG}: {e}"))?;
+        let quoted: Vec<String> = LINUX_TARGETS.iter().map(|t| format!("\"{t}\"")).collect();
+        let targets = format!("targets = [{}]", quoted.join(", "));
+        let mut replaced = 0;
+        let lines: Vec<&str> = text
+            .lines()
+            .map(|l| {
+                if l.starts_with("targets = [") {
+                    replaced += 1;
+                    targets.as_str()
+                } else {
+                    l
+                }
+            })
+            .collect();
+        if replaced != 1 {
+            return Err(format!("{CONFIG}: {replaced} lines start with `targets = [`, not one").into());
+        }
+        let out = crate::target(root).join("notices").join("about-linux.toml");
+        std::fs::create_dir_all(out.parent().ok_or("no folder for the configuration")?)?;
+        std::fs::write(&out, lines.join("\n") + "\n")?;
+        Ok(out)
+    }
+}
 
 /// Where a license's text is.
 enum Text {
@@ -104,8 +188,13 @@ fn header(source: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// [`LINKED`], each with the version of the submodule and its text.
-fn components(root: &Path) -> Result<Vec<kit::Component>> {
+/// What `product` links that isn't a crate, each with the version of the
+/// submodule and its text.
+fn components(root: &Path, product: Product) -> Result<Vec<kit::Component>> {
+    let linked = product.linked();
+    if linked.is_empty() {
+        return Ok(Vec::new());
+    }
     let submodule = root.join(SUBMODULE);
     // From its header, not git: a shallow checkout of the submodule, as CI
     // makes, has no tags to describe it by.
@@ -118,7 +207,7 @@ fn components(root: &Path) -> Result<Vec<kit::Component>> {
         .and_then(|rest| rest.strip_suffix('"'))
         .ok_or_else(|| format!("{}: no SENTRY_SDK_VERSION", header_file.display()))?;
     let mut components = Vec::new();
-    for l in &LINKED {
+    for l in linked {
         let (path, header_only) = match l.text {
             Text::File(f) => (f, false),
             Text::Header(f) => (f, true),
@@ -144,15 +233,16 @@ fn components(root: &Path) -> Result<Vec<kit::Component>> {
 /// `6ab3d0d`, read 2026-12-09). The WTFPL asks for no notice to be kept.
 const WITHOUT_FILES: [&str; 1] = ["ffmpeg-sys-next"];
 
-/// The notices, as installed: the crates, then [`LINKED`].
-pub fn generate(root: &Path) -> Result<String> {
-    let manifests: Vec<PathBuf> = SHIPPED.iter().map(|m| root.join(m)).collect();
+/// `product`'s notices, as it ships them: the crates, then what it links
+/// that isn't one.
+pub fn generate(root: &Path, product: Product) -> Result<String> {
+    let manifests: Vec<PathBuf> = product.manifests().iter().map(|m| root.join(m)).collect();
     kit::generate(&kit::Notices {
         title: "Third-party software in ChronoTV",
-        intro: INTRO,
+        intro: product.intro(),
         manifests: &manifests,
-        config: &root.join(CONFIG),
-        components: &components(root)?,
+        config: &product.config(root)?,
+        components: &components(root, product)?,
         without_files: &WITHOUT_FILES,
     })
 }
@@ -164,23 +254,33 @@ mod tests {
 
     use super::*;
 
+    /// A crate's name, its manifest's folder's: `crates/<name>/Cargo.toml`.
+    fn package_of(manifest: &str) -> &str {
+        manifest.strip_suffix("/Cargo.toml").and_then(|d| d.rsplit('/').next()).unwrap()
+    }
+
     /// What the notices list: each entry's first line, its name and version.
     fn listed(notices: &str) -> BTreeSet<String> {
         let lines: Vec<&str> = notices.lines().collect();
         lines.windows(2).filter(|w| w[1].starts_with("  License: ")).map(|w| w[0].to_owned()).collect()
     }
 
-    /// The third-party crates linked into what the package installs, as
-    /// `cargo tree` has them, each as its name and version: the normal
-    /// dependencies on Windows of `packages`, without ChronoTV's own, which
-    /// `cargo tree` gives with their folders.
-    fn linked_crates(packages: &[&str]) -> BTreeSet<String> {
+    /// The third-party crates linked into what `product` ships, as `cargo
+    /// tree` has them, each as its name and version: the normal dependencies
+    /// of its crates on its targets, without ChronoTV's own, which `cargo
+    /// tree` gives with their folders.
+    fn linked_crates(product: Product) -> BTreeSet<String> {
+        let targets: &[&str] = match product {
+            Product::Windows => &["x86_64-pc-windows-msvc"],
+            Product::Linux => &LINUX_TARGETS,
+        };
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let out = Command::new(cargo)
             .current_dir(crate::root())
             .args(["tree", "--locked"])
-            .args(packages.iter().flat_map(|p| ["-p", p]))
-            .args(["--target", "x86_64-pc-windows-msvc", "-e", "normal", "--prefix", "none", "-f", "{p}"])
+            .args(product.manifests().iter().flat_map(|m| ["-p", package_of(m)]))
+            .args(targets.iter().flat_map(|t| ["--target", t]))
+            .args(["-e", "normal", "--prefix", "none", "-f", "{p}"])
             .output()
             .unwrap();
         assert!(out.status.success(), "cargo tree: {}", String::from_utf8_lossy(&out.stderr));
@@ -215,16 +315,16 @@ mod tests {
         list
     }
 
-    /// What the notices list for each package, against what `packages` link
-    /// and [`LINKED`]: nothing missing, and nothing else, so neither
-    /// ChronoTV's own crates nor what only builds them.
-    fn lists_what_is_linked(packages: &[&str]) -> BTreeSet<String> {
-        let notices = generate(&crate::root()).unwrap();
-        let crates = linked_crates(packages);
+    /// What `product`'s notices list, against what it links: nothing
+    /// missing, and nothing else, so neither ChronoTV's own crates nor what
+    /// only builds them.
+    fn lists_what_is_linked(product: Product) -> BTreeSet<String> {
+        let notices = generate(&crate::root(), product).unwrap();
+        let crates = linked_crates(product);
         assert!(!crates.iter().any(|c| c.starts_with("chronotv")), "{crates:?}");
         let mut expected = crates.clone();
-        let version = components(&crate::root()).unwrap()[0].version.clone();
-        expected.extend(LINKED.iter().map(|l| format!("{} {version}", l.name)));
+        expected
+            .extend(components(&crate::root(), product).unwrap().iter().map(|c| format!("{} {}", c.name, c.version)));
         assert_eq!(listed(&notices), expected);
         crates
     }
@@ -234,18 +334,32 @@ mod tests {
     /// [`LINKED`].
     #[test]
     fn every_linked_crate_has_a_notice() {
-        let crates = lists_what_is_linked(&["chronotv-plugin", "chronotv-msi-ca"]);
+        let crates = lists_what_is_linked(Product::Windows);
         // Both DLLs call Windows through it, and the plugin decodes with
         // FFmpeg through this.
         assert!(crates.iter().any(|c| c.starts_with("windows-sys ")), "{crates:?}");
         assert!(crates.iter().any(|c| c.starts_with("ffmpeg-next ")), "{crates:?}");
     }
 
+    /// Linux's are the plugin's crates as Linux links them: `libc` and
+    /// `plt-rs` in Windows' place, and nothing of sentry-native.
+    #[test]
+    fn linux_lists_what_linux_links() {
+        let crates = lists_what_is_linked(Product::Linux);
+        for name in ["libc ", "plt-rs ", "ffmpeg-next "] {
+            assert!(crates.iter().any(|c| c.starts_with(name)), "no {name}in {crates:?}");
+        }
+        assert!(!crates.iter().any(|c| c.starts_with("windows-")), "{crates:?}");
+        let notices = generate(&crate::root(), Product::Linux).unwrap();
+        assert!(!notices.contains("sentry-native"));
+        assert_eq!(kit::placeholder(&notices), None);
+    }
+
     /// Every component of [`LINKED`], with its copyright and permission
     /// notice, as MIT asks, out of its file's comment.
     #[test]
     fn every_notice_is_there() {
-        let notices = generate(&crate::root()).unwrap();
+        let notices = generate(&crate::root(), Product::Windows).unwrap();
         for copyright in [
             "Copyright (c) 2019 Sentry (https://sentry.io) and individual contributors.",
             "Copyright (c) 2015-2018 Nicholas Fraser",
@@ -266,7 +380,7 @@ mod tests {
         }
         // Each text whole, without what made it a comment in its file.
         let permission = "The above copyright notice and this permission notice shall be included";
-        for c in components(&crate::root()).unwrap() {
+        for c in components(&crate::root(), Product::Windows).unwrap() {
             assert!(c.text.contains(permission), "{}", c.name);
             assert!(c.text.is_ascii() && !c.text.contains("/*") && !c.text.contains("*/"), "{}", c.name);
             assert!(!c.text.contains("\n * ") && !c.text.starts_with(" * "), "{}", c.name);
@@ -277,7 +391,7 @@ mod tests {
     /// kit refuses one; this is the same check, on what it wrote.
     #[test]
     fn no_text_is_a_template() {
-        let notices = generate(&crate::root()).unwrap();
+        let notices = generate(&crate::root(), Product::Windows).unwrap();
         assert_eq!(kit::placeholder(&notices), None);
     }
 

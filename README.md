@@ -42,12 +42,15 @@ See it in action [below](#chronotv-receiver).
   `PENDING` in blue until Windows Time first syncs, and `AUX. CLOCK` where
   another time client keeps the clock.
 - **ChronoTV Clock,** a source that shows each frame's stamp as text: OBS's
-  Text (GDI+), with a date format in place of its text.
+  own text source (GDI+ on Windows, FreeType 2 on Linux), with a date format
+  in place of its text.
 - **ChronoTV Receiver,** a source that takes in a stream another OBS with
   ChronoTV sends, and shows each of its frames in its slot of the grid (see
   [Receiving streams](#receiving-streams)).
 
 ## Requirements
+
+On Windows:
 
 - **An x86-64 processor with AVX2** (x86-64-v3). Some Intel Celeron and
   Pentium models that run Windows 11 lack it, and the installer refuses
@@ -57,14 +60,34 @@ See it in action [below](#chronotv-receiver).
 - **The Microsoft Visual C++ v14 Redistributable (x64);** the installer
   names the version it needs.
 
+On Linux:
+
+- **An x86-64 processor with AVX2, or an ARM64 processor.**
+- **OBS Studio 33.0 or later,** with FFmpeg 8 and Qt 6.10, as Ubuntu 26.04
+  has them.
+
 ## Installing
 
-Run `ChronoTV-<version>-x64.msi` from the
+On Windows, run `ChronoTV-<version>-x64.msi` from the
 [latest release](https://github.com/regulad/ChronoTV/releases/latest); OBS
 loads the plugin at its next start. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
 synchronized, since the genlock and the stamps are only as accurate as the
 clock.
+
+On Linux, unpack `ChronoTV-<version>-linux-x86_64.tar.xz`, or `-aarch64`
+for ARM64, from the same release into OBS's plugin folder:
+
+```sh
+mkdir -p ~/.local/share/obs-studio/plugins
+tar -xJf ChronoTV-<version>-linux-x86_64.tar.xz -C ~/.local/share/obs-studio/plugins
+```
+
+That's `$XDG_DATA_HOME/obs-studio/plugins` where `XDG_DATA_HOME` is set.
+The plugin is built against OBS 33.0.0 on Ubuntu 26.04, and `docker/Dockerfile`
+builds it from source. ChronoTV doesn't check the clock on Linux, so keep it
+synchronized yourself, with `chronyd` or `systemd-timesyncd`, and it sends no
+diagnostics there.
 
 ## Versions
 
@@ -125,6 +148,42 @@ where its frames aren't on the grid, as from an OBS with ChronoTV 0.2.0, which
 predates the genlock, or at another frame rate; and where hardware decoding is
 on, but no GPU on this computer can decode the stream. What the receiving OBS
 streams and records is stamped with its slid time.
+
+## Test publisher
+
+For checking a receiving OBS, `docker/Dockerfile` builds a container that
+runs OBS with ChronoTV, and streams a test card at 1080p59.94 over SRT, as a
+listener on port `9000/udp`, with the ChronoTV Clock over it. It starts
+streaming as soon as OBS has loaded, and once a caller leaves, it listens
+for the next.
+
+```sh
+podman build -f docker/Dockerfile --target publisher -t chronotv-publisher .
+podman run --rm -p 9000:9000/udp chronotv-publisher
+```
+
+Docker takes the same commands. Then point a ChronoTV Receiver at
+`srt://<host>:9000`.
+
+The card is ChronoTV's own, and a very non-standard one: it's meant for
+visual calibration, for checking by eye, and not for machine calibration,
+for measuring with instruments. From the top:
+
+- **The ChronoTV Clock:** when OBS rendered the frame, in UTC.
+- **A white flash, with a beep in the same frame,** every 3.003 s (180
+  frames), and readouts of the frame's number and time: whether sound and
+  picture stay together.
+- **A runner,** a row of ticks with a marker.
+- **SMPTE RP 219 HD color bars,** but for their bottom row, squeezed below
+  the runner: whether the receiving end shows the colors and the range
+  right.
+- **Guides for action safe (yellow, 93%) and title safe (cyan, 90%),** as OBS's
+  own preview draws them.
+
+Its picture and sound are FFmpeg's generators' (`avsynctest` and
+`smptehdbars`), which FFmpeg runs live inside OBS, so the card never loops.
+They're dedicated to the public domain
+([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 ## Samples
 

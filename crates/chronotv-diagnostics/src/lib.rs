@@ -39,8 +39,9 @@
 //!   the next start sends it. Updating sentry-native means reading
 //!   `startup_inproc_backend` again.
 
-#[cfg(not(windows))]
-compile_error!("ChronoTV's diagnostics are for Windows (AGENTS.md, \"Scope\")");
+// Windows' alone: on Linux, ChronoTV sends no diagnostics, and the plugin has
+// a stand-in for this crate (`diagnostics.rs` in `chronotv-plugin`).
+#![cfg(windows)]
 
 mod clock;
 mod guard;

@@ -1,0 +1,22 @@
+# The container build's context is the repository's root (see
+# docker/Dockerfile). Keep out what no image builds from, above all what's
+# large.
+
+# Git's data, and the gitlinks of submodules
+.git
+**/.git
+
+# Build output: Cargo's, CMake's for each preset, and the dependencies that
+# the Windows configure downloads into .deps (3 GB)
+target
+build_*
+.deps
+
+# The README's sample recordings (Git LFS) and screenshots
+samples
+screenshots
+
+# Agent and editor settings
+.claude
+.idea
+.vscode

@@ -31,6 +31,10 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let header = manifest.join("../../third_party/sentry-native/include/sentry.h");
 
+    // The crate is Windows' alone, and empty elsewhere (`lib.rs`).
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     println!("cargo::rerun-if-changed={}", header.display());
     println!("cargo::rerun-if-changed=src/shim.c");
     println!("cargo::rerun-if-changed=tests/crash.c");

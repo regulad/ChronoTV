@@ -1,13 +1,13 @@
 [package]
 name = "chronotv-imports"
-description = "Finds one import of a loaded module in its import address table, and puts another function in its place"
+description = "Finds one import of a loaded module, in its import address table or its global offset table, and puts another function in its place"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 publish.workspace = true
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",
@@ -16,7 +16,11 @@ windows-sys = { workspace = true, features = [
     "Win32_System_WindowsProgramming",
 ] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+plt-rs.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
 # What the tests import, to find and replace, and look up to compare.
 windows-sys = { workspace = true, features = [
     "Win32_System_LibraryLoader",

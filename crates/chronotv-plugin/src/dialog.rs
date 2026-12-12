@@ -2,12 +2,15 @@
 
 //! The plugin's warnings over OBS's window: the clock's
 //! (`timesync_warning.rs`), the stream codec's (`hook.rs`), and a receiver
-//! source's whose stream comes too late (`receiver_source.rs`).
+//! source's whose stream comes too late (`receiver_source.rs`). On Windows,
+//! each is `MessageBoxW`'s, modal; on Linux, Qt's message box, which doesn't
+//! wait (`src/warning-dialog.cpp`).
 
 use std::ffi::{CStr, c_void};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
 
 use crate::{diagnostics, obs, sys};
@@ -32,22 +35,28 @@ struct Hop {
 
 static HOP: Mutex<Option<Hop>> = Mutex::new(None);
 
+/// The locale's text for a dialog, with its arguments in place.
+fn body(dialog: &Dialog) -> String {
+    let mut body = obs::text(dialog.key);
+
+    for (i, arg) in dialog.args.iter().enumerate() {
+        body = body.replace(&format!("%{}", i + 1), arg);
+    }
+    body
+}
+
 /// A task on OBS's UI thread, so an entry point: under the diagnostics' crash
 /// filter, but for `MessageBoxW`, which runs OBS's windows while it waits.
+#[cfg(windows)]
 unsafe extern "C" fn show(param: *mut c_void) {
     // SAFETY: param is the dialog that queue() gave up to this task.
     let dialog = unsafe { Box::from_raw(param.cast::<Dialog>()) };
     let texts = diagnostics::guard(None, || {
-        let mut body = obs::text(dialog.key);
-
-        for (i, arg) in dialog.args.iter().enumerate() {
-            body = body.replace(&format!("%{}", i + 1), arg);
-        }
         // SAFETY: it takes no arguments, and returns OBS's main window's
         // handle, or null.
         let window = unsafe { sys::obs_frontend_get_main_window_handle() };
 
-        Some((window, obs::wide(&body), obs::wide(&obs::text(c"Warning.Title"))))
+        Some((window, obs::wide(&body(&dialog)), obs::wide(&obs::text(c"Warning.Title"))))
     });
 
     if let Some((window, body, title)) = texts {
@@ -55,6 +64,21 @@ unsafe extern "C" fn show(param: *mut c_void) {
         // are terminated.
         unsafe { MessageBoxW(window.cast(), body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING) };
     }
+}
+
+/// A task on OBS's UI thread, so an entry point. Qt's message box returns
+/// as it shows, so all of it is under the guard.
+#[cfg(not(windows))]
+unsafe extern "C" fn show(param: *mut c_void) {
+    // SAFETY: param is the dialog that queue() gave up to this task.
+    let dialog = unsafe { Box::from_raw(param.cast::<Dialog>()) };
+
+    diagnostics::guard((), || {
+        let (title, body) = (obs::c_string(&obs::text(c"Warning.Title")), obs::c_string(&body(&dialog)));
+        // SAFETY: this is the UI thread, and both texts are terminated
+        // strings, which Qt copies.
+        unsafe { crate::shell::chronotv_warning_dialog(title.as_ptr(), body.as_ptr()) };
+    });
 }
 
 fn queue(dialog: Box<Dialog>) {

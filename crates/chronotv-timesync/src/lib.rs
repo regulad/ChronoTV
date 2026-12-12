@@ -17,8 +17,9 @@
 //! Only the readings call Windows. Everything else works on a [`State`], in
 //! modules that forbid `unsafe`.
 
-#[cfg(not(windows))]
-compile_error!("The check reads Windows Time's settings; ChronoTV supports only Windows (AGENTS.md, Scope).");
+// Windows' alone: the check reads Windows Time, and on Linux the clock isn't
+// checked (`unchecked_clock.rs` in `chronotv-plugin`).
+#![cfg(windows)]
 
 #[forbid(unsafe_code)]
 mod peers;

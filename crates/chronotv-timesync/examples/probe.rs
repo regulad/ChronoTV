@@ -2,16 +2,23 @@
 
 //! Prints what the clock check reads on this computer, and its verdict: what
 //! the plugin would say about it. Exits 0 when every reading succeeded,
-//! whatever the verdict.
+//! whatever the verdict. The check is Windows', so elsewhere it does nothing.
 
+#[cfg(windows)]
 use std::process::ExitCode;
+#[cfg(windows)]
 use std::time::Instant;
 
+#[cfg(windows)]
 use chronotv_timesync::{
     Counters, Level, advice, figures, level, problems, read, read_settings, source_names, sources, sources_public,
 };
 
+#[cfg(not(windows))]
+fn main() {}
+
 /// A counter of Windows Time's with its unit: -1 where it couldn't be read.
+#[cfg(windows)]
 fn counter(value: Option<i64>, unit: &str) -> String {
     match value {
         Some(value) => format!("{value}{unit}"),
@@ -19,6 +26,7 @@ fn counter(value: Option<i64>, unit: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn main() -> ExitCode {
     let started = Instant::now();
     let (state, ok) = read();
