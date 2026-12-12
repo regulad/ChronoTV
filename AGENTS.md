@@ -1965,9 +1965,30 @@ however well their stamps agree, and what such a source has to go by:
   `SRTS_NONEXIST`). A caller that closed its connection, as the receiver's
   probe does, left the output failing with `Invalid socket ID`, and OBS
   stopped streaming for good (`write_thread` in `obs-ffmpeg-mpegts.c`, OBS
-  33.0.0; 2026-12-12). The scene collection loads it (its `modules`,
-  `scripts-tool`, which `frontend-tools` reads), so the `obs` stage builds
-  OBS with Lua scripting.
+  33.0.0; 2026-12-12). OBS reports a stream stopped before its output has
+  deactivated, and doesn't start one whose output is still active, so the
+  script also waits until the output has deactivated. The scene collection
+  loads it (its `modules`, `scripts-tool`, which `frontend-tools` reads),
+  so the `obs` stage builds OBS with Lua scripting.
+- **The same script reconnects the stream in libobs's place** where a
+  caller's connection broke. libobs retries the output once, `RetryDelay`
+  after the connection broke, and a retry made before the output has
+  deactivated fails without a stop, so the output reconnects for good
+  ([`obsproject/obs-studio#14326`](https://github.com/obsproject/obs-studio/issues/14326),
+  OBS 33.0.0). So the profile's `RetryDelay` is 30 s (`basic.ini`), and
+  once the output has deactivated (its `deactivate` signal), the script
+  stops the stream, which cancels libobs's retry, and starts it again a
+  second later. A stream stopped while its output listens for a caller
+  stops only once someone calls
+  ([`obsproject/obs-studio#12250`](https://github.com/obsproject/obs-studio/issues/12250)),
+  so where the output deactivates within `MARGIN_NS` of libobs's retry,
+  the script leaves the stream to that retry. The script's stop also frees
+  the packets that the broken connection left queued, which libobs's own
+  retry writes to the next caller ahead of the stream's header, crashing
+  OBS
+  ([`obsproject/obs-studio#14327`](https://github.com/obsproject/obs-studio/issues/14327),
+  OBS 33.0.0). Where OBS stops the output rather than reconnecting it, the
+  script starts it again without that stop.
 
 ## Pipeline
 
