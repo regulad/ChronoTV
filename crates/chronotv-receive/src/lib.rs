@@ -279,7 +279,15 @@ impl Receiver {
 
 impl Drop for Receiver {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
+        // Set under the state's lock, which the decoders hold from seeing it
+        // unset until they wait, so the wake-up can't fall between the two:
+        // set outside it, a decoder could miss both, and wait for good, and
+        // the join below with it. OBS hung as it closed with a receiver
+        // whose reader had stopped (2026-12-12).
+        {
+            let _state = self.shared.state();
+            self.shared.stop.store(true, Ordering::SeqCst);
+        }
         self.shared.wake.notify_all();
         for thread in self.threads.drain(..) {
             // A panic there has been reported already, by the panic hook.
