@@ -40,12 +40,15 @@ repos:
   # neither, and runs pre-commit with SKIP=ltex-plus,codebook. And README.md's
   # first paragraph, which is the repository's description in
   # .github/settings.yml.
+  # ai-usage-disclosure checks README.md's disclosure of LLM use, at the
+  # commit-msg stage.
   - repo: https://github.com/regulad/pre-commit-hooks
-    rev: 1f128507611b747210c805532391d2a2c8d68f1b  # frozen: v0.3.0
+    rev: 83c4096bab50ff8a30ba19959f888e1ace0119b3  # frozen: v0.4.1
     hooks:
       - id: ltex-plus
       - id: codebook
       - id: readme-description
+      - id: ai-usage-disclosure
   # C, formatted by the clang-format version obs-plugintemplate requires
   # (exactly 19.1.1, per its build-aux/.run-format.zsh).
   - repo: https://github.com/pre-commit/mirrors-clang-format

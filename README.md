@@ -227,6 +227,12 @@ each came from (its city, region, and country) and nothing else that
 identifies you; builds from source send none. [PRIVACY.md](./PRIVACY.md)
 says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 
+## LLM usage
+
+<!--AI_USAGE_DISCLOSED-->
+Anthropic's Claude Code using the models Claude Opus 5.5 and Claude Fable 5.2 was used to accelerate
+the iteration of this project.
+
 ## License
 
 All original work in this repository is licensed under the GNU Affero
