@@ -23,9 +23,18 @@
 //! one hasn't come.
 //!
 //! `chronotv-receive` reads and decodes the stream, with the FFmpeg that OBS
-//! ships, which `chronotv.dll` links, as OBS's Media Source decodes, on two
-//! threads of its own, which run outside the diagnostics' crash filter. The
-//! source leaves out the stream's audio.
+//! ships, which `chronotv.dll` links, as OBS's Media Source decodes, on
+//! three threads of its own, which run outside the diagnostics' crash filter.
+//!
+//! The stream's audio plays with its frames: each block is heard as far from
+//! the latest stamped frame as its timestamp is from that frame's
+//! (`chronotv_receive`'s `audio.rs`), and the source hands libobs the blocks
+//! due with each frame it asks for, each timestamped with the instant of
+//! OBS's clock it falls at ([`audio_timestamp`]). libobs mixes an
+//! asynchronous source's audio at that timestamp, where it's within 2 s of
+//! now (`source_output_audio_data` in `libobs/obs-source.c`, OBS 33.0.0), and
+//! an output pairs it with the frame of the same time, so the audio stays
+//! with the frames it was sent with.
 //!
 //! Its log lines name the stream's URL, which can hold an SRT passphrase:
 //! they stay in OBS's log, and none goes to the diagnostics.
@@ -54,7 +63,7 @@ use std::sync::{Arc, Mutex};
 
 use chronotv_core::{FrameRate, grid};
 use chronotv_receive::judge::{self, Judge, Recent, Warning};
-use chronotv_receive::{Counts, Layout, Options, Picture, Receiver, Space, Transfer};
+use chronotv_receive::{Counts, Layout, Options, Picture, Receiver, Samples, Sound, Space, Transfer};
 
 use crate::{clock, diagnostics, dialog, obs, sys};
 
@@ -375,8 +384,16 @@ fn report(showing: &Showing, counts: Counts) -> String {
     format!(
         "the receiver of {} asked for {asked} frames, {turns}: it showed {shown}{behind}, and held the frame before for \
          {held} since its first; the stream opened {} times, and had {} packets, {} frames with a stamp and {} without, \
-         {} of them too late{margin}",
-        showing.settings.url, counts.connections, counts.packets, counts.stamped, counts.unstamped, counts.late,
+         {} of them too late{margin}; its audio had {} packets, and {} blocks, of which {} were let go",
+        showing.settings.url,
+        counts.connections,
+        counts.packets,
+        counts.stamped,
+        counts.unstamped,
+        counts.late,
+        counts.audio_packets,
+        counts.sounds,
+        counts.late_sounds,
     )
 }
 
@@ -573,20 +590,82 @@ fn output(source: *mut sys::obs_source_t, picture: &Picture, timestamp: u64, loo
     }
 }
 
+/// OBS's name for a block's samples (`enum audio_format`).
+const fn audio_format(samples: Samples) -> sys::audio_format {
+    match samples {
+        Samples::U8 => sys::AUDIO_FORMAT_U8BIT,
+        Samples::S16 => sys::AUDIO_FORMAT_16BIT,
+        Samples::S32 => sys::AUDIO_FORMAT_32BIT,
+        Samples::Float => sys::AUDIO_FORMAT_FLOAT,
+        Samples::U8Planar => sys::AUDIO_FORMAT_U8BIT_PLANAR,
+        Samples::S16Planar => sys::AUDIO_FORMAT_16BIT_PLANAR,
+        Samples::S32Planar => sys::AUDIO_FORMAT_32BIT_PLANAR,
+        Samples::FloatPlanar => sys::AUDIO_FORMAT_FLOAT_PLANAR,
+    }
+}
+
+/// OBS's speakers for a block's channels, as the Media Source has them
+/// (`convert_speaker_layout` in `media.c`, OBS 33.0.0): unknown for a count
+/// it doesn't name.
+const fn speakers(channels: u16) -> sys::speaker_layout {
+    match channels {
+        1 => sys::SPEAKERS_MONO,
+        2 => sys::SPEAKERS_STEREO,
+        3 => sys::SPEAKERS_2POINT1,
+        4 => sys::SPEAKERS_4POINT0,
+        5 => sys::SPEAKERS_4POINT1,
+        6 => sys::SPEAKERS_5POINT1,
+        8 => sys::SPEAKERS_7POINT1,
+        _ => sys::SPEAKERS_UNKNOWN,
+    }
+}
+
+/// The instant of OBS's clock a block is heard at: as far from `cts`, the
+/// time of the frame about to be rendered, as the block's time is from
+/// `now_ptp_ns`, the time that frame was asked for by.
+fn audio_timestamp(sound: &Sound, cts: u64, now_ptp_ns: i64) -> u64 {
+    cts.saturating_add_signed(sound.at_ptp_ns().saturating_sub(now_ptp_ns))
+}
+
+/// Hands libobs a block of audio, heard at `timestamp`, as the Media Source
+/// hands one over (`mp_media_next_audio` in `media.c`). libobs copies its
+/// samples at once, and converts them to OBS's own format.
+fn output_audio(source: *mut sys::obs_source_t, sound: &Sound, timestamp: u64) {
+    let mut audio = sys::obs_source_audio {
+        frames: sound.frames(),
+        speakers: speakers(sound.channels()),
+        format: audio_format(sound.samples()),
+        samples_per_sec: sound.rate(),
+        timestamp,
+        ..Default::default()
+    };
+    for (plane, samples) in sound.planes().take(sys::MAX_AV_PLANES as usize).enumerate() {
+        audio.data[plane] = samples.as_ptr();
+    }
+    // SAFETY: libobs reads the planes, which the block keeps until this
+    // returns, as it copies them (`process_audio` in `obs-source.c`), and
+    // keeps no pointer into them; the source is libobs's, alive until
+    // destroy() has removed the callback that calls this.
+    unsafe { sys::obs_source_output_audio(source, &raw const audio) };
+}
+
 /// What [`take`] got for the frame OBS is about to render: the picture, that
-/// frame's time, and how to show it; and whether it's the first the stream
+/// frame's time, and how to show it; the blocks of audio due, each with the
+/// instant it's heard at; and whether the picture is the first the stream
 /// showed since it was taken in.
 struct Taken {
     frame: Option<(Arc<Picture>, u64, Look)>,
+    sounds: Vec<(Sound, u64)>,
     first: bool,
 }
 
 /// Asks the stream for the frame that belongs to the frame OBS is about to
-/// render, and counts what it got. Paused, it asks all the same, so that the
-/// stream's frames are let go as their turns pass and playing again shows
-/// the live one, but it shows and counts none.
+/// render, and for the audio due, and counts what it got. Paused, it asks all
+/// the same, so that the stream's frames and audio are let go as their turns
+/// pass and playing again goes on from the live ones, but it plays and counts
+/// none.
 fn take(source: &Source) -> Taken {
-    let nothing = Taken { frame: None, first: false };
+    let nothing = Taken { frame: None, sounds: Vec::new(), first: false };
     let mut showing = obs::lock(&source.showing);
     let showing = &mut *showing;
 
@@ -608,9 +687,14 @@ fn take(source: &Source) -> Taken {
     let want = grid::index(rate, ptp_ns);
 
     let picture = receiver.take(rate, want);
+    let sounds = receiver.sounds(ptp_ns);
     if showing.control == Control::Paused {
         return nothing;
     }
+    let sounds = sounds.into_iter().map(|sound| {
+        let timestamp = audio_timestamp(&sound, cts, ptp_ns);
+        (sound, timestamp)
+    });
     let first = picture.is_some() && showing.tally.shown == 0;
     showing.tally.asked += 1;
     match &picture {
@@ -628,7 +712,7 @@ fn take(source: &Source) -> Taken {
     warn_codec(&mut showing.warned_codec, receiver, &showing.settings.url, source.source);
     judge(&mut showing.judging, receiver, rate, (showing.warned_codec, bypass), &showing.settings.url, source.source);
     warn_software(&mut showing.warned_software, receiver, &showing.settings.url, source.source);
-    Taken { frame: picture.map(|picture| (picture, cts, showing.settings.look)), first }
+    Taken { frame: picture.map(|picture| (picture, cts, showing.settings.look)), sounds: sounds.collect(), first }
 }
 
 /// libobs's tick callback, before it ticks any source.
@@ -638,12 +722,15 @@ unsafe extern "C" fn on_tick(data: *mut c_void, _seconds: f32) {
     let source = unsafe { &*data.cast::<Source>() };
 
     diagnostics::guard((), || {
-        // The source's state is let go before libobs takes the picture, and
-        // before it tells OBS's media controls the stream has started, whose
-        // handlers ask the source's state.
+        // The source's state is let go before libobs takes the picture and
+        // the audio, and before it tells OBS's media controls the stream has
+        // started, whose handlers ask the source's state.
         let taken = take(source);
         if let Some((picture, cts, look)) = taken.frame {
             output(source.source, &picture, cts, look);
+        }
+        for (sound, timestamp) in &taken.sounds {
+            output_audio(source.source, sound, *timestamp);
         }
         if taken.first {
             // SAFETY: libobs's source, alive until destroy() has removed
@@ -1005,7 +1092,7 @@ pub fn register() {
         type_: sys::OBS_SOURCE_TYPE_INPUT,
         // With OBS's media controls, as the Media Source has them: a live
         // stream has no duration, so their slider and timer stay off.
-        output_flags: sys::OBS_SOURCE_ASYNC_VIDEO | sys::OBS_SOURCE_CONTROLLABLE_MEDIA,
+        output_flags: sys::OBS_SOURCE_ASYNC_VIDEO | sys::OBS_SOURCE_AUDIO | sys::OBS_SOURCE_CONTROLLABLE_MEDIA,
         icon_type: sys::OBS_ICON_TYPE_MEDIA,
         get_name: Some(name),
         create: Some(create),

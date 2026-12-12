@@ -478,13 +478,14 @@ impl Decoder {
     }
 
     /// Decodes a packet. Each frame that comes of it goes to `place` as its
-    /// stamp, or `None` without one, and its width and height, and `place`
-    /// says which frame of the grid it's for, if it's wanted at all; a wanted
-    /// one is made into a [`Picture`], and goes to `put`.
+    /// stamp, or `None` without one, its timestamp in the stream's time base,
+    /// where it has one, and its width and height, and `place` says which
+    /// frame of the grid it's for, if it's wanted at all; a wanted one is made
+    /// into a [`Picture`], and goes to `put`.
     pub fn feed(
         &mut self,
         packet: &Packet,
-        mut place: impl FnMut(Option<&Stamp>, (u32, u32)) -> Option<i64>,
+        mut place: impl FnMut(Option<&Stamp>, Option<i64>, (u32, u32)) -> Option<i64>,
         mut put: impl FnMut(Picture),
     ) -> Result<(), ffmpeg::Error> {
         if !self.keyed && !packet.is_key() {
@@ -498,7 +499,7 @@ impl Decoder {
     /// Has the decoder give out the frames it still holds, at a stream's end.
     pub fn finish(
         &mut self,
-        mut place: impl FnMut(Option<&Stamp>, (u32, u32)) -> Option<i64>,
+        mut place: impl FnMut(Option<&Stamp>, Option<i64>, (u32, u32)) -> Option<i64>,
         mut put: impl FnMut(Picture),
     ) -> Result<(), ffmpeg::Error> {
         self.codec.send_eof()?;
@@ -507,7 +508,7 @@ impl Decoder {
 
     fn receive(
         &mut self,
-        place: &mut impl FnMut(Option<&Stamp>, (u32, u32)) -> Option<i64>,
+        place: &mut impl FnMut(Option<&Stamp>, Option<i64>, (u32, u32)) -> Option<i64>,
         put: &mut impl FnMut(Picture),
     ) -> Result<(), ffmpeg::Error> {
         let mut decoded = frame::Video::empty();
@@ -516,7 +517,9 @@ impl Decoder {
                 self.fell_back = true;
             }
             let stamp = stamp(&decoded);
-            if let (Some(index), Some(stamp)) = (place(stamp.as_ref(), (decoded.width(), decoded.height())), stamp) {
+            let timestamp = decoded.timestamp().or(decoded.pts());
+            let size = (decoded.width(), decoded.height());
+            if let (Some(index), Some(stamp)) = (place(stamp.as_ref(), timestamp, size), stamp) {
                 put(self.picture(index, stamp, &mut decoded)?);
             }
         }

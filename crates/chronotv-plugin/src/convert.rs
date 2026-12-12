@@ -14,14 +14,12 @@
 //! - in each scene and group it's in, where it was, as it was: its transform,
 //!   crop, visibility, lock, blending, scale filter, and the transitions it's
 //!   shown and hidden with;
-//! - with its video filters, as `obs_source_copy_filters` copies them
-//!   (`duplicate_filters` in `libobs/obs-source.c`, OBS 33.0.0), but for its
-//!   audio filters, which a source without audio has no use for.
+//! - with its filters, which `obs_source_copy_filters` copies, and its
+//!   audio's settings in OBS's mixer ([`copy_audio`]).
 //!
-//! Its audio and what only the Media Source does go: its mixer's settings,
-//! network buffering, reconnect delay, and the rest. OBS's undo history has
-//! nothing for a source that changes its kind, so the dialog says it can't be
-//! undone.
+//! What only the Media Source does goes: network buffering, reconnect delay,
+//! and the rest. OBS's undo history has nothing for a source that changes its
+//! kind, so the dialog says it can't be undone.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
@@ -245,38 +243,28 @@ unsafe fn replace(old: *mut sys::obs_sceneitem_t, receiver: *mut sys::obs_source
     }
 }
 
-/// Copies `from`'s video filters to `to`, in their order, as
-/// `obs_source_copy_filters` copies a source's filters.
-fn copy_video_filters(from: *mut sys::obs_source_t, to: *mut sys::obs_source_t) {
-    unsafe extern "C" fn each(_parent: *mut sys::obs_source_t, filter: *mut sys::obs_source_t, param: *mut c_void) {
-        // SAFETY: the list copy_video_filters() passes, while libobs
-        // enumerates; the filter is libobs's, which the reference keeps.
-        unsafe {
-            let filters = &mut *param.cast::<Vec<*mut sys::obs_source_t>>();
-            if sys::obs_source_get_output_flags(filter) & sys::OBS_SOURCE_VIDEO != 0 {
-                let held = sys::obs_source_get_ref(filter);
-                if !held.is_null() {
-                    filters.push(held);
-                }
-            }
-        }
-    }
-
-    let mut filters: Vec<*mut sys::obs_source_t> = Vec::new();
-    // SAFETY: each() takes the list, which outlives the enumeration. Each
-    // filter is held, and duplicated under its own name, which no filter of
-    // the receiver's has, as a public one, as the receiver is, then let go.
+/// Copies `from`'s audio's settings in OBS's mixer to `to`: its volume,
+/// muting, balance, sync offset, monitoring, tracks, `Mono` (its flags), and
+/// push-to-mute and push-to-talk, with their delays. Their hotkeys' bindings
+/// go with the rest of the source's ([`convert`]).
+///
+/// # Safety
+///
+/// Both must be sources.
+unsafe fn copy_audio(from: *mut sys::obs_source_t, to: *mut sys::obs_source_t) {
+    // SAFETY: as the caller says.
     unsafe {
-        sys::obs_source_enum_filters(from, Some(each), (&raw mut filters).cast());
-        for filter in filters {
-            let copy = sys::obs_source_duplicate(filter, sys::obs_source_get_name(filter), false);
-            if !copy.is_null() {
-                sys::obs_source_set_enabled(copy, sys::obs_source_enabled(filter));
-                sys::obs_source_filter_add(to, copy);
-                sys::obs_source_release(copy);
-            }
-            sys::obs_source_release(filter);
-        }
+        sys::obs_source_set_volume(to, sys::obs_source_get_volume(from));
+        sys::obs_source_set_muted(to, sys::obs_source_muted(from));
+        sys::obs_source_set_balance_value(to, sys::obs_source_get_balance_value(from));
+        sys::obs_source_set_sync_offset(to, sys::obs_source_get_sync_offset(from));
+        sys::obs_source_set_monitoring_enabled(to, sys::obs_source_get_monitoring_enabled(from));
+        sys::obs_source_set_audio_mixers(to, sys::obs_source_get_audio_mixers(from));
+        sys::obs_source_set_flags(to, sys::obs_source_get_flags(from));
+        sys::obs_source_enable_push_to_mute(to, sys::obs_source_push_to_mute_enabled(from));
+        sys::obs_source_set_push_to_mute_delay(to, sys::obs_source_get_push_to_mute_delay(from));
+        sys::obs_source_enable_push_to_talk(to, sys::obs_source_push_to_talk_enabled(from));
+        sys::obs_source_set_push_to_talk_delay(to, sys::obs_source_get_push_to_talk_delay(from));
     }
 }
 
@@ -298,12 +286,16 @@ fn convert(found: &Found) -> Result<usize, String> {
             sys::obs_source_set_name(found.source, name.as_ptr());
             return Err("libobs made no receiver".to_owned());
         }
+        copy_audio(found.source, receiver);
         let items = items_of(found.source);
         let shown = items.len();
         for item in items {
             replace(item, receiver);
         }
-        copy_video_filters(found.source, receiver);
+        // In their order, each enabled as it was, under a name no filter of
+        // the receiver's has (`duplicate_filters` in `libobs/obs-source.c`,
+        // OBS 33.0.0).
+        sys::obs_source_copy_filters(receiver, found.source);
         sys::obs_source_remove(found.source);
         sys::obs_source_release(receiver);
         Ok(shown)

@@ -24,7 +24,16 @@
 //! wait as packets, as they came, and are decoded only a few frames ahead of
 //! the one asked for ([`AHEAD`]). One thread reads the stream, so that
 //! nothing backs up into the network, and another decodes.
+//!
+//! # Audio
+//!
+//! The stream's audio is decoded on a third thread, each packet half a second
+//! before its time, and timed by the stamped video frames: each block is
+//! heard as far from the latest one as its timestamp is from that frame's
+//! (`audio.rs`). A compositor takes the blocks due as it asks for each frame
+//! ([`Receiver::sounds`]).
 
+mod audio;
 mod decode;
 pub mod judge;
 mod shelf;
@@ -46,8 +55,10 @@ use ffmpeg_next::ffi::{
 };
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::interrupt;
-use ffmpeg_next::{Packet, media};
+use ffmpeg_next::{Packet, Rational, media};
 
+pub use crate::audio::{DECODE_AHEAD_NS, HAND_AHEAD_NS, Samples, Sound};
+use crate::audio::{Sounds, Timing};
 pub use crate::decode::{Color, Decoder, Layout, Picture, Space, Transfer};
 pub use crate::shelf::Counts;
 use crate::shelf::Shelf;
@@ -59,9 +70,10 @@ use crate::shelf::Shelf;
 /// 8-bit 4:2:0.
 pub const AHEAD: i64 = 8;
 
-/// How many packets wait to be decoded, at most: 50 s of video at 60 frames
-/// per second, far past any latency worth asking for. Past it, the stream is
-/// decoded again from its next keyframe.
+/// How many packets of the video, and of the audio, wait to be decoded, at
+/// most: 50 s of video at 60 frames per second, and 64 s of AAC at 48 kHz,
+/// far past any latency worth asking for. Past it, the stream is decoded
+/// again from its next keyframe.
 const QUEUE_MAX: usize = 3000;
 
 /// How long the reader waits before it opens a stream again that ended or
@@ -89,17 +101,32 @@ pub struct Options {
     pub bypass: bool,
 }
 
-/// What the reader hands the decoder.
+/// One of a stream's streams, as the stream opened: what it is, to decode it
+/// by.
+#[derive(Clone)]
+struct Opened {
+    parameters: Parameters,
+    /// What its packets' timestamps count.
+    time_base: Rational,
+    /// Which of the receiver's connections it came on, counted from 1.
+    connection: u64,
+}
+
+/// What the reader hands a decoder.
 enum Item {
-    /// A stream opened: what its video is, to decode it by.
-    Open(Parameters),
+    /// The stream opened.
+    Open(Opened),
     /// One of its packets, and when it came.
     Packet(Packet, Instant),
 }
 
 struct State {
+    /// The video's packets, for the decoder.
     queue: VecDeque<Item>,
+    /// The audio's, for its own decoder.
+    heard: VecDeque<Item>,
     shelf: Shelf<Arc<Picture>>,
+    sounds: Sounds,
     /// The stream's codec, as a person calls it, once it's decoded in
     /// software although the receiver was asked to decode on the GPU
     /// ([`Decoder::refused_hardware`]).
@@ -133,20 +160,23 @@ impl Shared {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// Puts an item in the decoder's queue. Past [`QUEUE_MAX`], which only a
-    /// stream nobody asks frames of reaches, everything waiting goes, and the
-    /// stream is opened for the decoder again, to start from its next
-    /// keyframe.
-    fn queue(&self, item: Item, parameters: &Parameters) {
-        let mut state = self.state();
-        if state.queue.len() >= QUEUE_MAX {
-            let dropped = state.queue.iter().filter(|item| matches!(item, Item::Packet(..))).count();
+    /// Puts an item in the queue of the decoder of the video, or of the
+    /// `audio`, which `opened` is. Past [`QUEUE_MAX`], which only a stream
+    /// nobody asks frames of reaches, or one with no stamped frame to time its
+    /// audio by, everything waiting goes, and the stream is opened for the
+    /// decoder again, to start from its next keyframe.
+    fn queue(&self, audio: bool, item: Item, opened: &Opened) {
+        let mut guard = self.state();
+        let state = &mut *guard;
+        let queue = if audio { &mut state.heard } else { &mut state.queue };
+        if queue.len() >= QUEUE_MAX {
+            let dropped = queue.iter().filter(|item| matches!(item, Item::Packet(..))).count();
             state.shelf.counts.overflowed += dropped as u64;
-            state.queue.clear();
-            state.queue.push_back(Item::Open(parameters.clone()));
+            queue.clear();
+            queue.push_back(Item::Open(opened.clone()));
         }
-        state.queue.push_back(item);
-        drop(state);
+        queue.push_back(item);
+        drop(guard);
         self.wake.notify_all();
     }
 }
@@ -170,7 +200,9 @@ impl Receiver {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 queue: VecDeque::new(),
+                heard: VecDeque::new(),
                 shelf: if options.bypass { Shelf::bypassed() } else { Shelf::default() },
+                sounds: Sounds::default(),
                 software_instead: None,
                 unstamped_codec: None,
             }),
@@ -187,7 +219,11 @@ impl Receiver {
             let shared = Arc::clone(&shared);
             thread::Builder::new().name("chronotv receive: decode".into()).spawn(move || decode(&shared))
         };
-        let threads = [reader, decoder]
+        let listener = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new().name("chronotv receive: audio".into()).spawn(move || listen(&shared))
+        };
+        let threads = [reader, decoder, listener]
             .into_iter()
             .filter_map(|thread| thread.map_err(|error| (shared.log)(format!("no thread: {error}"))).ok())
             .collect();
@@ -203,6 +239,15 @@ impl Receiver {
         let picture = self.shared.state().shelf.ask(rate, index, Instant::now());
         self.shared.wake.notify_all();
         picture
+    }
+
+    /// The stream's audio due from `now_ptp_ns`, the PTP time in nanoseconds
+    /// that the frame about to be shown is asked for by ([`Receiver::take`]):
+    /// each block decoded whose time is from then to [`HAND_AHEAD_NS`] after
+    /// it, in order. A block whose time has passed goes. Meant to be called
+    /// with each frame asked for.
+    pub fn sounds(&self, now_ptp_ns: i64) -> Vec<Sound> {
+        self.shared.state().sounds.take(now_ptp_ns)
     }
 
     /// The stream's codec, as a person calls it, where the receiver was asked
@@ -221,7 +266,8 @@ impl Receiver {
 
     /// What has come of the stream so far.
     pub fn counts(&self) -> Counts {
-        self.shared.state().shelf.counts
+        let state = self.shared.state();
+        Counts { sounds: state.sounds.timed, late_sounds: state.sounds.late, ..state.shelf.counts }
     }
 
     /// What has come of the stream since this was last called, or since it
@@ -378,8 +424,9 @@ fn open(
     }
 }
 
-/// One connection: every packet of its video goes to the decoder, until the
-/// stream ends or fails, or the receiver stops.
+/// One connection: every packet of its video goes to the decoder, and of its
+/// audio, where it has any, to the audio's, until the stream ends or fails,
+/// or the receiver stops.
 fn session(
     shared: &Arc<Shared>,
     url: &str,
@@ -400,30 +447,44 @@ fn session(
         move || stop.load(Ordering::SeqCst)
     };
     let mut input = open(url, demuxer, ffmpeg_options, log, interrupt)?;
-    let (index, parameters) = {
-        let stream = input.streams().best(media::Type::Video).ok_or(ffmpeg::Error::StreamNotFound)?;
-        (stream.index(), stream.parameters())
-    };
-    (shared.log)(format!("{url} opened: its video is {:?}", parameters.id()));
+    let found =
+        |kind| input.streams().best(kind).map(|stream| (stream.index(), stream.parameters(), stream.time_base()));
+    let (index, parameters, time_base) = found(media::Type::Video).ok_or(ffmpeg::Error::StreamNotFound)?;
+    let audio = found(media::Type::Audio);
+    let heard = audio
+        .as_ref()
+        .map_or_else(|| ", and no audio".to_owned(), |(_, audio, _)| format!(", and its audio {:?}", audio.id()));
+    (shared.log)(format!("{url} opened: its video is {:?}{heard}", parameters.id()));
     let unstamped_codec = (!decode::stamped(parameters.id())).then(|| decode::spoken(parameters.id()));
     if let Some(codec) = unstamped_codec {
         (shared.log)(format!("its video is in {codec}, which ChronoTV doesn't stamp"));
     }
-    {
+    let connection = {
         let mut state = shared.state();
         state.shelf.counts.connections += 1;
         state.unstamped_codec = unstamped_codec;
+        state.shelf.counts.connections
+    };
+    let video = Opened { parameters, time_base, connection };
+    shared.queue(false, Item::Open(video.clone()), &video);
+    let audio = audio.map(|(index, parameters, time_base)| (index, Opened { parameters, time_base, connection }));
+    if let Some((_, audio)) = &audio {
+        shared.queue(true, Item::Open(audio.clone()), audio);
     }
-    shared.queue(Item::Open(parameters.clone()), &parameters);
 
     while !shared.stopped() {
         let mut packet = Packet::empty();
         match packet.read(&mut input) {
             Ok(()) if packet.stream() == index => {
                 shared.state().shelf.counts.packets += 1;
-                shared.queue(Item::Packet(packet, Instant::now()), &parameters);
+                shared.queue(false, Item::Packet(packet, Instant::now()), &video);
             }
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some((_, audio)) = audio.as_ref().filter(|(index, _)| packet.stream() == *index) {
+                    shared.state().shelf.counts.audio_packets += 1;
+                    shared.queue(true, Item::Packet(packet, Instant::now()), audio);
+                }
+            }
             Err(ffmpeg::Error::Eof) => return Ok(()),
             Err(error) => return Err(error),
         }
@@ -434,7 +495,8 @@ fn session(
 /// The decoder's thread: decodes what the reader queued, as far ahead as the
 /// shelf wants, and shelves each stamped frame by its place on the grid.
 fn decode(shared: &Shared) {
-    let mut decoder: Option<Decoder> = None;
+    // The decoder, and the stream it decodes.
+    let mut decoder: Option<(Decoder, Opened)> = None;
     loop {
         let item = {
             let mut state = shared.state();
@@ -456,23 +518,85 @@ fn decode(shared: &Shared) {
             }
         };
         match item {
-            Item::Open(parameters) => {
+            Item::Open(opened) => {
                 shared.state().shelf.restart();
-                decoder = Decoder::new(parameters, shared.hardware)
+                decoder = Decoder::new(opened.parameters.clone(), shared.hardware)
                     .map_err(|error| (shared.log)(format!("no decoder: {error}")))
-                    .ok();
-                if let Some(decoder) = &decoder {
+                    .ok()
+                    .map(|decoder| (decoder, opened));
+                if let Some((decoder, _)) = &decoder {
                     (shared.log)(format!("decoding in {}", decoder.place()));
                     refused_hardware(shared, decoder);
                 }
             }
             Item::Packet(packet, arrived) => {
-                let Some(decoder) = decoder.as_mut() else { continue };
-                if let Err(error) = frames(shared, decoder, &packet, arrived) {
+                let Some((decoder, opened)) = decoder.as_mut() else { continue };
+                if let Err(error) = frames(shared, decoder, opened, &packet, arrived) {
                     shared.state().shelf.counts.refused += 1;
                     (shared.log)(format!("a packet wouldn't decode: {error}"));
                 }
                 refused_hardware(shared, decoder);
+            }
+        }
+    }
+}
+
+/// The audio's thread: decodes what the reader queued of the audio, each
+/// packet [`DECODE_AHEAD_NS`] before its time, and keeps each block, timed,
+/// until it's taken ([`Receiver::sounds`]). A packet's time comes of the
+/// stamped video frames, so a packet waits for one; a packet of a connection
+/// that a newer one has replaced goes.
+fn listen(shared: &Shared) {
+    let mut decoder: Option<audio::Decoder> = None;
+    loop {
+        let item = {
+            let mut state = shared.state();
+            loop {
+                if shared.stopped() {
+                    return;
+                }
+                let ready = match (state.heard.front(), &decoder) {
+                    (None, _) => false,
+                    (Some(Item::Open(_)), _) | (Some(Item::Packet(..)), None) => true,
+                    (Some(Item::Packet(packet, _)), Some(decoder)) => match decoder.pts_ns(packet) {
+                        // It's decoded at once, and its blocks timed by
+                        // their own timestamps.
+                        None => true,
+                        Some(pts_ns) => match state.sounds.at(decoder.connection(), pts_ns) {
+                            Timing::At(at) => state
+                                .shelf
+                                .asked_ptp_ns()
+                                .is_some_and(|asked| at <= asked.saturating_add(DECODE_AHEAD_NS)),
+                            Timing::Stale => true,
+                            Timing::Unknown => false,
+                        },
+                    },
+                };
+                if ready && let Some(item) = state.heard.pop_front() {
+                    break item;
+                }
+                state = shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        match item {
+            Item::Open(opened) => {
+                decoder = audio::Decoder::new(opened.parameters, opened.time_base, opened.connection)
+                    .map_err(|error| (shared.log)(format!("no audio decoder: {error}")))
+                    .ok();
+            }
+            Item::Packet(packet, _) => {
+                let Some(decoder) = decoder.as_mut() else { continue };
+                let connection = decoder.connection();
+                if matches!(
+                    decoder.pts_ns(&packet).map(|pts_ns| shared.state().sounds.at(connection, pts_ns)),
+                    Some(Timing::Stale)
+                ) {
+                    continue;
+                }
+                let decoded = decoder.feed(&packet, &shared.log, |heard| shared.state().sounds.put(connection, heard));
+                if let Err(error) = decoded {
+                    (shared.log)(format!("an audio packet wouldn't decode: {error}"));
+                }
             }
         }
     }
@@ -491,13 +615,31 @@ fn refused_hardware(shared: &Shared, decoder: &Decoder) {
     }
 }
 
-/// Decodes one packet, and shelves the frames that come of it.
-fn frames(shared: &Shared, decoder: &mut Decoder, packet: &Packet, arrived: Instant) -> Result<(), ffmpeg::Error> {
+/// Decodes one packet of `opened`, and shelves the frames that come of it.
+/// Each stamped frame times the stream's audio from here on, late or not.
+fn frames(
+    shared: &Shared,
+    decoder: &mut Decoder,
+    opened: &Opened,
+    packet: &Packet,
+    arrived: Instant,
+) -> Result<(), ffmpeg::Error> {
     decoder.feed(
         packet,
         // Only a frame that's still to be shown is converted: one whose turn
         // has passed is counted, and left.
-        |stamp, size| shared.state().shelf.place(stamp, size, arrived),
+        |stamp, timestamp, size| {
+            let mut state = shared.state();
+            let index = state.shelf.place(stamp, size, arrived);
+            let shown = stamp.and_then(|stamp| state.shelf.shown_ptp_ns(stamp));
+            if let (Some(shown), Some(timestamp)) = (shown, timestamp) {
+                state.sounds.clock(opened.connection, audio::ns(timestamp, opened.time_base), shown);
+                drop(state);
+                // The audio's thread may have a packet to decode now.
+                shared.wake.notify_all();
+            }
+            index
+        },
         |picture| shared.state().shelf.put(picture.index(), Arc::new(picture)),
     )
 }

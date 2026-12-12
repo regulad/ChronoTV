@@ -82,7 +82,8 @@ shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
 with the others, and with this OBS's own sources.
 
-It shows video only. It decodes as OBS's Media Source does, on the GPU where
+It plays the stream's audio with its frames, which OBS's mixer shows as it
+does a Media Source's. It decodes as OBS's Media Source does, on the GPU where
 it can, unless you clear `Use hardware decoding when available` in its
 properties, and OBS shows the stream's colors as it shows a Media Source's,
 HDR included. Its `Input Format`, `mpegts` by default, has FFmpeg read the
@@ -92,7 +93,7 @@ are the Media Source's, and so are its controls and hotkeys: Restart
 connects again, Stop lets the stream go, and Pause freezes the picture
 until Play, which shows the live frame again. Tools > Convert Media Sources
 to ChronoTV Receivers puts one in the place of each Media Source you tick,
-with its settings, scenes and video filters. For an A/B test, `Receiving
+with its settings, scenes, filters, and mixer settings. For an A/B test, `Receiving
 bypass` has it show the stream as OBS's Media Source would, from when its
 first frame arrives, while the status bar shows `RECEIVING BYPASS` in purple;
 it changes nothing that this OBS publishes.

@@ -12,14 +12,16 @@ const FUNCTIONS: &str = "\
     |obs_get_version_string|obs_current_module|obs_module_text|obs_module_get_config_path\
     |obs_queue_task|obs_in_task_thread|obs_get_video_info|obs_get_video_frame_time\
     |obs_(add|remove)_tick_callback|obs_register_source_s\
-    |obs_source_output_video|obs_source_set_async_unbuffered|video_format_get_parameters_for_format\
+    |obs_source_output_(video|audio)|obs_source_set_async_unbuffered|video_format_get_parameters_for_format\
     |obs_encoder_(get_codec|get_id|get_display_name|video|packet_release)|video_output_get_info\
     |obs_output_((add|remove)_packet_callback|get_name|get_id|release|get_video_encoder2)\
     |obs_source_(create_private|release|update|properties|video_render|get_width|get_height|get_name)\
     |obs_source_(showing|media_restart|media_play_pause|media_stop|media_started)\
     |obs_hotkey_(register_source|pair_register_source|unregister|pair_unregister)|obs_hotkeys_save_source\
-    |obs_source_(create|get_ref|get_unversioned_id|get_settings|duplicate|filter_add|enabled|set_enabled)\
-    |obs_source_(remove|set_name|get_output_flags|enum_filters)|obs_get_source_by_name\
+    |obs_source_(create|get_ref|get_unversioned_id|get_settings|copy_filters|remove|set_name)|obs_get_source_by_name\
+    |obs_source_(get|set)_(volume|balance_value|sync_offset|audio_mixers|flags|monitoring_enabled)\
+    |obs_source_(muted|set_muted|push_to_mute_enabled|enable_push_to_mute|push_to_talk_enabled|enable_push_to_talk)\
+    |obs_source_(get|set)_push_to_(mute|talk)_delay\
     |obs_enum_(sources|scenes)|obs_(scene|group)_from_source|obs_scene_(enum_items|add)\
     |obs_sceneitem_(get_source|get_info2|set_info2|get_crop|set_crop|visible|set_visible|locked|set_locked)\
     |obs_sceneitem_(get|set)_(order_position|blending_method|blending_mode|scale_filter)\
@@ -37,7 +39,8 @@ const FUNCTIONS: &str = "\
     |obs_frontend_add_tools_menu_item";
 
 /// Constants that no function's types bring with them.
-const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)|OBS_SOURCE_(VIDEO|ASYNC_VIDEO|CUSTOM_DRAW|SRGB|CONTROLLABLE_MEDIA)\
+const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)\
+    |OBS_SOURCE_(VIDEO|AUDIO|ASYNC_VIDEO|CUSTOM_DRAW|SRGB|CONTROLLABLE_MEDIA)\
     |OBS_SOURCE_FRAME_LINEAR_ALPHA|MAX_OUTPUT_VIDEO_ENCODERS|MAX_AV_PLANES";
 
 /// Enums whose values no function's types bring with them: a frame's

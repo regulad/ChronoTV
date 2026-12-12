@@ -731,9 +731,11 @@ however well their stamps agree, and what such a source has to go by:
   sends nothing of its own, and its log lines, which name the stream's URL,
   stay in OBS's log, since an SRT URL can hold a passphrase.
 - **ChronoTV Receiver** (`chronotv_receiver`, `receiver_source.rs` in the
-  plugin's crate) is an asynchronous source that libobs shows unbuffered.
-  Its settings are the stream's URL; `Input Format` (`input_format`), as the
-  Media Source names it, `mpegts` by default, as Parker asked; and
+  plugin's crate) is an asynchronous source that libobs shows unbuffered,
+  with the stream's audio (below), which OBS's mixer shows as it does a Media
+  Source's. Its settings are the stream's URL; `Input Format`
+  (`input_format`), as the Media Source names it, `mpegts` by default, as
+  Parker asked; and
   `Use hardware decoding when available` (`hw_decode`, the Media Source's
   name for it), on by default, as Parker decided (2026-12-10). After them
   come the Media Source's own `YUV Color Range` (`color_range`), `Apply alpha
@@ -794,6 +796,38 @@ however well their stamps agree, and what such a source has to go by:
   clock slide before their turn, and a decoded 1080p frame is 3 MB in 8-bit
   4:2:0. Each decoded frame goes on a shelf under the grid's frame that its
   stamp is nearest to (`shelf.rs`).
+- **The stream's audio plays with its frames,** as Parker asked
+  (2026-12-11). The sender's audio and video share one clock, their
+  timestamps, and each stamped frame says when its timestamp is shown: at its
+  stamp, or, bypassed, where its turn moved it (`Shelf::shown_ptp_ns`). So
+  each block of audio is heard as far from the latest stamped frame as its
+  timestamp is from that frame's (`Sounds` in the crate's `audio.rs`). With a
+  stream that FFmpeg sent over SRT, every block began within 1 us of the end
+  of the one before, and the first fell 21.333 ms before the first frame,
+  where the stream's timestamps put AAC's encoder delay of 1024 samples (the
+  probe, 2026-12-11).
+  - Audio waits as packets, as video does, for a third thread, which decodes
+    each in software, as the Media Source decodes audio, half a second before
+    its time (`DECODE_AHEAD_NS`): a slide can hold a stream's packets for as
+    long as an hour, which decoded audio would take a gigabyte for. A packet
+    waits for a stamped frame to time it by, so a stream without stamps plays
+    no audio, as it shows no frames.
+  - The source hands libobs the blocks due with each frame it asks for
+    (`Receiver::sounds`), each timestamped with the instant of OBS's clock it
+    falls at: as far from the frame's `cts` as the block's time is from the
+    time the frame was asked for by (`audio_timestamp` in
+    `receiver_source.rs`). libobs mixes an asynchronous source's audio at its
+    timestamp only within 2 s of now (`MAX_TS_VAR`, and
+    `source_output_audio_data` in `libobs/obs-source.c`), and moves anything
+    else to now, so a block goes at most a second ahead (`HAND_AHEAD_NS`). One
+    whose time has passed goes, since libobs would hold every source's audio
+    back longer to take it (`audio_callback` in `libobs/obs-audio.c`).
+  - Its samples and speakers are the Media Source's (`convert_sample_format`
+    and `convert_speaker_layout` in `media.c`).
+  - Paused, the source lets the audio go with the frames, so that Play goes
+    on from the live audio.
+  - Lateness is judged by the frames alone. The blocks let go are counted in
+    the source's line in the log.
 - **It decodes as OBS's Media Source does** (`decode.rs`, after `decode.c`
   and `media.c` in OBS 33.0.0's `shared/media-playback/media-playback/`). It
   can't call that library: it's built into the Media Source's own module,
@@ -844,7 +878,8 @@ however well their stamps agree, and what such a source has to go by:
     after it comes by its stamp's distance from the first; a stream that
     opens again, or a new frame rate, starts its turns again (`Turns` in the
     crate's `shelf.rs`). So each stream's offset is its own delay, as a
-    Media Source's is, without the Media Source's own buffering and audio.
+    Media Source's is, without the Media Source's own buffering. Its audio
+    moves with its frames.
   - The source asks by this computer's own time, the clock slide taken back
     out, so a slide moves nothing, and it warns only of a stream without
     stamps, since it paces by them.
@@ -900,8 +935,8 @@ however well their stamps agree, and what such a source has to go by:
     included. With it, both listen again during a recording (2026-12-10).
   - It covers libsrt's sockets alone: FFmpeg's own, for `udp://`, `tcp://`
     and the rest, are `avformat-62.dll`'s, whose imports it leaves alone.
-- **What it doesn't do:** play the stream's audio, or stop decoding while
-  the source isn't shown. It stays connected off program, as a Video
+- **What it doesn't do:** stop decoding while the source isn't shown. It
+  stays connected off program, as a Video
   Capture Device does with its option to stop left off, so that it's in step
   as soon as it's cut to, where a Media Source restarts as it's shown again
   (`ffmpeg_source_deactivate` in `obs-ffmpeg-source.c`, OBS 33.0.0).
@@ -946,11 +981,14 @@ however well their stamps agree, and what such a source has to go by:
   was given them, and the receiver's defaults where it wasn't; the hotkeys'
   bindings (`obs_hotkeys_save_source`), under the names both register; each
   scene item in every scene and group, with its transform, crop, visibility,
-  lock, blending, scale filter, show and hide transitions and order; and the
-  video filters, as `obs_source_copy_filters` copies filters, but for audio
-  ones, which a source without audio has no use for.
-- **Audio and what only the Media Source does don't:** the mixer's settings,
-  network buffering, reconnect delay, and the rest. The dialog says so.
+  lock, blending, scale filter, show and hide transitions and order; the
+  filters, through libobs's `obs_source_copy_filters`; and the audio's
+  settings in OBS's mixer: volume, muting, balance, sync offset, monitoring,
+  tracks, `Mono`, and push-to-mute and push-to-talk with their
+  delays (`copy_audio`). OBS 33 keeps monitoring as on or off
+  (`obs_source_set_monitoring_enabled`), and has no Monitor Only.
+- **What only the Media Source does doesn't:** network buffering, reconnect
+  delay, and the rest. The dialog says so.
 - **There's no undo:** OBS's undo history has nothing for a source whose
   kind changes, so the dialog asks first, and says so.
 - The Media Source takes a free name first, `<name> (Media Source)`, so that
@@ -1188,8 +1226,8 @@ however well their stamps agree, and what such a source has to go by:
 - **The receiver source reports as the plugin,** to the `chronotv` project,
   since it's in `chronotv.dll`, whose one copy of sentry-native has one DSN:
   a crash or panic at one of its entry points, as any of the plugin's. Its
-  two threads, which read and decode the stream, run outside the crash
-  filter.
+  three threads, which read the stream and decode its video and its audio,
+  run outside the crash filter.
 - **What each sends:**
   - the plugin: a session for each run of OBS; a transaction for each run
     of an output it stamps (`finish_transaction()` in `hook.rs`), `stream`
@@ -1323,8 +1361,9 @@ however well their stamps agree, and what such a source has to go by:
     test program's own imports;
   - `chronotv-receive` is the receiving side's reader: it takes a stream in
     and decodes it with OBS's FFmpeg, as OBS's Media Source decodes, and
-    hands out the frame that belongs to each frame of the grid, with no
-    libobs in it, so it's tried without OBS (see [Receiving](#receiving));
+    hands out the frame that belongs to each frame of the grid, and the audio
+    due with it, with no libobs in it, so it's tried without OBS (see
+    [Receiving](#receiving));
   - `chronotv-obs-sys` declares libobs and OBS's frontend API, as `bindgen`
     reads them from the headers of the OBS that `buildspec.json` pins, so
     that every structure is laid out as that OBS lays it out. The crates
@@ -1422,6 +1461,14 @@ however well their stamps agree, and what such a source has to go by:
     for one frame twice and skipped the next, which failed a run with 2 of
     its 401 frames missed (2026-12-09). The FFmpeg on `PATH` sends, so it
     has to have libx264 and SRT; the probe runs on the one in obs-deps.
+    With each frame, the probe takes the audio due, and says how far each
+    block began from the end of the one before; the check's stream has no
+    audio. A stream with AAC for it is muxed before it's sent, with the
+    video's timestamps set (`-bsf:v setts=ts=N/(30*TB)` at 30 fps) and
+    `-max_interleave_delta 0`: raw H.264 has no timestamps, and without both,
+    FFmpeg put all the audio after the video. An FFmpeg that sent raw H.264
+    with a `lavfi` sine at `-re` stopped sending audio 0.12 s in
+    (2026-12-11).
   - `chronotv-timesync-probe`, an example of the clock check's crate, prints
     what the check reads on the computer it runs on, and what the status
     bar would show there. CTest's `timesync-read` runs it, and the release

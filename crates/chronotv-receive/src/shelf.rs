@@ -22,7 +22,10 @@ pub struct Counts {
     pub connections: u64,
     /// Video packets read.
     pub packets: u64,
-    /// Packets let go because nobody asked for frames while they piled up.
+    /// Audio packets read.
+    pub audio_packets: u64,
+    /// Packets let go because they piled up: video while nobody asked for
+    /// frames, and audio while no stamped frame said when it's heard.
     pub overflowed: u64,
     /// Packets the decoder refused.
     pub refused: u64,
@@ -40,6 +43,12 @@ pub struct Counts {
     /// arrival and its turn, over every stamped frame: negative for a late
     /// one. The latency asked for could come down by the least of them.
     pub margin_ns: Option<(i64, i64)>,
+    /// Blocks of audio decoded and timed.
+    pub sounds: u64,
+    /// Blocks of audio let go: whose time passed before they were taken, as
+    /// a block's does that came too late, decoded without a time, or let go
+    /// for room.
+    pub late_sounds: u64,
 }
 
 /// How a stream's frames are given their turns.
@@ -160,6 +169,26 @@ impl<T> Shelf<T> {
             return None;
         }
         Some(index)
+    }
+
+    /// The alignment point of the frame of the grid last asked for, in
+    /// nanoseconds of the PTP time that frames are asked for by.
+    pub fn asked_ptp_ns(&self) -> Option<i64> {
+        Some(grid::alignment_ns(self.rate?, self.asked?.0))
+    }
+
+    /// When the instant a stamp carries is shown, in nanoseconds of the PTP
+    /// time that frames are asked for by: at the stamp, by the grid, or,
+    /// bypassed, as many frames from it as the stream's frames are from their
+    /// turns. `None` before a frame is asked for, and, bypassed, before the
+    /// first is placed.
+    pub fn shown_ptp_ns(&self, stamp: &Stamp) -> Option<i64> {
+        let rate = self.rate?;
+        let ptp_ns = grid::ptp_ns_from_misp(stamp.misp_us)?;
+        match self.turns {
+            Turns::Grid => Some(ptp_ns),
+            Turns::Arrival(shift) => Some(ptp_ns.saturating_sub(grid::alignment_ns(rate, shift?))),
+        }
     }
 
     /// Shelves a frame. A second for the same frame of the grid takes the
@@ -327,6 +356,30 @@ mod tests {
         assert_eq!(shelf.counts.unasked, 1);
         shelf.ask(FrameRate::new(60, 1).unwrap(), 3_000, now);
         assert_eq!(shelf.place(Some(&stamp(FIRST + 900, 0)), SIZE, now), Some(3_000 + AHEAD));
+    }
+
+    /// By the grid, a stamp's instant is shown at the stamp; bypassed, as
+    /// far from it as the frames are moved to their turns.
+    #[test]
+    fn a_stamp_is_shown_at_its_own_time_or_where_its_turn_moved_it() {
+        let ptp_ns = |index: i64, off_us: i64| (index * 1_000_000 / 30 + off_us) * 1000;
+        let now = Instant::now();
+
+        let mut shelf = Shelf::<()>::default();
+        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST, 0)), None);
+        shelf.ask(rate(), FIRST, now);
+        assert_eq!(shelf.asked_ptp_ns(), Some(grid::alignment_ns(rate(), FIRST)));
+        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST + 3, 250)), Some(ptp_ns(FIRST + 3, 250)));
+
+        let mut shelf = Shelf::<()>::bypassed();
+        let asked = 1_000;
+        shelf.ask(rate(), asked, now);
+        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST, 0)), None);
+        shelf.place(Some(&stamp(FIRST, 0)), SIZE, now);
+        // The first frame's turn is AHEAD frames past the one asked for. A
+        // stamp holds whole microseconds, which the grid's 30 fps doesn't.
+        let shown = shelf.shown_ptp_ns(&stamp(FIRST + 3, 250)).unwrap();
+        assert!((shown - (grid::alignment_ns(rate(), asked + AHEAD + 3) + 250_000)).abs() < 1000, "{shown}");
     }
 
     #[test]

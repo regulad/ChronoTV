@@ -38,6 +38,7 @@ MISP
 modeline
 monospace
 MPack
+muxed
 MXL
 NAL
 NOCAP

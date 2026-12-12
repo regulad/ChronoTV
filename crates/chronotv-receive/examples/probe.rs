@@ -23,7 +23,9 @@
 //! `live` does what a compositing OBS would (AGENTS.md, "Receiving"): it
 //! counts its own frames on from the grid's frame as it starts, by this
 //! computer's clock, and for each one asks for the stream's frame
-//! `LATENCY_FRAMES` before it, and counts the frames it got.
+//! `LATENCY_FRAMES` before it, and counts the frames it got. With each, it
+//! takes the stream's audio due, and says how far each block's start is from
+//! the end of the one before, which is none for audio timed as it was sent.
 //!
 //! Both need FFmpeg's DLLs, obs-deps', on `PATH`.
 
@@ -78,7 +80,7 @@ fn list(url: &str, rate: FrameRate, hardware: bool) -> Result<(), String> {
         // Split borrows: one closure counts the stamps, the other the
         // pictures, each frame's place being its number.
         let Listed { stamps, unstamped, pictures, shape } = &mut listed;
-        let place = |stamp: Option<&Stamp>, _size: (u32, u32)| match stamp {
+        let place = |stamp: Option<&Stamp>, _timestamp: Option<i64>, _size: (u32, u32)| match stamp {
             Some(stamp) => {
                 stamps.push(*stamp);
                 Some(stamps.len() as i64)
@@ -171,6 +173,12 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, options: &Option
     // whether each frame got was the one asked for.
     let (mut asked, mut got, mut missed, mut wrong) = (0_u64, 0_u64, 0_u64, 0_u64);
     let mut first: Option<(Duration, u32, u32)> = None;
+    // Blocks of audio taken, their length in seconds, the end of the last,
+    // and the least and most that a block started after the one before
+    // ended, in nanoseconds.
+    let (mut blocks, mut heard_s) = (0_u64, 0.0_f64);
+    let mut end_ns: Option<i64> = None;
+    let mut gaps_ns: Option<(i64, i64)> = None;
     let mut tick = started;
     // Its frames are counted from the grid's frame now, as OBS counts its
     // own from its first, and not read from the clock again for each: a
@@ -190,6 +198,16 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, options: &Option
             None if first.is_some() => missed += 1,
             None => {}
         }
+        for sound in receiver.sounds(grid::alignment_ns(rate, want)) {
+            let length_ns = i64::from(sound.frames()) * 1_000_000_000 / i64::from(sound.rate().max(1));
+            if let Some(end_ns) = end_ns {
+                let gap = sound.at_ptp_ns() - end_ns;
+                gaps_ns = Some(gaps_ns.map_or((gap, gap), |(least, most)| (least.min(gap), most.max(gap))));
+            }
+            end_ns = Some(sound.at_ptp_ns() + length_ns);
+            blocks += 1;
+            heard_s += length_ns as f64 / 1e9;
+        }
         tick += period;
         thread::sleep(tick.saturating_duration_since(Instant::now()));
     }
@@ -204,6 +222,15 @@ fn live(url: &str, rate: FrameRate, latency: i64, seconds: u64, options: &Option
             after.as_secs_f64()
         ),
         None => println!("none came"),
+    }
+    match gaps_ns {
+        Some((least, most)) => println!(
+            "took {blocks} blocks of audio, {heard_s:.2} s of it, each starting {:.3} to {:.3} ms after the one before \
+             ended",
+            least as f64 / 1e6,
+            most as f64 / 1e6
+        ),
+        None => println!("took {blocks} blocks of audio"),
     }
     println!("{counts:?}");
     if let Some((least, most)) = counts.margin_ns {
