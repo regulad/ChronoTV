@@ -64,6 +64,9 @@ stamps to line up streams from separate OBS machines.
     tarball for OBS's per-user plugin folder (see [Linux](#linux)), as
     Parker decided (2026-12-11). The test publisher runs it (see
     [The test publisher](#the-test-publisher)).
+  - **Windows comes first,** over Linux, as Parker decided (2026-12-12),
+    and the README says so, "at this time." The release test runs only on
+    Windows, and the clock check and diagnostics are Windows' alone.
   - The template's macOS build files stay, so the template can still be
     updated from upstream, but nothing is built or tested there.
 - **Minimum OBS: 33.0.0,** as Parker decided (2026-12-09): the first that
@@ -1876,9 +1879,22 @@ however well their stamps agree, and what such a source has to go by:
   `xvfb-run` waits for Xvfb's `SIGUSR1`, which never came with it as the
   container's first process. It also clears OBS's crash sentinel, since OBS
   asks whether to start in safe mode after a run that didn't shut down
-  cleanly, and nobody can answer. OBS saves and quits on `SIGTERM`
+  cleanly, and nobody can answer, and Xvfb's lock and socket, which a
+  container started again keeps from its last run: with them, Xvfb didn't
+  start, OBS found the stale socket and no server, and crashed
+  (2026-12-12). OBS saves and quits on `SIGTERM`
   (`OBSApp::processSigTerm`), but took longer than `podman stop`'s 10 s to
   end, twice, so Podman killed it (2026-12-12).
+- **A Lua script starts the stream again a second after it stops**
+  (`docker/publisher/restart-stream.lua`), so that the listener takes the
+  next caller, as OBS's own reconnecting doesn't always: OBS's SRT output
+  reconnects only where the caller's connection broke (`SRTS_BROKEN` or
+  `SRTS_NONEXIST`). A caller that closed its connection, as the receiver's
+  probe does, left the output failing with `Invalid socket ID`, and OBS
+  stopped streaming for good (`write_thread` in `obs-ffmpeg-mpegts.c`, OBS
+  33.0.0; 2026-12-12). The scene collection loads it (its `modules`,
+  `scripts-tool`, which `frontend-tools` reads), so the `obs` stage builds
+  OBS with Lua scripting.
 
 ## Pipeline
 

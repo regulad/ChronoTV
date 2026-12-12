@@ -50,6 +50,11 @@ See it in action [below](#chronotv-receiver).
 
 ## Requirements
 
+ChronoTV runs on Windows and Linux, and Windows is the priority at this
+time: it's where ChronoTV is tested before each release, and where its clock
+check, its status bar's clock and its diagnostics work. The Linux version
+builds and passes its tests, but gets less attention.
+
 On Windows:
 
 - **An x86-64 processor with AVX2** (x86-64-v3). Some Intel Celeron and

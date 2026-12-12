@@ -13,8 +13,11 @@ rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/.sentinel"
 
 # Xvfb, started here rather than through xvfb-run, which waits for the
 # server's SIGUSR1 and never got it as the container's first process. The
-# server is up once its socket is.
+# server is up once its socket is. A container that's started again keeps
+# the last run's lock and socket, which would stop Xvfb and pass for it, so
+# they go first: OBS then started without a server, and crashed.
 display=99
+rm -f "/tmp/.X${display}-lock" "/tmp/.X11-unix/X${display}"
 Xvfb ":${display}" -screen 0 1920x1080x24 -nolisten tcp &
 tries=0
 until [ -S "/tmp/.X11-unix/X${display}" ]; do

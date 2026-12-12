@@ -73,5 +73,7 @@
   "current_transition": "Fade",
   "transition_duration": 300,
   "preview_locked": false,
-  "modules": {}
+  "modules": {
+    "scripts-tool": [{ "path": "/usr/local/share/chronotv-publisher/restart-stream.lua", "settings": {} }]
+  }
 }

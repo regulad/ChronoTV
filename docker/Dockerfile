@@ -54,6 +54,7 @@ FROM ${UBUNTU_IMAGE} AS obs-deps
 #   8. text-freetype2
 #   9. the Qt 6 frontend, its plugin manager's nlohmann_json, and libcurl,
 #      which the frontend and rtmp-services' file-updater link
+#  10. Lua scripting: LuaJIT, and SWIG 4 (shared/obs-scripting)
 # libobs's optional Gio (GLib), for D-Bus and the desktop portal, and XCB's
 # XInput aren't installed: nothing here uses them, and libobs builds
 # without them.
@@ -69,6 +70,7 @@ RUN apt-get update \
       libx264-dev libmbedtls-dev \
       libfreetype-dev libfontconfig-dev \
       qt6-base-dev qt6-svg-dev nlohmann-json3-dev libcurl4-openssl-dev \
+      libluajit-5.1-dev swig \
  && rm -rf /var/lib/apt/lists/*
 
 # Only OBS's entry of buildspec.json goes on to the `obs` stage. A change
@@ -134,10 +136,12 @@ RUN version="$(jq -r .version /tmp/obs-studio.json)" \
 # - ENABLE_NEW_MPEGTS_OUTPUT: obs-ffmpeg's native MPEG-TS output over SRT
 #   (and RIST), which OBS's SRT streaming uses. Its default, set to say so.
 # - ENABLE_FREETYPE: text-freetype2. Its default too.
+# - ENABLE_SCRIPTING, with Lua alone: the test publisher's
+#   restart-stream.lua, which frontend-tools loads.
 # - obs-x264, image-source, obs-filters and obs-ffmpeg with its Media
 #   Source have no options: they're built as core modules.
 # Turned off, as nothing here needs them:
-# - ENABLE_SCRIPTING: Lua and Python, with SWIG.
+# - ENABLE_SCRIPTING_PYTHON.
 # - ENABLE_WAYLAND: Xvfb is an X server, and libobs-opengl uses EGL on X11
 #   without it.
 # - ENABLE_PULSEAUDIO, ENABLE_ALSA, ENABLE_PIPEWIRE, ENABLE_V4L2: capture
@@ -166,7 +170,9 @@ RUN case "${TARGETARCH}" in \
       -DENABLE_FRONTEND=ON \
       -DENABLE_NEW_MPEGTS_OUTPUT=ON \
       -DENABLE_FREETYPE=ON \
-      -DENABLE_SCRIPTING=OFF \
+      -DENABLE_SCRIPTING=ON \
+      -DENABLE_SCRIPTING_LUA=ON \
+      -DENABLE_SCRIPTING_PYTHON=OFF \
       -DENABLE_WAYLAND=OFF \
       -DENABLE_PULSEAUDIO=OFF \
       -DENABLE_ALSA=OFF \
@@ -282,6 +288,10 @@ RUN mkdir -p /home/obs/.config/obs-studio/basic/scenes \
       /tmp/publisher/scene.json > /home/obs/.config/obs-studio/basic/scenes/ChronoTV_Publisher.json \
  && chown -R obs:obs /home/obs/.config \
  && rm -rf /tmp/publisher
+
+# The script that starts the stream again once a caller leaves, which the
+# scene collection loads ("modules").
+COPY --chmod=644 docker/publisher/restart-stream.lua /usr/local/share/chronotv-publisher/restart-stream.lua
 
 # Executable whatever the checkout: Windows' keeps no file modes.
 COPY --chmod=755 docker/publisher/entrypoint.sh /usr/local/bin/chronotv-publisher
