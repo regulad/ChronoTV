@@ -1941,6 +1941,17 @@ however well their stamps agree, and what such a source has to go by:
   failed), and with `LIBVA_DRIVER_NAME=d3d12`, OBS's own probe of it
   aborted OBS (`malloc(): invalid size (unsorted)`), so WSL encodes with
   x264. VA-API on a Linux host's GPU (Mesa's radeonsi) hasn't been tried.
+- **AMD's driver for WSL breaks Direct3D 12's video,** which the README
+  warns of: asked for the video device, `amdxc64.so` loads
+  `libamdenc64.so` from the driver store, which uses `libstdc++` without
+  linking it, and then corrupts the heap of the program it's loaded in,
+  Mesa or not (`microsoft/WSL#41733`, and Mesa's work item 16456). With
+  `LIBVA_DRIVER_NAME=d3d12`, `vainfo` aborted in the image
+  (`malloc(): corrupted top size`), on the Radeon 8060S with AMD's driver
+  32.0.31032.1003, whose `libamdenc64.so` links no `libstdc++`. Encoding
+  through Direct3D 12 in WSL has also crashed the GPU's driver on the
+  Windows side, on Parker's AMD GPU with FFmpeg, as `microsoft/wslg#1458`
+  reports on Intel's.
 - **The image carries every VA-API driver Ubuntu 26.04 ships,** as Parker
   asked (2026-12-12), for whatever GPU it's deployed on, his own an AMD
   one: `va-driver-all`, Mesa's (in `mesa-libgallium`), NVIDIA's, which only

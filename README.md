@@ -205,6 +205,16 @@ with x264.
 In WSL, the container renders on the GPU through Direct3D 12, but encodes
 with x264: Mesa's VA-API driver for Direct3D 12 doesn't start there.
 
+Be warned when attempting to use hardware video encoding acceleration
+under WSL. On AMD's GPUs, AMD's driver for WSL corrupts the memory of the
+program that asks Direct3D 12 for video, so that `vainfo`, OBS, and
+anything else that opens Mesa's VA-API driver for Direct3D 12 abort
+([`microsoft/WSL#41733`](https://github.com/microsoft/WSL/issues/41733),
+[`mesa/mesa#16456`](https://gitlab.freedesktop.org/mesa/mesa/-/work_items/16456)).
+Encoding video through Direct3D 12 in WSL has also crashed the GPU's driver
+on the Windows side: on an AMD GPU with FFmpeg, and on Intel's
+([`microsoft/wslg#1458`](https://github.com/microsoft/wslg/issues/1458)).
+
 ```sh
 podman run --rm -p 9000:9000/udp --device /dev/dxg \
   -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
