@@ -48,9 +48,11 @@ branches:
         # Required. The list of status checks to require in order to merge
         # into this branch
         # The jobs in workflows/check.yml, which run on every pull request, by
-        # name: Windows', and Linux's on each architecture.
+        # name: Windows on x64's and on ARM64's, and Linux's on each
+        # architecture.
         contexts:
           - Hooks and tests
+          - Windows (arm64)
           - Linux (amd64)
           - Linux (arm64)
       # Required. Enforce all configured restrictions for administrators. Set

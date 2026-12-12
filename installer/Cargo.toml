@@ -11,4 +11,4 @@ publish.workspace = true
 
 [dependencies]
 # Pinned by commit, as its README asks.
-fe-msi-kit = { git = "https://github.com/regulad/fe-msi-kit", rev = "1c5b8eb88a46d14fc091f7c93f3479a468bb432a", version = "0.4.0" }
+fe-msi-kit = { git = "https://github.com/regulad/fe-msi-kit", rev = "73c2ef56fe3756c10f95c8f86dcf57c82863999c", version = "0.6.0" }

@@ -225,8 +225,8 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "fe-msi-kit"
-version = "0.4.0"
-source = "git+https://github.com/regulad/fe-msi-kit?rev=1c5b8eb88a46d14fc091f7c93f3479a468bb432a#1c5b8eb88a46d14fc091f7c93f3479a468bb432a"
+version = "0.6.0"
+source = "git+https://github.com/regulad/fe-msi-kit?rev=73c2ef56fe3756c10f95c8f86dcf57c82863999c#73c2ef56fe3756c10f95c8f86dcf57c82863999c"
 dependencies = [
  "serde_json",
  "sha2",

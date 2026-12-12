@@ -67,7 +67,9 @@ fn main() {
                 .map(PathBuf::from)
                 .collect()
         }
-        None => vec![manifest.join("../../.deps/include")],
+        // In the folder of its own that the bootstrap installs x64's OBS in
+        // (cmake/common/buildspec_common.cmake).
+        None => vec![manifest.join("../../.deps/obs-studio-install-x64/include")],
     };
     let found = includes.iter().any(|include| include.join("obs-module.h").exists());
     assert!(found, "OBS's headers are missing from {includes:?}: configure with CMake first (AGENTS.md, \"Building\")");
@@ -78,10 +80,18 @@ fn main() {
         println!("cargo::rerun-if-changed={}", config.display());
     }
 
+    // On ARM64, libobs's util/sse-intrin.h takes SSE from simde, whose
+    // simde_mm_sfence, under clang for MSVC's ABI (no __GNUC__, C11), calls
+    // C11's atomic_thread_fence(memory_order_seq_cst) without including
+    // <stdatomic.h>, as MSVC itself never reaches (simde/x86/sse.h, obs-deps
+    // 2026-10-23). Clang's own <stdatomic.h> declares both for C there.
+    let windows_arm64 = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64");
+    let atomics = if windows_arm64 { "#include <stdatomic.h>\n" } else { "" };
     bindgen::Builder::default()
         .header_contents(
             "chronotv-obs.h",
-            "#include <obs-module.h>\n#include <obs-frontend-api.h>\n#include <util/platform.h>\n",
+            &format!("{atomics}#include <obs-module.h>\n#include <obs-frontend-api.h>\n#include <util/platform.h>\n"),
         )
         .clang_args(includes.iter().map(|include| format!("-I{}", include.display())))
         // libobs's util/util_uint64.h calls MSVC's _udiv128 without a

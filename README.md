@@ -50,20 +50,22 @@ See it in action [below](#chronotv-receiver).
 
 ## Requirements
 
-ChronoTV runs on Windows and Linux, and Windows is the priority at this
-time: it's where ChronoTV is tested before each release, and where its clock
-check, its status bar's clock and its diagnostics work. The Linux version
-builds and passes its tests, but gets less attention.
+ChronoTV runs on Windows and Linux, on x86-64 and ARM64, and Windows on
+x86-64 is the priority at this time: it's what ChronoTV is tested on before
+each release, and Windows is where its clock check, its status bar's clock
+and its diagnostics work. The ARM64 and Linux versions are built from the
+same code, but get less testing and less attention.
 
 On Windows:
 
-- **An x86-64 processor with AVX2** (x86-64-v3). Some Intel Celeron and
-  Pentium models that run Windows 11 lack it, and the installer refuses
-  them. Arm PCs aren't supported, even under emulation.
+- **An x86-64 processor with AVX2** (x86-64-v3), **or an ARM64 processor.**
+  Some Intel Celeron and Pentium models that run Windows 11 lack AVX2, and
+  the installer refuses them. On an Arm PC, ChronoTV runs in OBS's ARM64
+  build, not its x64 build under emulation.
 - **Windows 11.**
-- **OBS Studio 33.0 or later,** x64.
-- **The Microsoft Visual C++ v14 Redistributable (x64);** the installer
-  names the version it needs.
+- **OBS Studio 33.0 or later,** for the same processor.
+- **The Microsoft Visual C++ v14 Redistributable,** for the same processor;
+  the installer names the version it needs.
 
 On Linux:
 
@@ -73,9 +75,9 @@ On Linux:
 
 ## Installing
 
-On Windows, run `ChronoTV-<version>-x64.msi` from the
-[latest release](https://github.com/regulad/ChronoTV/releases/latest); OBS
-loads the plugin at its next start. Unless you clear
+On Windows, run `ChronoTV-<version>-x64.msi`, or `-arm64.msi` on an Arm PC,
+from the [latest release](https://github.com/regulad/ChronoTV/releases/latest);
+OBS loads the plugin at its next start. Unless you clear
 `Keep this computer's clock accurate`, it sets Windows Time to keep the clock
 synchronized, since the genlock and the stamps are only as accurate as the
 clock.

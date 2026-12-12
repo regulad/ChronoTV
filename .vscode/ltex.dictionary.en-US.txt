@@ -65,6 +65,7 @@ rTime
 rustfmt
 sdr
 SEI
+SIMDe
 SMPTE
 strftime
 subkey

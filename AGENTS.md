@@ -64,9 +64,10 @@ stamps to line up streams from separate OBS machines.
     tarball for OBS's per-user plugin folder (see [Linux](#linux)), as
     Parker decided (2026-12-11). The test publisher runs it (see
     [The test publisher](#the-test-publisher)).
-  - **Windows comes first,** over Linux, as Parker decided (2026-12-12),
-    and the README says so, "at this time." The release test runs only on
-    Windows, and the clock check and diagnostics are Windows' alone.
+  - **Windows on x64 comes first,** over Linux and over ARM64, as Parker
+    decided (2026-12-12), and the README says so, "at this time." The
+    release test runs only on Windows on x64, and the clock check and
+    diagnostics are Windows' alone.
   - The template's macOS build files stay, so the template can still be
     updated from upstream, but nothing is built or tested there.
 - **Minimum OBS: 33.0.0,** as Parker decided (2026-12-09): the first that
@@ -1621,7 +1622,13 @@ however well their stamps agree, and what such a source has to go by:
   - the template's `plugin-main.c` gave way to `module.c`, and the
     placeholder license headers in `src/` are gone;
   - `cmake/common/buildspec_common.cmake` builds OBS with its warnings left
-    as warnings (see [Building](#building));
+    as warnings, and installs it in a folder for each architecture. It
+    builds OBS in `build_bootstrap_<arch>` in its sources: the template's
+    `build_<arch>` is a folder that an ARM64 configure of OBS takes for its
+    x64 helpers' (OBS's `cmake/windows/architecture.cmake`). It passes OBS's
+    configure `ARM64` in the case OBS's check takes, and `QT_HOST_PATH`,
+    which `cmake/windows/buildspec.cmake` sets up for a build for another
+    architecture (see [Building](#building));
   - `cmake/windows/helpers.cmake` installs the plugin beside its `data`,
     where the template puts it in `bin/64bit` under it (see
     [Scope](#scope)). That's for `cmake --install`: the MSI takes its files
@@ -1708,7 +1715,31 @@ however well their stamps agree, and what such a source has to go by:
   build doesn't use.
 - `cmake --preset windows-x64`, then `cmake --build --preset windows-x64`.
   The first configure downloads the pinned dependencies into `.deps/` and
-  builds libobs and `obs-frontend-api` from OBS's sources there.
+  builds libobs and `obs-frontend-api` from OBS's sources there, and
+  installs them in `.deps/obs-studio-install-<arch>`, a folder for each
+  architecture, where the template installs them in `.deps` itself, so
+  that one checkout builds for both.
+- **Windows on ARM64 is cross-compiled on x64,** as Parker decided
+  (2026-12-12): `cmake --preset windows-arm64`, into `build_arm64`, with
+  Visual Studio's ARM64 build tools and Rust's `aarch64-pc-windows-msvc`
+  target, which regulad/dotfiles installs. Qt's code generators have to
+  run on the computer that builds, so the bootstrap also downloads x64's Qt,
+  by its `windows-x64` hash, and names it `QT_HOST_PATH`, for the plugin's
+  configure and OBS's alike (`_chronotv_qt_host_tools` in
+  `cmake/windows/buildspec.cmake`), as OBS's own bootstrap does
+  (`_handle_qt_cross_compile`). OBS's ARM64 Qt was built on ARM64, not
+  cross-compiled, so Qt takes its tools from `QT_HOST_PATH` only with
+  `QT_REQUIRE_HOST_PATH_CHECK` set, which the bootstrap sets too: without
+  it, CMake's `AUTOMOC` ran ARM64's `moc.exe` on x64 (2026-12-11). Nothing built for
+  ARM64 runs on x64, so its tests are the x64 build's: the code is the same.
+  - On ARM64, libobs's `util/sse-intrin.h` takes SSE from SIMDe, whose
+    `simde_mm_sfence` calls C11's `atomic_thread_fence` without including
+    `<stdatomic.h>` where clang reads it for MSVC's ABI, as `bindgen` does,
+    so `chronotv-obs-sys`'s `build.rs` includes it first for that target.
+    MSVC itself never reaches that branch.
+  - Both DLLs built for ARM64 (`0xAA64`), and the plugin imports the same
+    DLLs as on x64, FFmpeg's by the same names (`dumpbin /dependents`,
+    2026-12-11).
 - **CMake's build has cargo build the crates,** through Corrosion
   (`corrosion_import_crate` in `CMakeLists.txt`), in a folder of cargo's
   under the build's, and puts `chronotv_plugin.lib` and
@@ -1758,15 +1789,22 @@ however well their stamps agree, and what such a source has to go by:
   PC, they'd get the answer for the processor that Windows' x64 emulation
   shows them, which has AVX2 from Windows 11 24H2 on (Microsoft Learn,
   "Adjust emulation settings on Arm"). So they also ask `IsWow64Process2`
-  for the PC's own, and the MSI refuses anything but x86-64 (see
-  [Scope](#scope)), with only that reason on an Arm PC. Arm hardware wasn't
+  for the PC's own, and the x64 MSI refuses anything but x86-64 (see
+  [Scope](#scope)), with only that reason on an Arm PC, which it sends to
+  the ARM64 MSI. Arm hardware wasn't
   at hand to try it on. They're compiled without either flag, so that they
   run on such a CPU too. In their DLL, only the static C runtime's `log10`,
   `memcpy`, `memset`, `wcslen`, `wcsnlen` and `strnlen` have AVX code, which
   they pick only after checking the CPU themselves (`dumpbin /disasm`,
   2026-12-09). A plugin copied into OBS by hand isn't checked.
 - The MSI, after the CMake build: `cargo run -p chronotv-msi`, which writes
-  `target/msi/ChronoTV-<version>-x64.msi`. `cargo test -p chronotv-msi`
+  `target/msi/ChronoTV-<version>-x64.msi`, or with `--arch arm64`, from
+  `build_arm64`, `ChronoTV-<version>-arm64.msi`. The ARM64 package's
+  template is `Arm64;1033`, so Windows Installer installs it only on an Arm
+  PC, and it has no processor's launch conditions of its own; it checks
+  ARM64's Visual C++ runtime, and winget's manifests give each package its
+  own (`fe-msi-kit` 0.6's `launch_condition_for` and `dependency_for`).
+  `cargo test -p chronotv-msi`
   checks its tables and pages, and the notices. Both need `cargo-about` on `PATH`
   (see [Diagnostics](#diagnostics)).
 - The plugin links the Visual C++ runtime's DLL, so the MSI requires the
@@ -1938,19 +1976,27 @@ however well their stamps agree, and what such a source has to go by:
     `ubuntu-24.04-arm`). Their layers go to GitHub Actions' cache, a scope
     for each architecture, which only `master` saves. `master` requires
     them, as it does `Hooks and tests`.
+  - `Windows (arm64)` builds the `windows-ci-arm64` preset, cross-compiled
+    on `windows-2025`, and packages it. Nothing it builds runs there, so the
+    tests are `Hooks and tests`'s. Its `.deps` is a cache of its own.
+    `master` requires it too.
 - `.github/workflows/build.yml` builds, signs and packages, as Warlock's and
   Koala's `build.yml` do. Releases sign everything: Azure Artifact Signing
   signs every binary built here, the plugin DLL and the installer's
-  custom-action DLL, before they're packaged, and then the MSI. Smart App
-  Control blocks unsigned code, a DLL that OBS loads included (see [Keeping
-  the clock accurate](#keeping-the-clock-accurate)). The MSI's check finds
-  the custom-action DLL in its `Binary` table with the Windows SDK's
-  `msidb.exe`, since `msiexec /a` doesn't unpack it there.
+  custom-action DLL, before they're packaged, and then the MSI, for x64 and
+  for ARM64 alike, in a job for each. Smart App Control blocks unsigned code,
+  a DLL that OBS loads included (see [Keeping the clock
+  accurate](#keeping-the-clock-accurate)). The MSI's check exports the
+  custom-action DLL from its `Binary` table and its cabinet with the
+  Windows SDK's `msidb.exe`, whose `-x` writes a stream into the folder it
+  runs in, and unpacks the plugin from the cabinet with `expand.exe`: an
+  administrative install (`msiexec /a`) would refuse the ARM64 package on
+  x64.
   - A run started by hand signs from the `testing` environment, with a test
     certificate, `CN=Parker Wahle(TEST ONLY)`, which Windows doesn't trust.
     A `v*` tag signs from `release` and publishes a GitHub release with the
-    MSI, winget's manifests and Linux's tarballs, the annotated tag's
-    message as its notes. The tag names `buildspec.json`'s version:
+    two packages, winget's manifests, which list both, and Linux's tarballs, the
+    annotated tag's message as its notes. The tag names `buildspec.json`'s version:
     `v33.2026.12.10` for `ChronoTV-33.2026.12.10-x64.msi` (see
     [Versioning](#versioning)).
   - Linux's tarballs, `ChronoTV-<version>-linux-x86_64.tar.xz` and

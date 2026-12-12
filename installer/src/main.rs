@@ -7,12 +7,13 @@
 //!
 //! ```text
 //! cmake --preset windows-x64 && cmake --build --preset windows-x64
-//! cargo run -p chronotv-msi [-- --build-dir DIR] [--config NAME] [--out PATH]
-//! cargo run -p chronotv-msi -- winget MSI --installer-url URL [--out DIR]
+//! cargo run -p chronotv-msi [-- --arch x64|arm64] [--build-dir DIR] [--config NAME] [--out PATH]
+//! cargo run -p chronotv-msi -- winget [--x64 MSI URL] [--arm64 MSI URL] [--out DIR]
 //! ```
 //!
-//! Packages what CMake built (`build_x64`'s RelWithDebInfo by default) as
-//! `target/msi/ChronoTV-<version>-x64.msi`, the version the
+//! Packages what CMake built for a processor (`build_x64`'s RelWithDebInfo
+//! by default, or the `windows-arm64` preset's `build_arm64` for `--arch
+//! arm64`) as `target/msi/ChronoTV-<version>-<x64|arm64>.msi`, the version the
 //! plugin's own (`buildspec.json`, which CMake writes into the DLL's version
 //! resource as text): OBS's major and the release's date, as `33.2026.12.10`,
 //! with `_1` and so on for a later release of the day (AGENTS.md,
@@ -49,10 +50,13 @@
 //!   records and the version of `obs.dll` in it;
 //! - the Visual C++ runtime the plugin links to, at least as new as the
 //!   toolset that linked it, as Warlock's and Koala's packages check;
-//! - an x86-64 PC whose processor has AVX2, which the plugin is compiled
-//!   for (AGENTS.md, "Scope" and "Building"), as the custom actions'
-//!   `CheckProcessor` finds: not an Arm PC, though it would run OBS's x64
-//!   build under emulation.
+//! - for the x64 package, an x86-64 PC whose processor has AVX2, which the
+//!   plugin is compiled for (AGENTS.md, "Scope" and "Building"), as the
+//!   custom actions' `CheckProcessor` finds: not an Arm PC, though it would
+//!   run OBS's x64 build under emulation, and which the ARM64 package is for;
+//!   Windows Installer itself installs the ARM64 package only on an Arm PC
+//!   (its template, `Arm64;1033`). Each checks its own processor's Visual
+//!   C++ runtime, and winget's manifests list both, each with its own.
 //!
 //! winget installs both first: the manifests [`winget`] writes depend on
 //! them. A newer version replaces an older one, and a rebuild of the same
@@ -83,7 +87,7 @@ use std::path::{Path, PathBuf};
 
 use fe_msi_kit::winget::{self, Dependency, Manifest};
 use fe_msi_kit::{
-    CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT,
+    Architecture, CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, HKLM, LOCATOR_64BIT,
     LOCATOR_DIRECTORY, Payload, Result, Search, Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES,
     UPGRADE_ONLY_DETECT, VcRuntime, date_product_version, file_table, media_table, n, new_guid, package_properties,
     runtime_min, s, schema, sequence, version_string, with_sizes,
@@ -245,11 +249,12 @@ fn file_key(file_name: &str) -> String {
     file_name.replace('-', "_")
 }
 
-/// Every table, filled in. `version` is the plugin's, and `product_version`
-/// the package's, mapped from it; `runtime_min` the least Visual C++ runtime
-/// (`14.50`) the plugin needs; `license` and `privacy` the license and
-/// privacy pages' RTF.
+/// Every table, filled in, for a package for `arch`. `version` is the
+/// plugin's, and `product_version` the package's, mapped from it;
+/// `runtime_min` the least Visual C++ runtime (`14.50`) the plugin needs;
+/// `license` and `privacy` the license and privacy pages' RTF.
 fn tables(
+    arch: Architecture,
     (version, product_version): (&str, &str),
     product_code: &str,
     runtime_min: &str,
@@ -400,29 +405,37 @@ fn tables(
     search.app_search.row(vec![s(OBS_BIN), s("SigObsBin")]);
     all.extend(search.into_tables());
 
-    let (runtime_found, runtime_missing) = runtime.launch_condition("ChronoTV");
+    let (runtime_found, runtime_missing) = runtime.launch_condition_for(arch, "ChronoTV");
     let mut launch = schema::launch_condition();
     launch
         .row(vec![s("VersionNT64"), s("ChronoTV needs 64-bit Windows.")])
         .row(vec![s("NOT NEWERFOUND"), s("A newer version of ChronoTV is already installed.")])
-        .row(vec![s(&runtime_found), s(&runtime_missing)])
-        // These aren't needed to repair or remove it. Only one is about the
-        // processor: on an Arm PC, the first, whatever its emulation offers.
-        .row(vec![
-            s(&format!("Installed OR {X64_FOUND}")),
-            s("ChronoTV needs a PC with an x86-64 (Intel or AMD) processor, and this one has an Arm processor."),
-        ])
-        .row(vec![
-            s(&format!("Installed OR {AVX2_FOUND} OR NOT {X64_FOUND}")),
-            s("ChronoTV needs a processor with AVX2, and this one doesn't have it."),
-        ])
-        .row(vec![
-            s(&format!("Installed OR {OBS_FOUND}")),
-            s(&format!(
-                "ChronoTV needs OBS Studio {OBS_MIN} or later. Install it first (winget install \
+        .row(vec![s(&runtime_found), s(&runtime_missing)]);
+    // The processor's, for the x64 package alone, which Windows Installer
+    // would install on an Arm PC under its emulation: Windows Installer
+    // itself refuses an Arm64 package anywhere but on Arm (Microsoft Learn,
+    // "Template Summary"). Neither is needed to repair or remove it, and
+    // only one is about the processor: on an Arm PC, the first, whatever its
+    // emulation offers.
+    if arch == Architecture::X64 {
+        launch
+            .row(vec![
+                s(&format!("Installed OR {X64_FOUND}")),
+                s("This is ChronoTV's package for x86-64 (Intel or AMD) PCs, and this one has an Arm processor: \
+                   install ChronoTV's ARM64 package instead."),
+            ])
+            .row(vec![
+                s(&format!("Installed OR {AVX2_FOUND} OR NOT {X64_FOUND}")),
+                s("ChronoTV needs a processor with AVX2, and this one doesn't have it."),
+            ]);
+    }
+    launch.row(vec![
+        s(&format!("Installed OR {OBS_FOUND}")),
+        s(&format!(
+            "ChronoTV needs OBS Studio {OBS_MIN} or later. Install it first (winget install \
                  {OBS_PACKAGE}, or https://obsproject.com), then run this again."
-            )),
-        ]);
+        )),
+    ]);
     all.push(launch);
 
     let ui_sequence: Vec<(&str, Option<&str>, i32)> = [
@@ -543,7 +556,7 @@ fn versions_of(plugin: &Path) -> Result<(String, String)> {
     Ok((version, product_version))
 }
 
-fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> Result<()> {
+fn build(root: &Path, arch: Architecture, build_dir: &Path, config: &str, out: Option<PathBuf>) -> Result<()> {
     let built = build_dir.join(config);
     let plugin = built.join("chronotv.dll");
     // Cargo's name for the library of `chronotv-msi-ca`.
@@ -574,7 +587,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let runtime_min = runtime_min(&[plugin.as_path()])?;
     let license = license::page(root)?;
     let privacy = license::privacy(root)?;
-    let out = out.unwrap_or_else(|| target(root).join("msi").join(format!("ChronoTV-{version}-x64.msi")));
+    let out = out.unwrap_or_else(|| target(root).join("msi").join(package_name(&version, arch)));
     // Absolute: Windows Installer's import refuses a relative path (161).
     let out = std::path::absolute(out)?;
     std::fs::create_dir_all(out.parent().ok_or("no folder for --out")?)?;
@@ -582,7 +595,7 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     let product_code = new_guid()?;
     let package_code = new_guid()?;
     let db = Database::create(&out)?;
-    for t in tables((&version, &product_version), &product_code, &runtime_min, (&license, &privacy), &files) {
+    for t in tables(arch, (&version, &product_version), &product_code, &runtime_min, (&license, &privacy), &files) {
         db.import(&t)?;
     }
     db.cabinet(CABINET, &files)?;
@@ -592,8 +605,8 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
         author: MANUFACTURER,
         keywords: "Installer, OBS Studio, plugin, timestamps",
         comments: "This installer database contains the logic and data required to install ChronoTV for OBS.",
-        // x64, English.
-        template: "x64;1033",
+        // Its processor, and English.
+        template: &format!("{};1033", arch.platform()),
         package_code: &package_code,
         application: "chronotv-msi (Windows Installer API)",
     })?;
@@ -606,19 +619,32 @@ fn build(root: &Path, build_dir: &Path, config: &str, out: Option<PathBuf>) -> R
     Ok(())
 }
 
+/// The package's file name, which build.yml and winget's manifests take it by.
+fn package_name(version: &str, arch: Architecture) -> String {
+    format!("ChronoTV-{version}-{}.msi", arch.winget())
+}
+
 /// Writes winget's three manifests (version, installer, default locale) for
-/// the package at `msi`, to be downloaded from `url`, into `out` (by default
-/// `target/msi/winget/<version>`).
-fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
-    let p = package_properties(msi)?;
-    let get = |k: &str| p.get(k).map(String::as_str).ok_or_else(|| format!("{}: no {k} property", msi.display()));
+/// the `packages`, one for each processor, each with where it's downloaded
+/// from, into `out` (by default `target/msi/winget/<version>`). Each depends on
+/// its processor's Visual C++ runtime, and all on OBS Studio.
+fn winget(packages: &[(Architecture, PathBuf, String)], out: Option<PathBuf>) -> Result<()> {
+    let mut read = Vec::new();
+    for (arch, msi, url) in packages {
+        let p = package_properties(msi)?;
+        let get = |k: &str| p.get(k).cloned().ok_or_else(|| format!("{}: no {k} property", msi.display()));
+        let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: get(RUNTIME_MIN_PROPERTY)? };
+        read.push((*arch, msi, url, get(VERSION_PROPERTY)?, [runtime.dependency_for(*arch)], p));
+    }
+    let version = read.first().map(|r| r.3.clone()).ok_or(USAGE)?;
+    if let Some(other) = read.iter().find(|r| r.3 != version) {
+        return Err(format!("{} is ChronoTV {}, not {version}", other.1.display(), other.3).into());
+    }
     // ChronoTV's version, which winget carries as its own, with `.1` for `_1`
     // (`date_package_version`); winget knows the installed product by its
     // ProductVersion.
-    let version = get(VERSION_PROPERTY)?;
-    let package_version = winget::date_package_version(version);
-    let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: get(RUNTIME_MIN_PROPERTY)?.to_string() };
-    let dependencies = [runtime.dependency(), Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
+    let package_version = winget::date_package_version(&version);
+    let dependencies = [Dependency { package: OBS_PACKAGE, min_version: Some(OBS_MIN.into()) }];
     let manifest = Manifest {
         package: PACKAGE,
         name: "ChronoTV for OBS",
@@ -632,8 +658,18 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
         dependencies: &dependencies,
         package_version: Some(&package_version),
     };
-    let manifests = winget::manifests(&manifest, msi, &p, url)?;
-    let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(version));
+    let installers: Vec<winget::Installer> = read
+        .iter()
+        .map(|(architecture, msi, url, _, runtime, properties)| winget::Installer {
+            architecture: *architecture,
+            msi,
+            properties,
+            url,
+            dependencies: runtime,
+        })
+        .collect();
+    let manifests = winget::manifests_for(&manifest, &installers)?;
+    let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(&version));
     std::fs::create_dir_all(&dir)?;
     for (name, text) in manifests {
         std::fs::write(dir.join(&name), text)?;
@@ -642,8 +678,12 @@ fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-const USAGE: &str = "usage: chronotv-msi [--build-dir DIR] [--config NAME] [--out PATH]\n       \
-                     chronotv-msi winget MSI --installer-url URL [--out DIR]\n       \
+/// The processor `--arch` and `winget` name, as winget does.
+fn architecture(name: &str) -> Result<Architecture> {
+    Architecture::ALL.into_iter().find(|a| a.winget() == name).ok_or_else(|| format!("no processor {name}").into())
+}
+const USAGE: &str = "usage: chronotv-msi [--arch x64|arm64] [--build-dir DIR] [--config NAME] [--out PATH]\n       \
+                     chronotv-msi winget [--x64 MSI URL] [--arm64 MSI URL] [--out DIR]\n       \
                      chronotv-msi linux-notices [--out PATH]";
 
 /// Writes Linux's tarball's third-party notices to `out` (by default
@@ -673,30 +713,35 @@ fn main() -> Result<()> {
     }
     if args.peek().is_some_and(|a| a == "winget") {
         args.next();
-        let (mut msi, mut url, mut out) = (None, None, None);
+        let (mut packages, mut out) = (Vec::new(), None);
         while let Some(a) = args.next() {
             match a.as_str() {
-                "--installer-url" => url = Some(args.next().ok_or("--installer-url needs a URL")?),
+                "--x64" | "--arm64" => {
+                    let arch = architecture(&a[2..])?;
+                    let msi = PathBuf::from(args.next().ok_or_else(|| format!("{a} needs a package and its URL"))?);
+                    let url = args.next().ok_or_else(|| format!("{a} needs a URL: where winget downloads it from"))?;
+                    packages.push((arch, msi, url));
+                }
                 "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a folder")?)),
-                _ if msi.is_none() && !a.starts_with("--") => msi = Some(PathBuf::from(a)),
                 _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
             }
         }
-        let msi = msi.ok_or(USAGE)?;
-        let url = url.ok_or("--installer-url is needed: where winget will download the package from")?;
-        return winget(&msi, &url, out);
+        return winget(&packages, out);
     }
-    // The windows-x64 preset's folder and configuration (CMakePresets.json).
-    let (mut build_dir, mut config, mut out) = (root.join("build_x64"), "RelWithDebInfo".to_string(), None);
+    // The windows-x64 or windows-arm64 preset's folder and configuration
+    // (CMakePresets.json).
+    let (mut arch, mut build_dir, mut config, mut out) = (Architecture::X64, None, "RelWithDebInfo".to_string(), None);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--build-dir" => build_dir = PathBuf::from(args.next().ok_or("--build-dir needs a folder")?),
+            "--arch" => arch = architecture(&args.next().ok_or("--arch needs x64 or arm64")?)?,
+            "--build-dir" => build_dir = Some(PathBuf::from(args.next().ok_or("--build-dir needs a folder")?)),
             "--config" => config = args.next().ok_or("--config needs a configuration")?,
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
             _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
         }
     }
-    build(&root, &build_dir, &config, out)
+    let build_dir = build_dir.unwrap_or_else(|| root.join(format!("build_{}", arch.winget())));
+    build(&root, arch, &build_dir, &config, out)
 }
 
 #[cfg(test)]
@@ -705,7 +750,14 @@ mod tests {
 
     fn all() -> Vec<Table> {
         let versions = ("33.2026.12.10_1", "33.26.12101");
-        tables(versions, "{00000000-0000-0000-0000-000000000000}", "14.50", ("{\\rtf1 x}", "{\\rtf1 y}"), &[])
+        tables(
+            Architecture::X64,
+            versions,
+            "{00000000-0000-0000-0000-000000000000}",
+            "14.50",
+            ("{\\rtf1 x}", "{\\rtf1 y}"),
+            &[],
+        )
     }
 
     /// The package records ChronoTV's version, OBS's major and the date, for
@@ -893,6 +945,27 @@ mod tests {
         {
             assert!(launch.iter().any(|r| r[0] == Some(condition.clone())), "{condition}");
         }
+    }
+
+    /// The ARM64 package asks nothing of the processor, which Windows
+    /// Installer checks for it, and checks ARM64's Visual C++ runtime, where
+    /// the x64 package checks x64's.
+    #[test]
+    fn the_arm64_package_checks_arm64s_runtime() {
+        let versions = ("33.2026.12.10_1", "33.26.12101");
+        let arm64 =
+            tables(Architecture::Arm64, versions, "{00000000-0000-0000-0000-000000000000}", "14.50", ("x", "y"), &[]);
+        let launch = rows(&arm64, "LaunchCondition");
+        let conditions: Vec<String> = launch.iter().filter_map(|r| r[0].clone()).collect();
+        assert!(!conditions.iter().any(|c| c.contains(X64_FOUND) || c.contains(AVX2_FOUND)), "{conditions:?}");
+        let runtime = VcRuntime { dlls: &RUNTIME_DLLS, min: "14.50".into() };
+        for (arch, all) in [(Architecture::Arm64, &arm64), (Architecture::X64, &all())] {
+            let (condition, message) = runtime.launch_condition_for(arch, "ChronoTV");
+            let row = rows(all, "LaunchCondition").iter().find(|r| r[0] == Some(condition.clone())).unwrap();
+            assert_eq!(row[1], Some(message), "{arch:?}");
+        }
+        assert_eq!(package_name("33.2026.12.10_1", Architecture::Arm64), "ChronoTV-33.2026.12.10_1-arm64.msi");
+        assert_eq!(package_name("33.2026.12.10_1", Architecture::X64), "ChronoTV-33.2026.12.10_1-x64.msi");
     }
 
     /// The plugin goes in its own folder, beside `data`, where OBS 33.0

@@ -52,10 +52,26 @@ function(_setup_obs_studio)
     set(_is_fresh --fresh)
   endif()
 
+  # ChronoTV: OBS's build of its own, in a folder of the bootstrap's. An
+  # ARM64 configure of OBS also configures OBS for x64 and x86, for its
+  # helpers, in build_x64 and build_x86 (cmake/windows/architecture.cmake in
+  # OBS's sources), which the template's build_<arch> would share, so that a
+  # build for ARM64 would take x64's over.
+  set(_obs_build "build_bootstrap_${arch}")
+
   if(OS_WINDOWS)
     set(_cmake_generator "${CMAKE_GENERATOR}")
-    set(_cmake_arch "-A ${arch},version=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
+    # ChronoTV: OBS takes the platform's name in Visual Studio's case only
+    # (cmake/windows/architecture.cmake), ARM64, where buildspec.json's keys
+    # and obs-deps' file names take it in lowercase, as the presets name it.
+    string(REPLACE "arm64" "ARM64" _obs_platform "${arch}")
+    set(_cmake_arch "-A ${_obs_platform},version=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
     set(_cmake_extra "-DCMAKE_SYSTEM_VERSION=${CMAKE_SYSTEM_VERSION} -DCMAKE_ENABLE_SCRIPTING=OFF")
+    # ChronoTV: Qt's host tools, for a build for another architecture
+    # (cmake/windows/buildspec.cmake).
+    if(QT_HOST_PATH)
+      list(APPEND _cmake_extra "-DQT_HOST_PATH=${QT_HOST_PATH}")
+    endif()
   elseif(OS_MACOS)
     set(_cmake_generator "Xcode")
     set(_cmake_arch "-DCMAKE_OSX_ARCHITECTURES:STRING='arm64;x86_64'")
@@ -71,7 +87,7 @@ function(_setup_obs_studio)
   execute_process(
     COMMAND
       "${CMAKE_COMMAND}" -S "${dependencies_dir}/${_obs_destination}" -B
-      "${dependencies_dir}/${_obs_destination}/build_${arch}" -G ${_cmake_generator} "${_cmake_arch}"
+      "${dependencies_dir}/${_obs_destination}/${_obs_build}" -G ${_cmake_generator} "${_cmake_arch}"
       -DOBS_CMAKE_VERSION:STRING=3.0.0 -DENABLE_PLUGINS:BOOL=OFF -DENABLE_FRONTEND:BOOL=OFF
       -DCMAKE_COMPILE_WARNING_AS_ERROR:BOOL=OFF -DOBS_VERSION_OVERRIDE:STRING=${_obs_version}
       "-DCMAKE_PREFIX_PATH='${CMAKE_PREFIX_PATH}'" ${_is_fresh} ${_cmake_extra}
@@ -83,7 +99,7 @@ function(_setup_obs_studio)
 
   message(STATUS "Build ${label} (Debug - ${arch})")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel
+    COMMAND "${CMAKE_COMMAND}" --build ${_obs_build} --target obs-frontend-api --config Debug --parallel
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
@@ -93,7 +109,7 @@ function(_setup_obs_studio)
 
   message(STATUS "Build ${label} (Release - ${arch})")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Release --parallel
+    COMMAND "${CMAKE_COMMAND}" --build ${_obs_build} --target obs-frontend-api --config Release --parallel
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
@@ -103,8 +119,7 @@ function(_setup_obs_studio)
 
   message(STATUS "Install ${label} (${arch})")
   execute_process(
-    COMMAND
-      "${CMAKE_COMMAND}" --install build_${arch} --component Development --config Debug --prefix "${dependencies_dir}"
+    COMMAND "${CMAKE_COMMAND}" --install ${_obs_build} --component Development --config Debug --prefix "${_obs_prefix}"
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
@@ -112,7 +127,7 @@ function(_setup_obs_studio)
   )
   execute_process(
     COMMAND
-      "${CMAKE_COMMAND}" --install build_${arch} --component Development --config Release --prefix "${dependencies_dir}"
+      "${CMAKE_COMMAND}" --install ${_obs_build} --component Development --config Release --prefix "${_obs_prefix}"
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
@@ -218,7 +233,12 @@ function(_check_dependencies)
     elseif(dependency STREQUAL obs-studio)
       set(_obs_version ${version})
       set(_obs_destination "${destination}")
-      list(APPEND CMAKE_PREFIX_PATH "${dependencies_dir}")
+      # ChronoTV: libobs and obs-frontend-api are installed for each
+      # architecture in a folder of their own, where the template installs
+      # them in .deps itself, so that a build for x64 and one for ARM64 from
+      # one checkout don't overwrite each other's.
+      set(_obs_prefix "${dependencies_dir}/obs-studio-install-${arch}")
+      list(APPEND CMAKE_PREFIX_PATH "${_obs_prefix}")
     endif()
 
     message(STATUS "Setting up ${label} (${arch}) - done")
