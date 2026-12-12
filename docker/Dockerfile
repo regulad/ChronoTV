@@ -257,16 +257,27 @@ COPY --from=plugin /staging/usr/share/obs/obs-plugins/chronotv/ /chronotv/data/
 # OBS's libraries are its build's, so it runs on obs-deps, with what OBS
 # needs to run on no display: Xvfb, and Mesa's software OpenGL. Liberation
 # Mono is the clock's face, and the card's labels'. Xvfb is started by the
-# entry point itself, so xvfb-run and xauth aren't needed. Mesa's VA-API
-# drivers and vainfo are for the GPU's H.264 encoder, which the entry point
-# takes where there's a GPU to encode on. Mesa's OpenGL renders on a GPU too
+# entry point itself, so xvfb-run and xauth aren't needed. The VA-API
+# drivers (below) and vainfo are for the GPU's H.264 encoder, which the entry
+# point takes where there's a GPU to encode on. Mesa's OpenGL renders on a GPU too
 # where one is passed in, which the README's "Test publisher" says how to do.
 FROM obs-deps AS publisher
 
+# Every VA-API driver Ubuntu 26.04 ships, as Parker asked (2026-12-12):
+# va-driver-all, Mesa's (AMD's among them, in mesa-libgallium, for which
+# mesa-va-drivers is now a transitional package) and NVIDIA's NVDEC-backed
+# one, which only decodes. Intel's are built for amd64 alone (Launchpad,
+# 2026-12-12), of which the more capable of each pair that va-driver-all
+# takes either of: the non-free iHD, and i965 with its shaders.
+ARG TARGETARCH
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
+RUN case "${TARGETARCH}" in \
+      amd64) intel="intel-media-va-driver-non-free i965-va-driver-shaders" ;; \
+      *) intel="" ;; \
+    esac \
+ && apt-get update \
  && apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl-mesa0 libglx-mesa0 qt6-qpa-plugins fonts-liberation \
-      mesa-va-drivers vainfo \
+      vainfo va-driver-all mesa-va-drivers nvidia-vaapi-driver ${intel} \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=obs /staging/ /

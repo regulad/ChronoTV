@@ -1903,6 +1903,12 @@ however well their stamps agree, and what such a source has to go by:
   failed), and with `LIBVA_DRIVER_NAME=d3d12`, OBS's own probe of it
   aborted OBS (`malloc(): invalid size (unsorted)`), so WSL encodes with
   x264. VA-API on a Linux host's GPU (Mesa's radeonsi) hasn't been tried.
+- **The image carries every VA-API driver Ubuntu 26.04 ships,** as Parker
+  asked (2026-12-12), for whatever GPU it's deployed on, his own an AMD
+  one: `va-driver-all`, Mesa's (in `mesa-libgallium`), NVIDIA's, which only
+  decodes, and on amd64, Intel's, which Ubuntu builds for amd64 alone, the
+  more capable of each pair (`intel-media-va-driver-non-free`,
+  `i965-va-driver-shaders`).
 - **A Lua script starts the stream again a second after it stops**
   (`docker/publisher/restart-stream.lua`), so that the listener takes the
   next caller, as OBS's own reconnecting doesn't always: OBS's SRT output

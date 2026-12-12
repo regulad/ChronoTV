@@ -180,8 +180,9 @@ VA-API where its driver can. The container's output names the encoder it
 took: `encoding with ffmpeg_vaapi` for the GPU, or `encoding with obs_x264`
 for the CPU.
 
-On a Linux host with an AMD GPU, pass its device nodes, and the groups that
-may open them, since OBS runs as the user `obs` inside the container:
+On a Linux host with an AMD or Intel GPU, pass its device nodes, and the
+groups that may open them, since OBS runs as the user `obs` inside the
+container:
 
 ```sh
 # Podman
@@ -193,10 +194,11 @@ docker run -d --restart=always -p 9000:9000/udp \
 ```
 
 Podman's `keep-groups` needs the user who runs it to be in the group that
-owns `/dev/dri/renderD128` (usually `render`). The image carries Mesa's
-VA-API drivers, which encode on AMD's GPUs. Intel's need Intel's own
-VA-API driver (`intel-media-va-driver`), which the image doesn't carry, and
-NVIDIA's aren't supported: this OBS is built without NVENC.
+owns `/dev/dri/renderD128` (usually `render`). The image carries every
+VA-API driver Ubuntu 26.04 ships: Mesa's, which encode on AMD's GPUs, and
+on x86-64 Intel's. NVIDIA's VA-API driver only decodes, and this OBS is
+built without NVENC, so an NVIDIA GPU renders, but the stream is encoded
+with x264.
 
 In WSL, the container renders on the GPU through Direct3D 12, but encodes
 with x264: Mesa's VA-API driver for Direct3D 12 doesn't start there.
