@@ -170,6 +170,43 @@ podman run --rm -p 9000:9000/udp chronotv-publisher
 Docker takes the same commands. Then point a ChronoTV Receiver at
 `srt://<host>:9000`.
 
+### On a GPU
+
+Give the container a GPU wherever you can. Without one, OBS renders in
+software, which takes about ten CPU cores and still can't keep up with
+1080p59.94: OBS repeats frames, the card stutters, and the stream backs up.
+With a GPU, the container renders on it, and encodes H.264 on it through
+VA-API where its driver can. The container's output names the encoder it
+took: `encoding with ffmpeg_vaapi` for the GPU, or `encoding with obs_x264`
+for the CPU.
+
+On a Linux host with an AMD GPU, pass its device nodes, and the groups that
+may open them, since OBS runs as the user `obs` inside the container:
+
+```sh
+# Podman
+podman run -d --restart=always -p 9000:9000/udp \
+  --device /dev/dri --group-add keep-groups chronotv-publisher
+# Docker
+docker run -d --restart=always -p 9000:9000/udp \
+  --device /dev/dri --group-add "$(stat -c %g /dev/dri/renderD128)" chronotv-publisher
+```
+
+Podman's `keep-groups` needs the user who runs it to be in the group that
+owns `/dev/dri/renderD128` (usually `render`). The image carries Mesa's
+VA-API drivers, which encode on AMD's GPUs. Intel's need Intel's own
+VA-API driver (`intel-media-va-driver`), which the image doesn't carry, and
+NVIDIA's aren't supported: this OBS is built without NVENC.
+
+In WSL, the container renders on the GPU through Direct3D 12, but encodes
+with x264: Mesa's VA-API driver for Direct3D 12 doesn't start there.
+
+```sh
+podman run --rm -p 9000:9000/udp --device /dev/dxg \
+  -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
+  -e GALLIUM_DRIVER=d3d12 chronotv-publisher
+```
+
 The card is ChronoTV's own, and a very non-standard one: it's meant for
 visual calibration, for checking by eye, and not for machine calibration,
 for measuring with instruments. From the top:

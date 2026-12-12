@@ -1885,6 +1885,24 @@ however well their stamps agree, and what such a source has to go by:
   (2026-12-12). OBS saves and quits on `SIGTERM`
   (`OBSApp::processSigTerm`), but took longer than `podman stop`'s 10 s to
   end, twice, so Podman killed it (2026-12-12).
+- **It needs a GPU,** as the README says how to give it one. In software
+  (Mesa's llvmpipe), OBS lagged on 25 to 48% of its frames at 1080p59.94,
+  the container took 10.5 of 32 cores, the card's clock changed on only 246
+  of 429 frames, and the stream backed up until a receiver under a 10 s
+  slide got its frames late (2026-12-12). In WSL, with `/dev/dxg`, WSL's
+  libraries and `GALLIUM_DRIVER=d3d12`, OBS rendered on the Radeon through
+  Mesa's d3d12 driver, and the clock changed on all 361 frames captured.
+- **The entry point chooses the encoder** (`entrypoint.sh`): OBS's
+  `ffmpeg_vaapi` where `vainfo` shows H.264 encoding on
+  `/dev/dri/renderD128`, as Parker asked (2026-12-12), and `obs_x264`
+  otherwise, writing the profile's `Encoder` and `streamEncoder.json`. OBS
+  registers its VA-API encoders only where they work (`obs-ffmpeg.c`), and a
+  profile naming one it hasn't fails to stream. The profile is Advanced,
+  since Simple has no VA-API encoder on Linux. In WSL, Mesa 26.2.4's VA-API
+  driver for d3d12 failed to start (`vaInitialize`: resource allocation
+  failed), and with `LIBVA_DRIVER_NAME=d3d12`, OBS's own probe of it
+  aborted OBS (`malloc(): invalid size (unsorted)`), so WSL encodes with
+  x264. VA-API on a Linux host's GPU (Mesa's radeonsi) hasn't been tried.
 - **A Lua script starts the stream again a second after it stops**
   (`docker/publisher/restart-stream.lua`), so that the listener takes the
   next caller, as OBS's own reconnecting doesn't always: OBS's SRT output

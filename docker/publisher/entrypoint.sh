@@ -30,4 +30,24 @@ until [ -S "/tmp/.X11-unix/X${display}" ]; do
 done
 export DISPLAY=":${display}"
 
+# The stream's encoder, at 12 Mbit/s with a keyframe every 2 s: H.264 on the
+# GPU through VA-API, where a render node is passed in and its driver encodes
+# H.264 (Mesa's d3d12 in WSL, or the GPU's own), as Parker asked
+# (2026-12-12), and x264 on the CPU otherwise. OBS registers its VA-API
+# encoders only where they work (obs-ffmpeg.c), and a profile naming one it
+# hasn't registered fails to stream, so it's chosen here.
+profile="${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/basic/profiles/ChronoTV_Publisher"
+device=/dev/dri/renderD128
+if [ -r "${device}" ] && vainfo --display drm --device "${device}" 2>/dev/null \
+	| grep -Eq 'VAProfileH264High[[:space:]]*:[[:space:]]*VAEntrypointEncSlice'; then
+	encoder=ffmpeg_vaapi
+	settings="{\"vaapi_device\": \"${device}\", \"profile\": 100, \"rate_control\": \"CBR\", \"bitrate\": 12000, \"keyint_sec\": 2, \"bf\": 0}"
+else
+	encoder=obs_x264
+	settings='{"rate_control": "CBR", "bitrate": 12000, "preset": "veryfast", "keyint_sec": 2}'
+fi
+sed -i "s/^Encoder=.*/Encoder=${encoder}/" "${profile}/basic.ini"
+printf '%s\n' "${settings}" > "${profile}/streamEncoder.json"
+echo "chronotv-publisher: encoding with ${encoder}"
+
 exec obs --profile "ChronoTV Publisher" --collection "ChronoTV Publisher" --startstreaming "$@"

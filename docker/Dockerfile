@@ -257,12 +257,16 @@ COPY --from=plugin /staging/usr/share/obs/obs-plugins/chronotv/ /chronotv/data/
 # OBS's libraries are its build's, so it runs on obs-deps, with what OBS
 # needs to run on no display: Xvfb, and Mesa's software OpenGL. Liberation
 # Mono is the clock's face, and the card's labels'. Xvfb is started by the
-# entry point itself, so xvfb-run and xauth aren't needed.
+# entry point itself, so xvfb-run and xauth aren't needed. Mesa's VA-API
+# drivers and vainfo are for the GPU's H.264 encoder, which the entry point
+# takes where there's a GPU to encode on. Mesa's OpenGL renders on a GPU too
+# where one is passed in, which the README's "Test publisher" says how to do.
 FROM obs-deps AS publisher
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl-mesa0 libglx-mesa0 qt6-qpa-plugins fonts-liberation \
+      mesa-va-drivers vainfo \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=obs /staging/ /
