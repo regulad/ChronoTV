@@ -1962,14 +1962,17 @@ however well their stamps agree, and what such a source has to go by:
   (`docker/publisher/restart-stream.lua`), so that the listener takes the
   next caller, as OBS's own reconnecting doesn't always: OBS's SRT output
   reconnects only where the caller's connection broke (`SRTS_BROKEN` or
-  `SRTS_NONEXIST`). A caller that closed its connection, as the receiver's
-  probe does, left the output failing with `Invalid socket ID`, and OBS
-  stopped streaming for good (`write_thread` in `obs-ffmpeg-mpegts.c`, OBS
-  33.0.0; 2026-12-12). OBS reports a stream stopped before its output has
-  deactivated, and doesn't start one whose output is still active, so the
-  script also waits until the output has deactivated. The scene collection
-  loads it (its `modules`, `scripts-tool`, which `frontend-tools` reads),
-  so the `obs` stage builds OBS with Lua scripting.
+  `SRTS_NONEXIST`). A caller that hung up within a second of calling, as
+  the receiver's probe did, left the output failing with `Invalid socket
+  ID`, as did 1 or 2 in 100 that called for longer, and OBS stopped
+  streaming for good (`write_thread` in `obs-ffmpeg-mpegts.c`, OBS 33.0.0).
+  OBS reports a stream stopped before its output has deactivated, and
+  doesn't start one whose output is still active, so the script also waits
+  until the output has deactivated, by `obs_output_active`:
+  `obs_frontend_streaming_active` turns false at the output's stop signal,
+  before then. The scene collection loads it (its `modules`,
+  `scripts-tool`, which `frontend-tools` reads), so the `obs` stage builds
+  OBS with Lua scripting.
 - **The same script reconnects the stream in libobs's place** where a
   caller's connection broke. libobs retries the output once, `RetryDelay`
   after the connection broke, and a retry made before the output has

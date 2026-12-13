@@ -3,7 +3,10 @@
 -- publisher"), so that the SRT listener takes the next caller. OBS reports a
 -- stream stopped before its output has deactivated
 -- (obs_output_end_data_capture_internal in libobs/obs-output.c, OBS 33.0.0),
--- and doesn't start a stream whose output is still active.
+-- and OBSBasic::StartStreaming does nothing while the output is still
+-- active. obs_frontend_streaming_active() can't tell: the frontend clears it
+-- at the output's stop signal (OBSStopStreaming in
+-- frontend/utility/BasicOutputHandler.cpp), so the script asks the output.
 --
 -- OBS's SRT output reconnects only where the caller's connection broke: a
 -- caller that closes its connection leaves the socket in another state, the
@@ -97,15 +100,22 @@ local function watch()
 	end
 end
 
+-- Whether the stream's output is active or reconnecting, as
+-- OBSBasic::StartStreaming checks it.
+local function output_busy()
+	local output = obs.obs_frontend_get_streaming_output()
+	local busy = output ~= nil and obs.obs_output_active(output)
+	obs.obs_output_release(output)
+	return busy
+end
+
 local function check()
 	if exiting then
 		return
 	end
 	local now = obs.os_gettime_ns()
 	if restart_at ~= nil then
-		-- obs_frontend_streaming_active is obs_output_active, which is
-		-- true until the output has deactivated.
-		if now >= restart_at and not obs.obs_frontend_streaming_active() then
+		if now >= restart_at and not output_busy() then
 			restart_at = nil
 			obs.obs_frontend_streaming_start()
 		end
