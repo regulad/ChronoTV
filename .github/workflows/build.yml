@@ -39,9 +39,22 @@
 # it a release in Sentry, with its commits, and records its deploy to
 # `production`.
 #
+# A tag also publishes the test publisher's image (docker/Dockerfile's
+# `publisher` target; AGENTS.md, "The test publisher") to
+# ghcr.io/regulad/chronotv-publisher, as the tag's version and `latest`,
+# through docker/github-builder, as regulad/aameterd's image is published:
+# each architecture on its own runner, with its provenance signed through
+# Sigstore. That job holds `packages: write` and `id-token: write`, and
+# builds, but what it builds runs in BuildKit's containers, which get neither
+# the job's token nor its credentials, and the signing account trusts only
+# the identity tokens of the `release` and `testing` environments, which that
+# job doesn't run in. A run started by hand builds the image without pushing
+# it. The release doesn't wait for it.
+#
 # The jobs that compile take check.yml's caches, which only a push to master
 # saves, and save nothing: a tag's run could only save for that tag, which
-# no other run reads.
+# no other run reads. The image's job is the exception, since
+# docker/github-builder saves the layers it built, for that tag alone.
 name: Build and sign
 
 on:
@@ -320,8 +333,9 @@ jobs:
           context: .
           file: docker/Dockerfile
           target: release
+          platforms: linux/${{ matrix.arch }}
           outputs: type=local,dest=release
-          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-from: type=gha,scope=publisher-linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
@@ -365,6 +379,46 @@ jobs:
           name: linux-tarballs
           path: tarballs/*.tar.xz
           if-no-files-found: error
+
+  # The test publisher's image, each architecture's on its own runner, from
+  # the layers in Check's cache (check.yml, whose scopes these are). On amd64,
+  # it's compiled for x86-64-v3, as the plugin is (docker/Dockerfile's `obs`
+  # stage), but labeled plain linux/amd64: neither Docker nor Podman picks a
+  # linux/amd64/v3 image unless asked for it, since neither detects the
+  # processor's level (`DefaultSpec` in containerd/platforms, and
+  # `WantedPlatforms` in containers/image).
+  publisher:
+    name: Test publisher's image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: docker/github-builder/.github/workflows/build.yml@484676bccc2a2e573625b1b506d935e1224ee334 # v1.21.0
+    with:
+      output: image
+      # And signed, which github-builder's `sign` defaults to where it pushes.
+      push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      file: docker/Dockerfile
+      target: publisher
+      platforms: linux/amd64,linux/arm64
+      # The image needs both.
+      fail-fast: true
+      cache: true
+      cache-scope: publisher
+      cache-mode: max
+      meta-images: ghcr.io/${{ github.repository_owner }}/chronotv-publisher
+      # The version, without the tag's `v`, as the packages name it, and
+      # `latest`.
+      meta-flavor: |
+        latest=false
+      meta-tags: |
+        type=match,pattern=v(.*),group=1
+        type=raw,value=latest
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
   sign-package:
     name: Sign the package (${{ matrix.arch }})

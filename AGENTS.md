@@ -1892,6 +1892,14 @@ however well their stamps agree, and what such a source has to go by:
   Mesa's software OpenGL. Its settings are `docker/publisher/`: the
   profile, the user settings, which skip the first-run wizard and the
   preview, and the scene collection.
+- **Each release publishes its image** as `ghcr.io/regulad/chronotv-publisher`,
+  tagged with the version, as `33.2026.12.12`, and `latest`, for
+  `linux/amd64` and `linux/arm64` (see [Pipeline](#pipeline)). The amd64
+  image is compiled for x86-64-v3, as the plugin is, but labeled plain
+  `linux/amd64`, as Parker decided: neither Docker nor Podman picks a
+  `linux/amd64/v3` image unless asked for it. `DefaultSpec` in
+  `containerd/platforms` leaves amd64's variant empty, and `WantedPlatforms`
+  in containers/image knows no amd64 variants.
 - **The card is ChronoTV's own, and very non-standard,** for checking by eye,
   not for measuring with instruments, as Parker asked the README to say
   (2026-12-11). It's FFmpeg's `avsynctest`, a flash and a beep every 3.003 s
@@ -2009,8 +2017,12 @@ however well their stamps agree, and what such a source has to go by:
     `docker/Dockerfile`'s `publisher`, and with it the plugin and its
     tests, on each architecture's own runner (`ubuntu-24.04` and
     `ubuntu-24.04-arm`). Their layers go to GitHub Actions' cache, a scope
-    for each architecture, which only `master` saves. `master` requires
-    them, as it does `Hooks and tests`.
+    for each architecture, which only `master` saves:
+    `publisher-linux-amd64` and `publisher-linux-arm64`, named as
+    `docker/github-builder` names them, so that the image's job in
+    `build.yml` reads them too. BuildKit's cache keys include the platform,
+    so both name it as that job does. `master` requires them, as it does
+    `Hooks and tests`.
   - `Windows (arm64)` builds the `windows-ci-arm64` preset, cross-compiled
     on `windows-2025`, and packages it. Nothing it builds runs there, so the
     tests are `Hooks and tests`'s. Its `.deps` is a cache of its own.
@@ -2041,6 +2053,17 @@ however well their stamps agree, and what such a source has to go by:
     `PRIVACY.md`, and Linux's third-party notices (see
     [Diagnostics](#diagnostics)). An artifact keeps no file modes, so the
     job that packs them sets them. Nothing on Linux is signed.
+  - A tag also publishes the test publisher's image (see [The test
+    publisher](#the-test-publisher)), through `docker/github-builder`'s
+    reusable workflow, as `regulad/aameterd`'s image is published: each
+    architecture on its own runner, with its provenance signed through
+    Sigstore. That job builds, and holds `packages: write` and
+    `id-token: write`, but the Dockerfile's steps run in BuildKit's
+    containers, which get neither the token nor the credentials, and the
+    signing account's federated credentials trust only the `release` and
+    `testing` environments, which that job doesn't run in (homelab's
+    `tofu/azure/chronotv.tf`). A run started by hand builds the image
+    without pushing it. The release doesn't wait for it.
   - `master`'s `build.yml` doesn't submit the manifests to winget (#1). The
     `winget-pipeline` branch's does, as regubot, with Komac, as Koala's and
     Warlock's do.
@@ -2054,7 +2077,9 @@ however well their stamps agree, and what such a source has to go by:
   2026 (actions/runner-images#14016), as the presets' generator needs.
 - Only Check on `master` saves the caches; pull requests and Build read
   them: `.deps`, Cargo's (rust-cache), the hooks' environments, and
-  cargo-deny, cargo-about and FFmpeg. `.deps` is 1.1 GB compressed, 3 GB on disk, half of
+  cargo-deny, cargo-about and FFmpeg. The image's job is the exception:
+  `docker/github-builder` saves the layers it built, which only that tag's
+  runs can read. `.deps` is 1.1 GB compressed, 3 GB on disk, half of
   it the second copy of obs-deps and Qt that OBS's own configure downloads
   into its sources. It saves little: the template's bootstrap configures
   OBS and builds libobs and `obs-frontend-api` again on every fresh

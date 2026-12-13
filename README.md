@@ -158,19 +158,27 @@ streams and records is stamped with its slid time.
 
 ## Test publisher
 
-For checking a receiving OBS, `docker/Dockerfile` builds a container that
-runs OBS with ChronoTV, and streams a test card at 1080p59.94 over SRT, as a
-listener on port `9000/udp`, with the ChronoTV Clock over it. It starts
-streaming as soon as OBS has loaded, and once a caller leaves, it listens
-for the next.
+For checking a receiving OBS, a container runs OBS with ChronoTV, and
+streams a test card at 1080p59.94 over SRT, as a listener on port
+`9000/udp`, with the ChronoTV Clock over it. It starts streaming as soon as
+OBS has loaded, and once a caller leaves, it listens for the next. Each
+release publishes its image, for x86-64 and ARM64, tagged with the release's
+version and `latest`:
 
 ```sh
-podman build -f docker/Dockerfile --target publisher -t chronotv-publisher .
-podman run --rm -p 9000:9000/udp chronotv-publisher
+podman run --rm -p 9000:9000/udp ghcr.io/regulad/chronotv-publisher
 ```
 
-Docker takes the same commands. Then point a ChronoTV Receiver at
-`srt://<host>:9000`.
+Then point a ChronoTV Receiver at `srt://<host>:9000`. On x86-64, the image
+requires a processor with AVX2, as ChronoTV does. To build it yourself, from
+a clone of this repository, under the same name, so that the commands here
+run your build:
+
+```sh
+podman build -f docker/Dockerfile --target publisher -t ghcr.io/regulad/chronotv-publisher .
+```
+
+Docker takes the same commands.
 
 ### On a GPU
 
@@ -189,10 +197,11 @@ container:
 ```sh
 # Podman
 podman run -d --restart=always -p 9000:9000/udp \
-  --device /dev/dri --group-add keep-groups chronotv-publisher
+  --device /dev/dri --group-add keep-groups ghcr.io/regulad/chronotv-publisher
 # Docker
 docker run -d --restart=always -p 9000:9000/udp \
-  --device /dev/dri --group-add "$(stat -c %g /dev/dri/renderD128)" chronotv-publisher
+  --device /dev/dri --group-add "$(stat -c %g /dev/dri/renderD128)" \
+  ghcr.io/regulad/chronotv-publisher
 ```
 
 Podman's `keep-groups` needs the user who runs it to be in the group that
@@ -218,7 +227,7 @@ on the Windows side: on an AMD GPU with FFmpeg, and on Intel's
 ```sh
 podman run --rm -p 9000:9000/udp --device /dev/dxg \
   -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  -e GALLIUM_DRIVER=d3d12 chronotv-publisher
+  -e GALLIUM_DRIVER=d3d12 ghcr.io/regulad/chronotv-publisher
 ```
 
 The card is ChronoTV's own, and a very non-standard one: it's meant for

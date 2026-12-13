@@ -278,7 +278,10 @@ jobs:
   # docker/Dockerfile builds OBS from source, then ChronoTV against it, with
   # its warnings as errors, and runs CTest; then the test publisher, so that
   # its image builds too. The layers go to GitHub Actions' cache, OBS's build
-  # above all, which only a push to master saves, as the Windows job's.
+  # above all, which only a push to master saves, as the Windows job's. Its
+  # scopes are named as docker/github-builder names them, the target and then
+  # the platform, so that build.yml's image job reads them too, and the
+  # platform is named as that job names it: BuildKit's cache keys include it.
   linux:
     name: Linux (${{ matrix.arch }})
     strategy:
@@ -306,5 +309,6 @@ jobs:
           context: .
           file: docker/Dockerfile
           target: publisher
-          cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: ${{ github.ref == 'refs/heads/master' && format('type=gha,mode=max,scope=linux-{0}', matrix.arch) || '' }}
+          platforms: linux/${{ matrix.arch }}
+          cache-from: type=gha,scope=publisher-linux-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/master' && format('type=gha,mode=max,scope=publisher-linux-{0}', matrix.arch) || '' }}
