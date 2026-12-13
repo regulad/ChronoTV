@@ -276,8 +276,8 @@ jobs:
 
   # Linux's build, on each architecture's own runner (AGENTS.md, "Linux"):
   # docker/Dockerfile builds OBS from source, then ChronoTV against it, with
-  # its warnings as errors, and runs CTest; then the test publisher, so that
-  # its image builds too. The layers go to GitHub Actions' cache, OBS's build
+  # its warnings as errors, and runs CTest; then the test publisher, whose
+  # image it runs until OBS is ready. The layers go to GitHub Actions' cache, OBS's build
   # above all, which only a push to master saves, as the Windows job's. Its
   # scopes are named as docker/github-builder names them, the target and then
   # the platform, so that build.yml's image job reads them too, and the
@@ -310,5 +310,29 @@ jobs:
           file: docker/Dockerfile
           target: publisher
           platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: chronotv-publisher:check
           cache-from: type=gha,scope=publisher-linux-${{ matrix.arch }}
           cache-to: ${{ github.ref == 'refs/heads/master' && format('type=gha,mode=max,scope=publisher-linux-{0}', matrix.arch) || '' }}
+      # The image runs, since one that builds may not: BuildKit once made OBS's
+      # settings folders ones that OBS couldn't open (docker/Dockerfile). It's
+      # ready once OBS has loaded the script and started the stream, as
+      # ChronoTV logs at STREAMING_STARTING (hook.rs), rendering in software.
+      - name: Run the test publisher
+        run: |
+          docker run -d --name publisher chronotv-publisher:check
+          ready() {
+            docker logs publisher 2>&1 | grep -q 'Loaded lua script: restart-stream.lua' &&
+              docker logs publisher 2>&1 | grep -q 'stamping the stream'
+          }
+          for _ in $(seq 1 90); do
+            if ready; then
+              docker logs publisher 2>&1 | tail -n 40
+              exit 0
+            fi
+            [ "$(docker inspect -f '{{.State.Running}}' publisher)" = true ] || break
+            sleep 2
+          done
+          docker logs publisher 2>&1 | tail -n 100
+          echo "The test publisher didn't get ready within 3 minutes."
+          exit 1

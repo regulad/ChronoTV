@@ -1900,6 +1900,13 @@ however well their stamps agree, and what such a source has to go by:
   `linux/amd64/v3` image unless asked for it. `DefaultSpec` in
   `containerd/platforms` leaves amd64's variant empty, and `WantedPlatforms`
   in containers/image knows no amd64 variants.
+- **BuildKit gives a folder that a COPY makes the COPY's `--chmod`**
+  ([`moby/buildkit#5943`](https://github.com/moby/buildkit/issues/5943)),
+  where Podman's builder makes it 755. So 33.2026.12.12's image, which CI
+  built, had OBS's settings folders and the script's at 644, which OBS's
+  user couldn't open, and its entry point failed at once. The `publisher`
+  stage makes those folders first, with their modes and owners, and Check
+  runs the image (see [Pipeline](#pipeline)).
 - **The card is ChronoTV's own, and very non-standard,** for checking by eye,
   not for measuring with instruments, as Parker asked the README to say
   (2026-12-11). It's FFmpeg's `avsynctest`, a flash and a beep every 3.003 s
@@ -2016,7 +2023,9 @@ however well their stamps agree, and what such a source has to go by:
   - Linux's jobs, `Linux (amd64)` and `Linux (arm64)`, build
     `docker/Dockerfile`'s `publisher`, and with it the plugin and its
     tests, on each architecture's own runner (`ubuntu-24.04` and
-    `ubuntu-24.04-arm`). Their layers go to GitHub Actions' cache, a scope
+    `ubuntu-24.04-arm`), and run the image until OBS has loaded
+    `restart-stream.lua` and started the stream, which ChronoTV logs
+    (`stamping the stream`). Their layers go to GitHub Actions' cache, a scope
     for each architecture, which only `master` saves:
     `publisher-linux-amd64` and `publisher-linux-arm64`, named as
     `docker/github-builder` names them, so that the image's job in

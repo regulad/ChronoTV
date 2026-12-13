@@ -283,7 +283,17 @@ RUN case "${TARGETARCH}" in \
 COPY --from=obs /staging/ /
 COPY --from=plugin /staging/ /
 
-RUN useradd --create-home --shell /usr/sbin/nologin obs
+# The folders the COPYs below land in, made first, each named so that each
+# gets the mode and the owner: BuildKit gives a folder that a COPY makes the
+# COPY's --chmod, which made them 644, so that OBS couldn't open its settings
+# or the script. This is a workaround for
+# https://github.com/moby/buildkit/issues/5943.
+RUN useradd --create-home --shell /usr/sbin/nologin obs \
+ && install -d -m 755 -o obs -g obs /home/obs/.config /home/obs/.config/obs-studio \
+      /home/obs/.config/obs-studio/basic /home/obs/.config/obs-studio/basic/profiles \
+      /home/obs/.config/obs-studio/basic/profiles/ChronoTV_Publisher \
+      /home/obs/.config/obs-studio/basic/scenes \
+ && install -d -m 755 /usr/local/share/chronotv-publisher
 
 # OBS's settings, as OBS 33.0.0 lays them out (frontend/OBSApp.cpp): its
 # user settings, a profile, and a scene collection, whose Media Source plays
@@ -297,8 +307,7 @@ RUN useradd --create-home --shell /usr/sbin/nologin obs
 COPY --chown=obs:obs --chmod=644 docker/publisher/user.ini /home/obs/.config/obs-studio/user.ini
 COPY --chown=obs:obs --chmod=644 docker/publisher/basic.ini docker/publisher/service.json /home/obs/.config/obs-studio/basic/profiles/ChronoTV_Publisher/
 COPY docker/publisher/scene.json docker/publisher/card.lavfi /tmp/publisher/
-RUN mkdir -p /home/obs/.config/obs-studio/basic/scenes \
- && jq --rawfile card /tmp/publisher/card.lavfi \
+RUN jq --rawfile card /tmp/publisher/card.lavfi \
       '(.sources[] | select(.name == "Card") | .settings.input) = ($card | gsub("\n"; ""))' \
       /tmp/publisher/scene.json > /home/obs/.config/obs-studio/basic/scenes/ChronoTV_Publisher.json \
  && chown -R obs:obs /home/obs/.config \
