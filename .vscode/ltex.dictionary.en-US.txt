@@ -1,3 +1,4 @@
+aformat
 anycast
 bgra
 bgrx
@@ -32,6 +33,7 @@ isdst
 iswspace
 jsmn
 libavcodec
+libavfilter
 libcaption
 libclang
 libobs

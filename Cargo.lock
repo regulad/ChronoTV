@@ -164,6 +164,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronotv-test-card"
+version = "0.0.0"
+dependencies = [
+ "chronotv-core",
+ "chronotv-obs",
+ "chronotv-obs-sys",
+ "ffmpeg-next",
+]
+
+[[package]]
 name = "chronotv-timesync"
 version = "0.0.0"
 dependencies = [

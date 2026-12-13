@@ -316,13 +316,15 @@ jobs:
           cache-to: ${{ github.ref == 'refs/heads/master' && format('type=gha,mode=max,scope=publisher-linux-{0}', matrix.arch) || '' }}
       # The image runs, since one that builds may not: BuildKit once made OBS's
       # settings folders ones that OBS couldn't open (docker/Dockerfile). It's
-      # ready once OBS has loaded the script and started the stream, as
-      # ChronoTV logs at STREAMING_STARTING (hook.rs), rendering in software.
+      # ready once OBS has loaded the script, the test card runs its
+      # filtergraph (card.rs), and the stream has started, as ChronoTV logs at
+      # STREAMING_STARTING (hook.rs), rendering in software.
       - name: Run the test publisher
         run: |
           docker run -d --name publisher chronotv-publisher:check
           ready() {
             docker logs publisher 2>&1 | grep -q 'Loaded lua script: restart-stream.lua' &&
+              docker logs publisher 2>&1 | grep -q '\[chronotv-test-card\] the card runs' &&
               docker logs publisher 2>&1 | grep -q 'stamping the stream'
           }
           for _ in $(seq 1 90); do

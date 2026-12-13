@@ -10,7 +10,9 @@
 //! - [`gtf`]: a raster's timing under VESA's GTF, for how long a line of it
 //!   takes, which is how near the grid a frame counts as on it;
 //! - [`discipline`]: a counter steered so that OBS renders its frames on that
-//!   grid, and what steers it.
+//!   grid, and what steers it;
+//! - [`cycle`]: a card that repeats itself, kept in step with the grid, for
+//!   the test publisher's test card.
 //!
 //! AGENTS.md's "The bitstream contract" and "The frame grid" say why each is
 //! as it is. The plugin, its tests and the receivers all build on this crate,
@@ -19,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bitstream;
+pub mod cycle;
 pub mod discipline;
 pub mod grid;
 pub mod gtf;

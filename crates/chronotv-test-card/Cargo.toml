@@ -1,0 +1,27 @@
+[package]
+name = "chronotv-test-card"
+description = "The test publisher's test card: an OBS module whose source plays an FFmpeg filtergraph's frames in step with the frame grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+# CMake links it into chronotv-test-card.so, beside src/test-card.c, for the
+# test publisher's image alone (CHRONOTV_TEST_CARD, CMakeLists.txt).
+crate-type = ["staticlib"]
+# Nothing here runs without OBS. What it counts by is chronotv-core's, and
+# tested there.
+test = false
+doctest = false
+
+[dependencies]
+chronotv-core.workspace = true
+chronotv-obs.workspace = true
+chronotv-obs-sys.workspace = true
+# With libavfilter, which runs the card's filtergraph. Cargo merges a crate's
+# features only across what one run of it builds, and Corrosion has cargo
+# build each crate in a run of its own, so the plugin's chronotv.so doesn't
+# link libavfilter.
+ffmpeg-next = { workspace = true, features = ["filter"] }

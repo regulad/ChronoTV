@@ -1361,15 +1361,18 @@ however well their stamps agree, and what such a source has to go by:
   (`status-bar.cpp`, `settings-dialog.cpp`, `title-bar.cpp`,
   `convert-dialog.cpp`, and on Linux `warning-dialog.cpp`); the `__try`
   and `__except` around each entry point (see [Diagnostics](#diagnostics)),
-  which Rust has no syntax for; the module's `module.c`, since OBS's macros
-  that declare a module are C's; and sentry-native, another project's C.
+  which Rust has no syntax for; the module's `module.c`, and the test card's
+  `test-card.c`, since OBS's macros that declare a module are C's; and
+  sentry-native, another project's C.
 - `crates/` holds it, a crate for each part:
   - `chronotv-core` is what the plugin writes and counts by, with no libobs
     and no Windows in it, for the receivers to build on too: the SEI and
     where it goes (`bitstream.rs`), MISP time, the status byte and the
     `time_code` (`timestamp.rs`), and [the frame grid](#the-frame-grid)
-    (`grid.rs`, `discipline.rs`), and how long a line of a raster takes
-    under VESA's GTF (`gtf.rs`);
+    (`grid.rs`, `discipline.rs`), how long a line of a raster takes under
+    VESA's GTF (`gtf.rs`), and which frame of a card that repeats itself
+    each frame of the grid shows (`cycle.rs`), for the test publisher's test
+    card;
   - `chronotv-timesync` is the clock check, and what the status bar shows
     of it (see [Keeping the clock accurate](#keeping-the-clock-accurate)),
     Windows' alone, and empty elsewhere;
@@ -1401,7 +1404,8 @@ however well their stamps agree, and what such a source has to go by:
   - `chronotv-obs` is what the module needs of OBS: its log, under the
     module's own name, the module's text and version, strings to and from
     C, the video's frame rate and output size, and with them a line's length
-    by GTF, and the pairing of clocks that the stamps use (`clock.rs`). It
+    by GTF, the speaker layout of a count of audio channels, and the pairing
+    of clocks that the stamps use (`clock.rs`). It
     declares `obs_log()` and the version from `src/plugin-support.h`, with
     `bindgen`;
   - `chronotv-plugin` is the plugin, a static library that CMake links into
@@ -1420,7 +1424,13 @@ however well their stamps agree, and what such a source has to go by:
   - `chronotv-msi-ca` is the installer's custom actions, a DLL of their own,
     `chronotv_msi_ca.dll`. Windows Installer loads it as ChronoTV is removed
     too, when the Visual C++ runtime may be gone, so it links the C runtime
-    in, with a build of sentry-native of its own.
+    in, with a build of sentry-native of its own;
+  - `chronotv-test-card` is the test publisher's test card (see
+    [The test publisher](#the-test-publisher)), a static library that CMake
+    links into a module of its own, `chronotv-test-card.so`, only where
+    `CHRONOTV_TEST_CARD` asks for it (see [Building](#building)). `card.rs`
+    runs the card's filtergraph with libavfilter, on a thread of its own,
+    and `source.rs` is its source.
 - `src/` is the C and C++ that CMake links beside the plugin's crate, into
   `chronotv.dll`: `module.c`, the module libobs loads, which calls the
   crate's `chronotv_plugin_load()` and `chronotv_plugin_unload()`; the
@@ -1428,7 +1438,10 @@ however well their stamps agree, and what such a source has to go by:
   and `obs_log()`, and which CMake configures; and
   `status-bar.cpp`. The crates call them through declarations that
   `bindgen` reads from their headers (`shell.rs` for the status bar,
-  `chronotv-obs` for `plugin-support.h`).
+  `chronotv-obs` for `plugin-support.h`). `test-card.c` is the test card's
+  module, which CMake links with the test card's crate and a
+  `plugin-support.c` of its own, configured under the module's name, so that
+  its log lines and texts are its own.
 - `third_party/` holds other projects' code, as submodules: sentry-native,
   which is built in, and Corrosion (`corrosion-rs/corrosion`, MIT, at
   v0.6), which has cargo build the crates as targets of CMake's build, as
@@ -1710,6 +1723,16 @@ however well their stamps agree, and what such a source has to go by:
     `plugin-support`, which defines the `obs_log()` it calls:
     `corrosion_link_libraries` makes the one depend on the other. Without
     it, `chronotv.so` didn't load: `undefined symbol: obs_log`.
+  - The `plugin` stage configures with `-DCHRONOTV_TEST_CARD=ON`, which
+    builds the test publisher's test card too, a module that links
+    libavfilter, and which the `release` stage leaves out (see
+    [The test publisher](#the-test-publisher)). Corrosion has cargo build
+    each crate in a run of its own (`cargo rustc --package`), and Cargo
+    merges a dependency's features only across what one run builds, so
+    `chronotv.so` doesn't link libavfilter. `cargo test --workspace` and
+    Clippy take every crate in one run, so there `ffmpeg-sys-next` reads
+    libavfilter's headers and links it, on Windows too, where obs-deps has
+    both.
 - `git submodule update --init` first, for sentry-native and Corrosion,
   without `--recursive`: sentry-native's own submodules are for backends the
   build doesn't use.
@@ -1756,8 +1779,8 @@ however well their stamps agree, and what such a source has to go by:
   folder from `FFMPEG_DIR`, reads its headers with `bindgen` and links its
   import libraries. `.cargo/config.toml` sets `FFMPEG_DIR` for cargo by
   hand, to the folder in `.deps` that `buildspec.json`'s `prebuilt` names,
-  and CMake sets it for the plugin's crate, and links `chronotv.dll` to its
-  import libraries.
+  and CMake sets it for the plugin's crate, and the test card's, and links
+  `chronotv.dll` to its import libraries.
   Both move with `prebuilt`. What's built on it loads FFmpeg's DLLs as it
   starts, so the crate's tests and its probe need that folder's `bin` on
   `PATH`: CTest puts it there, and `cargo test` by hand needs it put there.
@@ -1909,20 +1932,65 @@ however well their stamps agree, and what such a source has to go by:
   runs the image (see [Pipeline](#pipeline)).
 - **The card is ChronoTV's own, and very non-standard,** for checking by eye,
   not for measuring with instruments, as Parker asked the README to say
-  (2026-12-11). It's FFmpeg's `avsynctest`, a flash and a beep every 3.003 s
-  with a runner and readouts, with SMPTE RP 219's HD bars, but for their
+  (2026-12-11). It's FFmpeg's `avsynctest`, a flash and a beep every 180
+  frames with a runner and readouts, with SMPTE RP 219's HD bars, but for their
   bottom row, below the runner, OBS's own action-safe and title-safe guides
   (3.5% and 5%, `display-helpers.hpp`), and the ChronoTV Clock in the band
   above the flash, as Parker laid it out. It's dedicated to the public
   domain, as he asked of it (CC0 1.0).
-- **FFmpeg generates it live, inside OBS:** the Media Source opens its
-  filtergraph (`card.lavfi`) through FFmpeg's `lavfi` input, so it never
-  loops, and has no seam. OBS shows a network input's video only from a
-  frame flagged as a keyframe (`mp_media_next_video` in `media.c`), which
-  FFmpeg's `color` source flags every frame as, and `avsynctest` none: so
-  `avsynctest`'s picture is drawn onto a black `color` canvas, and an
-  overlay passes on its main input's frames. Without it, OBS played the beep
-  and showed nothing.
+- **The ChronoTV Test Card plays it** (`chronotv_test_card`, in
+  `crates/chronotv-test-card`), a source in a module of its own,
+  `chronotv-test-card.so`, which only the image builds
+  (`CHRONOTV_TEST_CARD`), so that the plugin that's released never carries
+  it. libavfilter runs the card's filtergraph (`card.lavfi`, which the
+  `publisher` stage puts on one line in the scene collection's `graph`)
+  live, inside OBS, so it never loops, and has no seam, on a thread of its
+  own that keeps a few frames ahead.
+- **Every publisher shows the same frame of the card at the same instant,**
+  as Parker asked. The card repeats itself every 180 frames (the source's
+  `cycle`). The frame OBS is about to render is frame `n` of the grid, by
+  the stamps' pairing of clocks, the clock slide included, and it shows the
+  card's frame of the same place in its cycle, `n mod 180` (`cycle.rs` in
+  `chronotv-core`). As the card starts, the source drops the frames whose
+  turn has passed, and keeps the frame before until the next one's turn. A
+  frame OBS skips is skipped, and one it renders twice holds. The Media
+  Source played the card from whenever it opened it, so publishers' flashes
+  and runners were apart though their clocks agreed. In three publishers
+  started 7 and 11 s apart, all 10 flashes of each in 30 s came at frames of
+  the grid that are multiples of 180. In all 1,798 frames of the grid that
+  the three streams had in common, the runner's marker was at the same place
+  in each (2026-12-13).
+- **Where the card's thread falls behind, OBS holds its last picture** until
+  the thread has caught up, and the card goes on in step. The audio of the
+  frames whose pictures it skips is still heard, up to 100 ms late, so that
+  the audio has no gap (`card.rs`). libobs closes a gap of under 70 ms in an
+  asynchronous source's audio by moving what follows it earlier. Without
+  that, a hold of 3 frames moved the beep 50 ms before its flash for the
+  rest of the run. With it, a publisher's CPU was throttled three times, so
+  that the card held its picture in 663 of 2,699 frames. Its beep stayed
+  within 0.5 ms of where it was against its flash at 10 flashes of 11, and
+  came 21 ms earlier at the other (2026-12-13). A longer gap stays a gap.
+- **The card is made at 60 frames a second, and played at OBS's 59.94,**
+  one frame of it in each of OBS's, as Parker decided, since at 59.94,
+  `avsynctest` doesn't repeat itself in 180 frames. It flashes at the frame
+  nearest each third second of its own time, and its marker steps by frames
+  from the nearest whole second (`src_avsynctest.c`). So at `60000/1001`,
+  its flashes came 180 or 179 frames apart, at frames 180, 360, 539, 719 and
+  so on. Its runner was somewhere else 180 frames later in 183 frames of
+  1,320: it repeats itself only every 180,000 frames, 3,003 s. At 60, it
+  flashes every 180 frames, and its runner repeats with it. What that
+  costs, all of it slight:
+  - its readouts say `FPS: 60/1`, and its `SEC` runs 0.1% slow, reading
+    `3.000` at 3.003 s;
+  - its beep plays at 799.2 Hz, not 800 Hz: each frame's 800 samples go to
+    OBS at 47,952 Hz, 800 times OBS's frames a second, rounded, which OBS
+    resamples to 48 kHz (`source.rs`).
+- **The safe-area guides are drawn as four thin filled boxes each,** not
+  one outlined box. FFmpeg's `drawbox` visits every pixel inside a box to
+  draw its edge, which cost 5.3 ms of the card's 6.6 ms a frame. The thin
+  boxes give the same pixels, and the card then takes 1.6 ms a frame
+  (FFmpeg 9.1's `framemd5`, on Parker's machine, 2026-12-13), so its thread
+  catches up four times as fast where it falls behind.
 - **Over SRT from Windows to Podman in WSL, the receiver's probe got every
   frame it asked for,** 1,618 of them, 180 frames behind the grid, each the
   one asked for, and 27.5 s of audio, each block within 6 us of the end of

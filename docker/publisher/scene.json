@@ -5,17 +5,12 @@
   "scene_order": [{ "name": "Publisher" }],
   "sources": [
     {
-      "id": "ffmpeg_source",
-      "versioned_id": "ffmpeg_source",
+      "id": "chronotv_test_card",
+      "versioned_id": "chronotv_test_card",
       "name": "Card",
       "settings": {
-        "is_local_file": false,
-        "input": "",
-        "input_format": "lavfi",
-        "buffering_mb": 0,
-        "hw_decode": false,
-        "restart_on_activate": false,
-        "close_when_inactive": false
+        "graph": "",
+        "cycle": 180
       },
       "volume": 1.0,
       "muted": false,

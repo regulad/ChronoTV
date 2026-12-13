@@ -235,8 +235,8 @@ visual calibration, for checking by eye, and not for machine calibration,
 for measuring with instruments. From the top:
 
 - **The ChronoTV Clock:** when OBS rendered the frame, in UTC.
-- **A white flash, with a beep in the same frame,** every 3.003 s (180
-  frames), and readouts of the frame's number and time: whether sound and
+- **A white flash, with a beep in the same frame,** every 180 frames
+  (3.003 s), and readouts of the frame's number and time: whether sound and
   picture stay together.
 - **A runner,** a row of ticks with a marker.
 - **SMPTE RP 219 HD color bars,** but for their bottom row, squeezed below
@@ -245,9 +245,18 @@ for measuring with instruments. From the top:
 - **Guides for action safe (yellow, 93%) and title safe (cyan, 90%),** as OBS's
   own preview draws them.
 
+Every publisher shows the same frame of the card at the same instant,
+whenever each was started: each frame OBS renders shows the card's frame for
+that frame's place on the frame grid, so several publishers flash together,
+and their runners agree. A source that only the image has, the ChronoTV Test
+Card, does this.
+
 Its picture and sound are FFmpeg's generators' (`avsynctest` and
-`smptehdbars`), which FFmpeg runs live inside OBS, so the card never loops.
-They're dedicated to the public domain
+`smptehdbars`), which the source runs live inside OBS, so the card never
+loops. They're made at 60 frames a second and played at 59.94, one frame in
+each of OBS's, so that the card repeats itself every 180 frames: its
+readouts say `FPS: 60/1`, its seconds run 0.1% slow, and its beep is
+799.2 Hz, not 800 Hz. They're dedicated to the public domain
 ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 ## Samples

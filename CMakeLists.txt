@@ -24,6 +24,8 @@ option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 # For the plugin's labels in OBS's status bar and its settings dialog (src/).
 option(ENABLE_QT "Use Qt functionality" ON)
 option(CHRONOTV_DIAGNOSTICS "Build the Sentry DSNs in, for a trial: a tag's build on GitHub has them anyway" OFF)
+# For the test publisher's image (docker/Dockerfile), which alone builds it.
+option(CHRONOTV_TEST_CARD "Build the test publisher's test card, chronotv-test-card.so, on Linux" OFF)
 
 include(compilerconfig)
 
@@ -48,6 +50,10 @@ endif()
 
 include(defaults)
 include(helpers)
+
+if(CHRONOTV_TEST_CARD AND NOT OS_LINUX)
+  message(FATAL_ERROR "CHRONOTV_TEST_CARD is for the test publisher's image, which is Linux's")
+endif()
 
 add_library(${CMAKE_PROJECT_NAME} MODULE)
 
@@ -167,9 +173,10 @@ message(
 
 # The Rust (Cargo.toml, crates/), which Corrosion (third_party/corrosion, MIT)
 # has cargo build, as a target of this build: the plugin, a static library
-# that's linked into chronotv.dll or chronotv.so below, and, on Windows, the
-# installer's custom actions, a DLL. Cargo builds them in one folder of its
-# own, under this build's.
+# that's linked into chronotv.dll or chronotv.so below, on Windows the
+# installer's custom actions, a DLL, and with CHRONOTV_TEST_CARD the test
+# card, a static library too. Cargo builds them in one folder of its own,
+# under this build's.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/corrosion/CMakeLists.txt")
   message(FATAL_ERROR "third_party/corrosion is missing: run git submodule update --init")
 endif()
@@ -177,6 +184,9 @@ add_subdirectory(third_party/corrosion EXCLUDE_FROM_ALL)
 set(_chronotv_crates chronotv-plugin)
 if(OS_WINDOWS)
   list(APPEND _chronotv_crates chronotv-msi-ca)
+endif()
+if(CHRONOTV_TEST_CARD)
+  list(APPEND _chronotv_crates chronotv-test-card)
 endif()
 corrosion_import_crate(MANIFEST_PATH Cargo.toml LOCKED CRATES ${_chronotv_crates})
 
@@ -323,6 +333,50 @@ else()
 endif()
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+# chronotv-test-card.so, the test publisher's test card, a module of its own
+# so that the plugin that's released never carries it: OBS's module macros
+# (src/test-card.c) and its Rust (crates/chronotv-test-card), which runs an
+# FFmpeg filtergraph, so libavfilter too. Its log lines and its texts are its
+# own, so it has a plugin-support of its own, under its own name, which goes
+# after the Rust on the link line, as the plugin's does (above). Installed as
+# set_target_properties_plugin() installs a module (cmake/linux/helpers.cmake).
+if(CHRONOTV_TEST_CARD)
+  pkg_check_modules(_chronotv_avfilter REQUIRED IMPORTED_TARGET libavfilter)
+  corrosion_set_env_vars(
+    chronotv_test_card
+    "CHRONOTV_OBS_INCLUDE=${_chronotv_obs_include}"
+    "FFMPEG_DIR=${_chronotv_ffmpeg_dir}"
+  )
+  if(_chronotv_x86_64)
+    corrosion_add_target_rustflags(chronotv_test_card -Ctarget-cpu=x86-64-v3)
+  endif()
+  block(SCOPE_FOR VARIABLES)
+    set(CMAKE_PROJECT_NAME chronotv-test-card)
+    configure_file(src/plugin-support.c.in chronotv-test-card-support.c @ONLY)
+  endblock()
+  add_library(chronotv-test-card-support STATIC "${CMAKE_CURRENT_BINARY_DIR}/chronotv-test-card-support.c")
+  target_include_directories(chronotv-test-card-support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  set_property(TARGET chronotv-test-card-support PROPERTY POSITION_INDEPENDENT_CODE ON)
+
+  add_library(chronotv-test-card MODULE src/test-card.c)
+  target_link_libraries(
+    chronotv-test-card
+    PRIVATE
+      OBS::libobs
+      chronotv_test_card
+      chronotv-test-card-support
+      PkgConfig::_chronotv_ffmpeg
+      PkgConfig::_chronotv_avfilter
+  )
+  corrosion_link_libraries(chronotv_test_card chronotv-test-card-support)
+  set_target_properties(chronotv-test-card PROPERTIES PREFIX "")
+  install(TARGETS chronotv-test-card LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/obs-plugins)
+  install(
+    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/crates/chronotv-test-card/data/"
+    DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/obs/obs-plugins/chronotv-test-card
+  )
+endif()
 
 if(OS_WINDOWS)
   # The installer's custom actions, which Windows Installer loads from the

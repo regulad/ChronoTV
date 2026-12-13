@@ -604,22 +604,6 @@ const fn audio_format(samples: Samples) -> sys::audio_format {
     }
 }
 
-/// OBS's speakers for a block's channels, as the Media Source has them
-/// (`convert_speaker_layout` in `media.c`, OBS 33.0.0): unknown for a count
-/// it doesn't name.
-const fn speakers(channels: u16) -> sys::speaker_layout {
-    match channels {
-        1 => sys::SPEAKERS_MONO,
-        2 => sys::SPEAKERS_STEREO,
-        3 => sys::SPEAKERS_2POINT1,
-        4 => sys::SPEAKERS_4POINT0,
-        5 => sys::SPEAKERS_4POINT1,
-        6 => sys::SPEAKERS_5POINT1,
-        8 => sys::SPEAKERS_7POINT1,
-        _ => sys::SPEAKERS_UNKNOWN,
-    }
-}
-
 /// The instant of OBS's clock a block is heard at: as far from `cts`, the
 /// time of the frame about to be rendered, as the block's time is from
 /// `now_ptp_ns`, the time that frame was asked for by.
@@ -633,7 +617,7 @@ fn audio_timestamp(sound: &Sound, cts: u64, now_ptp_ns: i64) -> u64 {
 fn output_audio(source: *mut sys::obs_source_t, sound: &Sound, timestamp: u64) {
     let mut audio = sys::obs_source_audio {
         frames: sound.frames(),
-        speakers: speakers(sound.channels()),
+        speakers: obs::speakers(sound.channels()),
         format: audio_format(sound.samples()),
         samples_per_sec: sound.rate(),
         timestamp,

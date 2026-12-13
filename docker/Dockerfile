@@ -202,7 +202,9 @@ FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b
 # ChronoTV, built against the OBS of the `obs` stage as CMake builds it on
 # Windows: Corrosion has cargo build the crates (AGENTS.md, "Building"). It's
 # installed under /staging with the prefix /usr, as OBS is: the plugin in
-# OBS's plugin folder, and its data beside OBS's modules'.
+# OBS's plugin folder, and its data beside OBS's modules', and so is the test
+# publisher's test card (CHRONOTV_TEST_CARD), which only the `publisher`
+# stage takes.
 FROM obs-deps AS plugin
 
 ARG TARGETARCH
@@ -234,6 +236,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
       -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DCMAKE_INSTALL_PREFIX=/usr \
       -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+      -DCHRONOTV_TEST_CARD=ON \
  && cmake --build /tmp/chronotv-build \
  && ctest --test-dir /tmp/chronotv-build --output-on-failure \
  && DESTDIR=/staging cmake --install /tmp/chronotv-build \
@@ -296,19 +299,19 @@ RUN useradd --create-home --shell /usr/sbin/nologin obs \
  && install -d -m 755 /usr/local/share/chronotv-publisher
 
 # OBS's settings, as OBS 33.0.0 lays them out (frontend/OBSApp.cpp): its
-# user settings, a profile, and a scene collection, whose Media Source plays
-# the card (docker/publisher/card.lavfi), one filtergraph on one line, through
-# FFmpeg's lavfi input, so that FFmpeg generates it live and it never loops.
-# avsynctest's picture is drawn onto a black `color` canvas: OBS shows a
-# network input's video only from a frame flagged as a keyframe
-# (mp_media_next_video in shared/media-playback/media-playback/media.c),
-# which FFmpeg's `color` source flags every frame as and avsynctest none, and
-# an overlay's frames are its main input's. Without it, OBS showed none.
+# user settings, a profile, and a scene collection, whose ChronoTV Test Card
+# (crates/chronotv-test-card) plays the card (docker/publisher/card.lavfi),
+# one filtergraph on one line, which libavfilter runs live inside OBS, so
+# that it never loops. The card repeats itself every 180 frames, and the test
+# card shows each of OBS's frames the card's frame of the same place in that
+# cycle on the frame grid, so that every publisher shows the same frame at
+# the same instant. The graph makes the card at 60 frames a second, not OBS's
+# 59.94: AGENTS.md's "The test publisher" says why, and what that costs.
 COPY --chown=obs:obs --chmod=644 docker/publisher/user.ini /home/obs/.config/obs-studio/user.ini
 COPY --chown=obs:obs --chmod=644 docker/publisher/basic.ini docker/publisher/service.json /home/obs/.config/obs-studio/basic/profiles/ChronoTV_Publisher/
 COPY docker/publisher/scene.json docker/publisher/card.lavfi /tmp/publisher/
 RUN jq --rawfile card /tmp/publisher/card.lavfi \
-      '(.sources[] | select(.name == "Card") | .settings.input) = ($card | gsub("\n"; ""))' \
+      '(.sources[] | select(.name == "Card") | .settings.graph) = ($card | gsub("\n"; ""))' \
       /tmp/publisher/scene.json > /home/obs/.config/obs-studio/basic/scenes/ChronoTV_Publisher.json \
  && chown -R obs:obs /home/obs/.config \
  && rm -rf /tmp/publisher

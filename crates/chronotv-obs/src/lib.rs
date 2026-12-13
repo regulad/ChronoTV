@@ -152,3 +152,19 @@ pub fn video() -> Option<Video> {
 pub fn frame_rate() -> Option<FrameRate> {
     video().map(|video| video.rate)
 }
+
+/// OBS's speakers for a block of audio's channels, as the Media Source has
+/// them (`convert_speaker_layout` in `media.c`, OBS 33.0.0): unknown for a
+/// count it doesn't name.
+pub const fn speakers(channels: u16) -> sys::speaker_layout {
+    match channels {
+        1 => sys::SPEAKERS_MONO,
+        2 => sys::SPEAKERS_STEREO,
+        3 => sys::SPEAKERS_2POINT1,
+        4 => sys::SPEAKERS_4POINT0,
+        5 => sys::SPEAKERS_4POINT1,
+        6 => sys::SPEAKERS_5POINT1,
+        8 => sys::SPEAKERS_7POINT1,
+        _ => sys::SPEAKERS_UNKNOWN,
+    }
+}
