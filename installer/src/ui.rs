@@ -208,14 +208,15 @@ fn maintenance(ui: &mut Ui) {
     let [(x, y), (rx, ry)] = ui.maintenance_page_with_room(
         "Puts ChronoTV's files back as installed.",
         "Removes ChronoTV. Windows Time keeps its settings unless they're reset.",
-        42,
+        56,
     );
 
     ui.check_box(d, "Keep", (x, y, 240, 14), FIX_CLOCK, KEEP, None);
     ui.tab_after(d, "Repair", "Keep");
     ui.disabled_if(d, "Keep", &grayed());
-    // One line under it: Group Policy's, the clock's, or the warning.
-    let note = (x, y + 14, 240, 26);
+    // One note under it: Group Policy's, the clock's, or the warning. The
+    // clock's takes three lines at this width.
+    let note = (x, y + 14, 240, 40);
     let policy = "Your organization manages this computer's time settings, so setup can't change them.";
     ui.shown_if(d, "Policy", note, policy, CLOCK_POLICY);
     let sufficient = ui.italic(SUFFICIENT);
