@@ -22,13 +22,16 @@
 //!   install or repair: Microsoft's high-accuracy profile for Windows Time,
 //!   and Windows Time kept running. It changes nothing on a computer that
 //!   passes the check already, or whose time settings Group Policy manages.
+//!   Where Windows Time isn't registered as a service, it registers it first
+//!   (`w32tm /register`), which also gives it Windows' default settings.
 //! - [`ApplyServer`], when "Use Cloudflare's time server" is ticked, at
 //!   install or upgrade: Cloudflare's server where the offer holds, which it
 //!   checks again, so that an upgrade from a version that left Windows' own
 //!   server gets it too, though its clock passes and ApplyClock changes
 //!   nothing.
 //! - [`ResetClock`], when "Reset time settings (not recommended)" is ticked
-//!   as ChronoTV is removed: Windows' own reset of Windows Time.
+//!   as ChronoTV is removed: Windows' own reset of Windows Time, or only its
+//!   registration where it isn't registered.
 //!
 //! ApplyClock, ApplyServer and ResetClock run deferred, as SYSTEM, and check
 //! for themselves: they read no properties. None fails the install: what one

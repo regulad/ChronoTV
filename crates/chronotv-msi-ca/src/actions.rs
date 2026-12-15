@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use chronotv_diagnostics::{self as diagnostics, Data, Options, Status, Transaction};
 use chronotv_timesync::{SERVER, State, problems, read, server_offered, server_replaceable};
-use windows_sys::Win32::Foundation::WIN32_ERROR;
+use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, WIN32_ERROR};
 use windows_sys::Win32::System::Services::{
     SERVICE_CHANGE_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS_CURRENT_STATE,
     SERVICE_STOP, SERVICE_STOPPED,
@@ -253,6 +253,15 @@ fn windows_time(manager: &Result<Manager, WIN32_ERROR>, access: u32) -> Result<S
     }
 }
 
+/// Whether Windows Time's service is missing, as `w32tm /unregister` leaves
+/// it: that "unregisters W32Time and removes all its configuration
+/// information from the registry," and `w32tm /register` "registers W32Time to
+/// run as a service and adds its default configuration information to the
+/// registry" (Microsoft Learn, "Windows Time service tools and settings").
+fn unregistered() -> bool {
+    matches!(windows_time(&Manager::connect(), SERVICE_QUERY_STATUS), Err(ERROR_SERVICE_DOES_NOT_EXIST))
+}
+
 /// Waits for the service to reach `state`, or for [`WAIT_MS`].
 fn reaches(service: &Service, state: SERVICE_STATUS_CURRENT_STATE) -> bool {
     for _ in (0..=WAIT_MS).step_by(POLL_MS as usize) {
@@ -358,6 +367,20 @@ pub(crate) fn apply_clock(install: &Install) {
         return action.end(Status::Ok);
     }
 
+    // Windows Time that w32tm unregistered has neither a service nor settings
+    // to change, so it's registered first, with Windows' defaults, which the
+    // rest then changes, as Parker asked. ChronoTV 33.2026.12.13_1's
+    // ApplyClock couldn't open the service on a computer whose Windows Time
+    // was unregistered (error 1060), so it never ran.
+    let registered = unregistered();
+    let state = if registered {
+        action.say("ApplyClock: Windows Time isn't registered, so w32tm registers it");
+        action.w32tm("/register");
+        action.read_clock("ApplyClock, registered").0
+    } else {
+        state
+    };
+
     // Cloudflare's server in place of Windows' own, or of another public
     // service, as Parker decided (2026-12-08): nearer, so its round trip, by
     // half of which an offset can be off, is shorter. An organization's
@@ -374,7 +397,7 @@ pub(crate) fn apply_clock(install: &Install) {
 
     let (state, complete) = action.read_clock("ApplyClock, after");
     diagnostics::clock(&state, complete);
-    action.set("changed", "applied");
+    action.set("changed", if registered { "registered and applied" } else { "applied" });
     // Windows Time may not have synced yet: not a failure.
     action.set("clock.problems_after", i64::from(problems(&state).bits()));
     action.end(Status::Ok);
@@ -413,13 +436,22 @@ pub(crate) fn reset_clock(install: &Install) {
 
     action.set("clock.problems_before", i64::from(problems(&state).bits()));
 
-    // Microsoft's reset: stop it, unregister and register it, start it.
+    // Microsoft's reset: stop it, unregister and register it, start it. One
+    // that w32tm unregistered already is only registered.
     let manager = Manager::connect();
     match windows_time(&manager, SERVICE_STOP | SERVICE_QUERY_STATUS) {
-        Ok(service) => action.stop(&service),
-        Err(error) => action.fail(Failure::Opening(error)),
+        Ok(service) => {
+            action.stop(&service);
+            action.w32tm("/unregister");
+        }
+        Err(ERROR_SERVICE_DOES_NOT_EXIST) => {
+            action.say("ResetClock: Windows Time isn't registered, so w32tm registers it")
+        }
+        Err(error) => {
+            action.fail(Failure::Opening(error));
+            action.w32tm("/unregister");
+        }
     }
-    action.w32tm("/unregister");
     action.w32tm("/register");
     // Registering makes a new service, so it's opened again.
     match windows_time(&manager, SERVICE_START | SERVICE_QUERY_STATUS) {

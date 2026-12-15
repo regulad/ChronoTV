@@ -302,6 +302,16 @@ a breaking change (see [Versioning](#versioning)).
   still failed the check 270 s later. Restarted, it passed within 90 s
   (Windows Sandbox, 2026-12-04). `w32tm /resync` is refused from Windows
   Installer's custom-action server: `Access is denied` (0x80070005).
+  - **Where Windows Time isn't registered as a service, `ApplyClock`
+    registers it first,** `w32tm /register`, as Parker asked: a computer
+    whose Windows Time was unregistered (`w32tm /unregister`, which removes
+    its settings from the registry too) failed to open the service, error
+    1060 (`ERROR_SERVICE_DOES_NOT_EXIST`), and its clock stayed
+    undisciplined (`CHRONOTV-INSTALLER-2`, ChronoTV 33.2026.12.13_1).
+    Registering gives it Windows' default settings, which `ApplyClock` then
+    reads again and judges as it would any. Its transaction's `changed` says
+    `registered and applied`. `ResetClock` registers it too, without
+    unregistering a service that isn't there.
   - In Windows Sandbox, Windows Time also takes the host's time through
     Hyper-V (`VM IC Time Synchronization Provider`), which steered the
     clock 20 s after a restart, even with NTP blocked (2026-12-06). With
