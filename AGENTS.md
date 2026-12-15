@@ -202,6 +202,11 @@ a breaking change (see [Versioning](#versioning)).
   source, the status bar's time and the receiver source. So an OBS slid back
   stamps its outputs with the slid time, and renders on the grid as the slid
   time counts it.
+- **It delays only what the receiver sources take in.** OBS's other inputs,
+  a camera, a capture card or a microphone among them, show what they
+  capture as it happens, so mixed with streams under a slide, they're out of
+  step with them by as much as the slide. The README warns of it, as Parker
+  asked.
 - A change takes effect at the next frame. The stamp after it has its
   discontinuity bit set, and its reverse bit where the clock slid back (see
   [The bitstream contract](#the-bitstream-contract)), and the disciplined

@@ -110,7 +110,7 @@ of them.
 ChronoTV Receiver takes in a stream that includes MISB ST 0604 timestamps, and
 shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
-with the others, and with this OBS's own sources.
+with the others, and with this OBS's own frames.
 
 It plays the stream's audio with its frames, which OBS's mixer shows as it
 does a Media Source's. It decodes as OBS's Media Source does, on the GPU where
@@ -150,6 +150,13 @@ On the OBS that receives:
    stream back by as much as the stream needs, so that it keeps playing,
    though out of step with the others.
 3. Start the streams.
+
+**The clock slide delays only the streams that ChronoTV Receivers take in.**
+This OBS's local inputs, such as a camera, a capture card or a microphone,
+still show what they capture as it happens, while each stream shows what was
+rendered as long ago as the slide. So where you mix remote inputs under a
+clock slide with local ones, the local ones can be out of step with them, by
+as much as the slide.
 
 The source also warns where a stream is in a codec other than H.264 or HEVC;
 where it has no MISB ST 0604 timestamps, as from an OBS without ChronoTV;
