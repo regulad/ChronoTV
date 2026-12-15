@@ -6,10 +6,12 @@
 //! the stream's video.
 //!
 //! The sender's audio and video share one clock, their timestamps, and each
-//! stamped video frame says when its timestamp is shown: at its stamp, by the
-//! grid, or, bypassed, where its turn moved it (`Shelf::shown_ptp_ns`). So
-//! each block of audio is timed by the latest such frame: as far from it as
-//! its timestamp is from the frame's ([`Sounds::clock`]). The audio carries
+//! video frame says when its timestamp is shown: a stamped frame's at its
+//! stamp, by the grid, or, bypassed, where its turn moved it, and any other
+//! frame's as far from the latest stamped frame's as its timestamp is from
+//! that one's, or from when it arrived (`Shelf::shown_ptp_ns`). So each
+//! block of audio is timed by the latest frame: as far from it as its
+//! timestamp is from the frame's ([`Sounds::clock`]). The audio carries
 //! nothing of ChronoTV's own.
 //!
 //! Audio waits as packets, as video does, and each packet is decoded half a
@@ -135,20 +137,20 @@ pub fn ns(timestamp: i64, base: Rational) -> i64 {
     i64::try_from(ns).unwrap_or(if ns < 0 { i64::MIN } else { i64::MAX })
 }
 
-/// When a timestamp of a stream's is heard, by the latest stamped video frame
+/// When a timestamp of a stream's is heard, by the latest video frame
 /// ([`Sounds::at`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timing {
     /// In nanoseconds of the PTP time that frames are asked for by.
     At(i64),
-    /// No stamped frame of its connection has been decoded yet.
+    /// No frame of its connection has been placed yet.
     Unknown,
     /// It's of a connection that a newer one has replaced.
     Stale,
 }
 
-/// The latest stamped video frame: its connection, its timestamp, and when
-/// it's shown, both in nanoseconds.
+/// The latest video frame: its connection, its timestamp, and when it's
+/// shown, both in nanoseconds.
 #[derive(Clone, Copy, Debug)]
 struct Clock {
     connection: u64,
@@ -169,15 +171,15 @@ pub struct Sounds {
 }
 
 impl Sounds {
-    /// A stamped video frame of `connection`, whose timestamp is `pts_ns`, is
-    /// shown at `ptp_ns`: the stream's audio is timed by it from here on.
+    /// A video frame of `connection`, whose timestamp is `pts_ns`, is shown
+    /// at `ptp_ns`: the stream's audio is timed by it from here on.
     pub const fn clock(&mut self, connection: u64, pts_ns: i64, ptp_ns: i64) {
         self.clock = Some(Clock { connection, pts_ns, ptp_ns });
     }
 
     /// The video's turns moved by `by_ns` (`Shelf::hold_back`), and the
     /// audio moves with them: what's timed of it, and what's timed from here
-    /// on, until the next stamped frame times it.
+    /// on, until the next frame times it.
     pub fn shift(&mut self, by_ns: i64) {
         if let Some(clock) = &mut self.clock {
             clock.ptp_ns = clock.ptp_ns.saturating_add(by_ns);
@@ -188,7 +190,7 @@ impl Sounds {
     }
 
     /// When a timestamp of `connection`'s is heard: as far from the latest
-    /// stamped video frame as it is from that frame's timestamp.
+    /// video frame as it is from that frame's timestamp.
     pub fn at(&self, connection: u64, pts_ns: i64) -> Timing {
         match self.clock {
             Some(clock) if clock.connection == connection => {
@@ -321,11 +323,10 @@ mod tests {
         assert_eq!(ns(1, Rational::new(1, 0)), 0);
     }
 
-    /// A block is heard as far from the latest stamped frame as its
-    /// timestamp is from the frame's, and only by a frame of its own
-    /// connection.
+    /// A block is heard as far from the latest frame as its timestamp is
+    /// from the frame's, and only by a frame of its own connection.
     #[test]
-    fn audio_is_timed_by_the_latest_stamped_frame_of_its_connection() {
+    fn audio_is_timed_by_the_latest_frame_of_its_connection() {
         let mut sounds = Sounds::default();
         assert_eq!(sounds.at(1, 0), Timing::Unknown);
         sounds.clock(1, 5_000_000_000, 90_000_000_000);

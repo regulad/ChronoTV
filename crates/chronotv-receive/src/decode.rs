@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Decoding: a packet in, and out of it the frames that are still to be
-//! shown, each with its stamp, as OBS's asynchronous video takes them.
+//! shown, each with its stamp, if it has one, as OBS's asynchronous video
+//! takes them.
 //!
 //! It decodes as OBS's own media pipeline does, the Media Source's
 //! (`decode.c` and `media.c` in `shared/media-playback/media-playback/`, OBS
@@ -249,22 +250,23 @@ impl Color {
 }
 
 /// A decoded frame of a stream, in a layout OBS takes, with the stamp it came
-/// with and the frame of the grid it belongs to.
+/// with, if any, and the frame of the grid it belongs to.
 pub struct Picture {
     index: i64,
-    stamp: Stamp,
+    stamp: Option<Stamp>,
     frame: frame::Video,
     layout: Layout,
     color: Color,
 }
 
 impl Picture {
-    /// The frame of the grid it belongs to.
+    /// The frame of the grid it belongs to, or, without a stamp, the one its
+    /// timestamp gave it (`Shelf::place`).
     pub const fn index(&self) -> i64 {
         self.index
     }
 
-    pub const fn stamp(&self) -> Stamp {
+    pub const fn stamp(&self) -> Option<Stamp> {
         self.stamp
     }
 
@@ -519,7 +521,7 @@ impl Decoder {
             let stamp = stamp(&decoded);
             let timestamp = decoded.timestamp().or(decoded.pts());
             let size = (decoded.width(), decoded.height());
-            if let (Some(index), Some(stamp)) = (place(stamp.as_ref(), timestamp, size), stamp) {
+            if let Some(index) = place(stamp.as_ref(), timestamp, size) {
                 put(self.picture(index, stamp, &mut decoded)?);
             }
         }
@@ -529,7 +531,12 @@ impl Decoder {
     /// A decoded frame, which this takes, as a picture: copied from the GPU
     /// where it's there (`mp_decode_frame` in `decode.c`), and converted to
     /// the nearest format OBS takes where OBS doesn't take its own.
-    fn picture(&mut self, index: i64, stamp: Stamp, decoded: &mut frame::Video) -> Result<Picture, ffmpeg::Error> {
+    fn picture(
+        &mut self,
+        index: i64,
+        stamp: Option<Stamp>,
+        decoded: &mut frame::Video,
+    ) -> Result<Picture, ffmpeg::Error> {
         let mut frame = frame::Video::empty();
         let on_device = self.device.is_some_and(|device| AVPixelFormat::from(decoded.format()) == device.format);
         // FFmpeg gives out a frame it decoded in software as any other, in

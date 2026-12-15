@@ -28,10 +28,19 @@
 //! # Audio
 //!
 //! The stream's audio is decoded on a third thread, each packet half a second
-//! before its time, and timed by the stamped video frames: each block is
-//! heard as far from the latest one as its timestamp is from that frame's
-//! (`audio.rs`). A compositor takes the blocks due as it asks for each frame
+//! before its time, and timed by the video frames: each block is heard as far
+//! from the latest one as its timestamp is from that frame's (`audio.rs`). A
+//! compositor takes the blocks due as it asks for each frame
 //! ([`Receiver::sounds`]).
+//!
+//! # Without stamps
+//!
+//! A frame without a stamp, as every frame of a stream from an OBS without
+//! ChronoTV, or in a codec ChronoTV doesn't stamp, has no place on the grid.
+//! It's shown all the same, as a failsafe, by its timestamp, as the audio is
+//! timed, so that a stream without stamps plays as OBS's Media Source plays
+//! one: from when its first frame arrived, paced by its timestamps, and out
+//! of step with the compositor's frames (`Shelf::origin_ns`).
 
 mod audio;
 mod decode;
@@ -162,9 +171,9 @@ impl Shared {
 
     /// Puts an item in the queue of the decoder of the video, or of the
     /// `audio`, which `opened` is. Past [`QUEUE_MAX`], which only a stream
-    /// nobody asks frames of reaches, or one with no stamped frame to time its
-    /// audio by, everything waiting goes, and the stream is opened for the
-    /// decoder again, to start from its next keyframe.
+    /// nobody asks frames of reaches, or one with no frame to time its audio
+    /// by, everything waiting goes, and the stream is opened for the decoder
+    /// again, to start from its next keyframe.
     fn queue(&self, audio: bool, item: Item, opened: &Opened) {
         let mut guard = self.state();
         let state = &mut *guard;
@@ -521,7 +530,8 @@ fn session(
 }
 
 /// The decoder's thread: decodes what the reader queued, as far ahead as the
-/// shelf wants, and shelves each stamped frame by its place on the grid.
+/// shelf wants, and shelves each stamped frame by its place on the grid, and
+/// any other by its timestamp.
 fn decode(shared: &Shared) {
     // The decoder, and the stream it decodes.
     let mut decoder: Option<(Decoder, Opened)> = None;
@@ -572,7 +582,7 @@ fn decode(shared: &Shared) {
 /// The audio's thread: decodes what the reader queued of the audio, each
 /// packet [`DECODE_AHEAD_NS`] before its time, and keeps each block, timed,
 /// until it's taken ([`Receiver::sounds`]). A packet's time comes of the
-/// stamped video frames, so a packet waits for one; a packet of a connection
+/// video frames, so a packet waits for one; a packet of a connection
 /// that a newer one has replaced goes.
 fn listen(shared: &Shared) {
     let mut decoder: Option<audio::Decoder> = None;
@@ -644,7 +654,8 @@ fn refused_hardware(shared: &Shared, decoder: &Decoder) {
 }
 
 /// Decodes one packet of `opened`, and shelves the frames that come of it.
-/// Each stamped frame times the stream's audio from here on, late or not.
+/// Each frame times the stream's audio from here on, late or not, by where
+/// its timestamp is shown (`Shelf::shown_ptp_ns`).
 fn frames(
     shared: &Shared,
     decoder: &mut Decoder,
@@ -657,11 +668,11 @@ fn frames(
         // Only a frame that's still to be shown is converted: one whose turn
         // has passed is counted, and left.
         |stamp, timestamp, size| {
+            let pts_ns = timestamp.map(|timestamp| audio::ns(timestamp, opened.time_base));
             let mut state = shared.state();
-            let index = state.shelf.place(stamp, size, arrived);
-            let shown = stamp.and_then(|stamp| state.shelf.shown_ptp_ns(stamp));
-            if let (Some(shown), Some(timestamp)) = (shown, timestamp) {
-                state.sounds.clock(opened.connection, audio::ns(timestamp, opened.time_base), shown);
+            let index = state.shelf.place(stamp, pts_ns, size, arrived);
+            if let Some((pts_ns, shown)) = pts_ns.and_then(|pts_ns| Some((pts_ns, state.shelf.shown_ptp_ns(pts_ns)?))) {
+                state.sounds.clock(opened.connection, pts_ns, shown);
                 drop(state);
                 // The audio's thread may have a packet to decode now.
                 shared.wake.notify_all();

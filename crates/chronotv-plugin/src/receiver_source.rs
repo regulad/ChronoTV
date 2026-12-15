@@ -27,7 +27,7 @@
 //! three threads of its own, which run outside the diagnostics' crash filter.
 //!
 //! The stream's audio plays with its frames: each block is heard as far from
-//! the latest stamped frame as its timestamp is from that frame's
+//! the latest frame as its timestamp is from that frame's
 //! (`chronotv_receive`'s `audio.rs`), and the source hands libobs the blocks
 //! due with each frame it asks for, each timestamped with the instant of
 //! OBS's clock it falls at ([`audio_timestamp`]). libobs mixes an
@@ -52,13 +52,20 @@
 //! as Parker asked, once it's warned of: it plays, out of step, as close to
 //! its turns as it comes, rather than freezing ([`hold_back`]).
 //!
+//! A stream without stamps, or in a codec ChronoTV doesn't stamp, plays all
+//! the same, as a failsafe, as Parker asked: from when its first frame
+//! arrives, paced by its timestamps, as OBS's Media Source plays a stream,
+//! and out of step with OBS's own frames, where it would stay black
+//! (`chronotv_receive`'s "Without stamps").
+//!
 //! **Receiving bypass**, for evaluation only, as Parker asked, shows the stream
 //! from when its first frame arrives, paced by its stamps, as OBS's Media
 //! Source shows a stream, with the same reading and decoding as sync, so that
 //! the two can be compared with nothing else changed (`Shelf::bypassed` in
 //! `chronotv-receive`). It asks by this computer's own time, so the clock
 //! slide doesn't move it, and it warns only of a stream without stamps, which
-//! it paces by. It changes nothing that this OBS publishes. The diagnostics'
+//! it paces by the stream's timestamps instead. It changes nothing that this
+//! OBS publishes. The diagnostics'
 //! scope carries whether the receivers are bypassed ([`count_receiving`]).
 
 use std::ffi::{CStr, c_char, c_void};
@@ -332,8 +339,8 @@ fn warn(warning: Warning, recent: &Recent, slide_ns: i64, url: &str, source: *mu
         }
         Warning::Unstamped => {
             obs::warning(&format!(
-                "the receiver of {url} gets frames without MISB ST 0604 stamps, which have no place on the grid: {} of \
-                 its last {}",
+                "the receiver of {url} gets frames without MISB ST 0604 stamps, which have no place on the grid, so it \
+                 shows them by their timestamps, out of step: {} of its last {}",
                 recent.unstamped,
                 recent.unstamped + recent.stamped,
             ));
@@ -355,11 +362,10 @@ fn warn(warning: Warning, recent: &Recent, slide_ns: i64, url: &str, source: *mu
 /// Warns, once for the stream, where hardware decoding is on and the stream
 /// is decoded in software all the same: no GPU on this computer decodes its
 /// codec, or FFmpeg fell back to software for it, as for a profile the GPU
-/// lacks (`chronotv_receive::Decoder::refused_hardware`).
+/// lacks (`chronotv_receive::Decoder::refused_hardware`). A stream of a codec
+/// ChronoTV doesn't stamp is warned of too, since it's shown all the same.
 fn warn_software(warned: &mut bool, receiver: &Receiver, url: &str, source: *mut sys::obs_source_t) {
-    // A stream of a codec ChronoTV doesn't stamp shows no frames, however
-    // it's decoded (warn_codec()).
-    if *warned || receiver.unstamped_codec().is_some() {
+    if *warned {
         return;
     }
     let Some(codec) = receiver.software_instead() else { return };
@@ -377,7 +383,8 @@ fn warn_software(warned: &mut bool, receiver: &Receiver, url: &str, source: *mut
 /// Warns, once for the stream, as Parker asked (2026-12-10), where its codec
 /// is one that ChronoTV doesn't stamp, H.264 and HEVC's being the only ones
 /// it does (AGENTS.md, "Scope"): its frames carry no stamp, so none has a
-/// place on the grid, and the source shows none.
+/// place on the grid, and the source shows them by their timestamps instead,
+/// out of step.
 fn warn_codec(warned: &mut bool, receiver: &Receiver, url: &str, source: *mut sys::obs_source_t) {
     if *warned {
         return;
@@ -388,7 +395,8 @@ fn warn_codec(warned: &mut bool, receiver: &Receiver, url: &str, source: *mut sy
     let name = unsafe { obs::string(sys::obs_source_get_name(source)) }.unwrap_or_default();
 
     obs::warning(&format!(
-        "the receiver of {url} gets a stream in {codec}, which ChronoTV doesn't stamp: it shows none of its frames"
+        "the receiver of {url} gets a stream in {codec}, which ChronoTV doesn't stamp: it shows its frames by their \
+         timestamps, out of step"
     ));
     dialog::warn(c"ReceiverSource.CodecWarning", &[&name, codec]);
 }
@@ -407,6 +415,11 @@ fn report(showing: &Showing, counts: Counts, held_back: i64) -> String {
     let margin = counts.margin_ns.map_or_else(String::new, |(least, most)| {
         format!("; they came {:.1} to {:.1} ms before their turn", least as f64 / 1e6, most as f64 / 1e6)
     });
+    // Frames without a stamp take their turns by their timestamps.
+    let starts = match counts.unstamped {
+        0 => String::new(),
+        _ => format!(", whose turns by their timestamps started {} times", counts.unstamped_starts),
+    };
 
     // Bypassed, the frames were asked for by this computer's own time.
     let turns = if showing.settings.options.bypass {
@@ -421,9 +434,9 @@ fn report(showing: &Showing, counts: Counts, held_back: i64) -> String {
 
     format!(
         "the receiver of {} asked for {asked} frames, {turns}: it showed {shown}{behind}, and held the frame before for \
-         {held} since its first; the stream opened {} times, and had {} packets, {} frames with a stamp and {} without, \
-         {} of them too late for the slide, {} of those shown held back{margin}; its audio had {} packets, and {} \
-         blocks, of which {} were let go",
+         {held} since its first; the stream opened {} times, and had {} packets, {} frames with a stamp and {} \
+         without{starts}, {} of them too late for the slide, {} of those shown held back{margin}; its audio had {} \
+         packets, and {} blocks, of which {} were let go",
         showing.settings.url,
         counts.connections,
         counts.packets,
@@ -723,7 +736,7 @@ fn take(source: &Source) -> Taken {
     showing.tally.asked += 1;
     match &picture {
         Some(picture) => {
-            let stamped = grid::ptp_ns_from_misp(picture.stamp().misp_us);
+            let stamped = picture.stamp().and_then(|stamp| grid::ptp_ns_from_misp(stamp.misp_us));
 
             showing.tally.show(stamped.map(|stamped| ptp_ns.saturating_sub(stamped)));
         }

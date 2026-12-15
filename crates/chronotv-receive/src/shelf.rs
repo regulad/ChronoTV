@@ -5,7 +5,8 @@
 //! under the compositor's frame it comes to from when the first arrived
 //! ([`Turns`]). A stream too late for the compositor's clock slide is held
 //! back past its turns by the grid, so that it plays all the same
-//! ([`Shelf::hold_back`]).
+//! ([`Shelf::hold_back`]). A frame without a stamp is shown all the same, by
+//! its timestamp, as the audio is timed ([`Shelf::origin_ns`]).
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -17,6 +18,13 @@ use chronotv_core::grid;
 use crate::AHEAD;
 use crate::judge::{self, Recent};
 
+/// How long after it arrived a frame without a stamp may take its turn, at
+/// most: past it, the frames' turns start again from that frame
+/// ([`Shelf::origin_ns`]). It's libobs's `MAX_TS_VAR`, 2 s, past which
+/// libobs starts an asynchronous source's timing over
+/// (`libobs/obs-source.c`).
+const RESTART_NS: i64 = 2_000_000_000;
+
 /// What has come of a stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -27,14 +35,19 @@ pub struct Counts {
     /// Audio packets read.
     pub audio_packets: u64,
     /// Packets let go because they piled up: video while nobody asked for
-    /// frames, and audio while no stamped frame said when it's heard.
+    /// frames, and audio while no frame said when it's heard.
     pub overflowed: u64,
     /// Packets the decoder refused.
     pub refused: u64,
     /// Frames decoded with a stamp.
     pub stamped: u64,
-    /// Frames decoded without one, which have no place on the grid.
+    /// Frames decoded without one, which have no place on the grid, and take
+    /// their turns by their timestamps instead ([`Shelf::origin_ns`]).
     pub unstamped: u64,
+    /// Times the turns of frames without a stamp started from a frame's
+    /// arrival: at the first, where no stamped frame had come, and at each
+    /// that came after its turn or too long before it.
+    pub unstamped_starts: u64,
     /// Stamped frames decoded after their frame of the grid was asked for:
     /// they came too late for the latency asked of them.
     pub late: u64,
@@ -86,6 +99,16 @@ pub struct Shelf<T> {
     asked: Option<(i64, Instant)>,
     /// The newest frame decoded since the stream opened.
     newest: Option<i64>,
+    /// When a timestamp of 0 is shown, in nanoseconds of the PTP time that
+    /// frames are asked for by, so that a timestamp is shown at this plus
+    /// itself: where the latest stamped frame's timestamp was shown, or,
+    /// without one, from when a frame without a stamp arrived. A frame
+    /// without a stamp takes its turn by it, as the audio does
+    /// (`audio::Sounds`), so a stream without stamps plays as OBS's Media
+    /// Source plays one, from when its first frame arrived, paced by its
+    /// timestamps (AGENTS.md, "Receiving"). `None` until a frame is placed,
+    /// and again once the stream opens again.
+    origin_ns: Option<i64>,
     pub counts: Counts,
     /// What came since the stream was last judged.
     pub recent: Recent,
@@ -100,10 +123,22 @@ impl<T> Default for Shelf<T> {
             rate: None,
             asked: None,
             newest: None,
+            origin_ns: None,
             counts: Counts::default(),
             recent: Recent::default(),
         }
     }
+}
+
+/// A frame's period at `rate`, in nanoseconds.
+fn period_ns(rate: FrameRate) -> i128 {
+    i128::from(rate.den()) * 1_000_000_000 / i128::from(rate.num())
+}
+
+/// How long from the frame last asked for, at `rate`, until the turn of the
+/// one `frames` after it, in nanoseconds.
+fn turn_ns(rate: FrameRate, frames: i64) -> i64 {
+    i64::try_from(i128::from(frames) * period_ns(rate)).unwrap_or(i64::MAX)
 }
 
 /// `later - earlier`, in nanoseconds.
@@ -159,13 +194,17 @@ impl<T> Shelf<T> {
     /// and skips as it's let forward. Bypassed, it does nothing, since the
     /// frames take their turns from the first to arrive, and so it does
     /// before a frame is asked for. Comes with how far the frames' turns
-    /// moved, in nanoseconds, for the audio to move with them.
+    /// moved, in nanoseconds, for the audio to move with them, as the turns
+    /// of frames without a stamp do.
     pub fn hold_back(&mut self, frames: i64) -> i64 {
         let Some(rate) = self.rate.filter(|_| self.turns == Turns::Grid) else { return 0 };
         let frames = frames.max(0);
         let moved = grid::alignment_ns(rate, frames).saturating_sub(grid::alignment_ns(rate, self.held));
 
         self.held = frames;
+        if let Some(origin_ns) = &mut self.origin_ns {
+            *origin_ns = origin_ns.saturating_add(moved);
+        }
         moved
     }
 
@@ -175,18 +214,25 @@ impl<T> Shelf<T> {
         self.held
     }
 
-    /// Where a frame of `size` that arrived at `arrived` goes, by its stamp:
-    /// the frame of the grid it belongs to, or `None` for a frame without a
-    /// stamp, and for one whose turn has passed, unless the stream is held
-    /// back far enough that the frame it's shown in hasn't. Its lateness is
-    /// counted by its turn alone, held back or not, since that's what the
-    /// clock slide answers for.
-    pub fn place(&mut self, stamp: Option<&Stamp>, (width, height): (u32, u32), arrived: Instant) -> Option<i64> {
+    /// Where a frame of `size`, with the timestamp `pts_ns` in nanoseconds,
+    /// that arrived at `arrived` goes, by its stamp: the frame of the grid it
+    /// belongs to, or `None` for one whose turn has passed, unless the stream
+    /// is held back far enough that the frame it's shown in hasn't. Its
+    /// lateness is counted by its turn alone, held back or not, since that's
+    /// what the clock slide answers for. A frame without a stamp goes by its
+    /// timestamp instead ([`Shelf::origin_ns`]), and `None` without either.
+    pub fn place(
+        &mut self,
+        stamp: Option<&Stamp>,
+        pts_ns: Option<i64>,
+        (width, height): (u32, u32),
+        arrived: Instant,
+    ) -> Option<i64> {
         let (Some(rate), Some((asked, asked_at))) = (self.rate, self.asked) else { return None };
         let Some(ptp_ns) = stamp.and_then(|stamp| grid::ptp_ns_from_misp(stamp.misp_us)) else {
             self.counts.unstamped += 1;
             self.recent.count_unstamped();
-            return None;
+            return self.place_unstamped(rate, (asked, asked_at), pts_ns?, arrived);
         };
         let grid::Position { index, phase_ns } = grid::position(rate, ptp_ns);
         let index = match &mut self.turns {
@@ -195,12 +241,14 @@ impl<T> Shelf<T> {
         };
         self.counts.stamped += 1;
         self.newest = Some(self.newest.map_or(index, |newest| newest.max(index)));
+        // Its timestamp is shown where its stamp is, late or not.
+        if let (Some(pts_ns), Some(shown_ns)) = (pts_ns, self.shown_at(rate, ptp_ns)) {
+            self.origin_ns = Some(shown_ns.saturating_sub(pts_ns));
+        }
 
         // Its turn comes as many frames after the one last asked for as its
         // index is past that one's.
-        let period_ns = i128::from(rate.den()) * 1_000_000_000 / i128::from(rate.num());
-        let turn_ns = i64::try_from(i128::from(index.saturating_sub(asked)) * period_ns).unwrap_or(i64::MAX);
-        let margin = turn_ns.saturating_sub(since(asked_at, arrived));
+        let margin = turn_ns(rate, index.saturating_sub(asked)).saturating_sub(since(asked_at, arrived));
         self.counts.margin_ns =
             Some(self.counts.margin_ns.map_or((margin, margin), |(least, most)| (least.min(margin), most.max(margin))));
 
@@ -219,25 +267,64 @@ impl<T> Shelf<T> {
         Some(index)
     }
 
+    /// Where a frame without a stamp goes, by its timestamp, `pts_ns`: the
+    /// compositor's frame nearest to where it's shown ([`Shelf::origin_ns`]),
+    /// less as many frames as the stream is held back. Where nothing has
+    /// said where timestamps are shown yet, or the frame's turn has passed,
+    /// or would come more than [`RESTART_NS`] after it arrived, as when the
+    /// stream's timestamps jump, or its clock runs slower or faster than the
+    /// compositor's, its turn comes [`AHEAD`] frames after the frame last
+    /// asked for, as the first stamped frame's does bypassed, and the frames
+    /// after it take theirs from it.
+    fn place_unstamped(
+        &mut self,
+        rate: FrameRate,
+        (asked, asked_at): (i64, Instant),
+        pts_ns: i64,
+        arrived: Instant,
+    ) -> Option<i64> {
+        // The compositor's frame it's shown in, if that's still to come, and
+        // not too long after it arrived.
+        let fits = |origin_ns: i64| {
+            let shown_in = grid::position(rate, origin_ns.saturating_add(pts_ns)).index;
+            let margin = turn_ns(rate, shown_in.saturating_sub(asked)).saturating_sub(since(asked_at, arrived));
+            (shown_in > asked && margin <= RESTART_NS).then_some(shown_in)
+        };
+        let shown_in = self.origin_ns.and_then(fits).unwrap_or_else(|| {
+            let shown_in = asked.saturating_add(AHEAD);
+            self.origin_ns = Some(grid::alignment_ns(rate, shown_in).saturating_sub(pts_ns));
+            self.counts.unstamped_starts += 1;
+            shown_in
+        });
+        let index = shown_in.saturating_sub(self.held);
+        self.newest = Some(self.newest.map_or(index, |newest| newest.max(index)));
+        Some(index)
+    }
+
     /// The alignment point of the frame of the grid last asked for, in
     /// nanoseconds of the PTP time that frames are asked for by.
     pub fn asked_ptp_ns(&self) -> Option<i64> {
         Some(grid::alignment_ns(self.rate?, self.asked?.0))
     }
 
-    /// When the instant a stamp carries is shown, in nanoseconds of the PTP
-    /// time that frames are asked for by: at the stamp, by the grid, as many
+    /// When the instant `ptp_ns`, a stamp's, is shown, in nanoseconds of the
+    /// PTP time that frames are asked for by: at itself, by the grid, as many
     /// frames after it as the stream is held back, or, bypassed, as many
-    /// frames from it as the stream's frames are from their turns. `None`
-    /// before a frame is asked for, and, bypassed, before the first is
-    /// placed.
-    pub fn shown_ptp_ns(&self, stamp: &Stamp) -> Option<i64> {
-        let rate = self.rate?;
-        let ptp_ns = grid::ptp_ns_from_misp(stamp.misp_us)?;
+    /// frames from it as the stream's frames are from their turns. `None`,
+    /// bypassed, before the first stamped frame is placed.
+    fn shown_at(&self, rate: FrameRate, ptp_ns: i64) -> Option<i64> {
         match self.turns {
             Turns::Grid => Some(ptp_ns.saturating_add(grid::alignment_ns(rate, self.held))),
             Turns::Arrival(shift) => Some(ptp_ns.saturating_sub(grid::alignment_ns(rate, shift?))),
         }
+    }
+
+    /// When the timestamp `pts_ns` of the frame last placed is shown, in
+    /// nanoseconds of the PTP time that frames are asked for by, for the
+    /// audio to be timed by ([`Shelf::origin_ns`]). `None` until a frame is
+    /// placed.
+    pub fn shown_ptp_ns(&self, pts_ns: i64) -> Option<i64> {
+        Some(self.origin_ns?.saturating_add(pts_ns))
     }
 
     /// Shelves a frame. A second for the same frame of the grid takes the
@@ -249,10 +336,12 @@ impl<T> Shelf<T> {
     }
 
     /// The stream opened again: what's decoded from here on is counted from
-    /// its own first frame. Bypassed, its turns start again from that frame,
-    /// and the frames shelved for the old ones go.
+    /// its own first frame, and its timestamps start over. Bypassed, its
+    /// turns start again from that frame, and the frames shelved for the old
+    /// ones go.
     pub fn restart(&mut self) {
         self.newest = None;
+        self.origin_ns = None;
         if matches!(self.turns, Turns::Arrival(_)) {
             self.counts.unasked += self.frames.len() as u64;
             self.frames.clear();
@@ -297,7 +386,7 @@ mod tests {
         let mut shelf = Shelf::<u8>::default();
         let now = Instant::now();
         assert!(!shelf.wants_more());
-        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), SIZE, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), None, SIZE, now), None);
         assert_eq!(shelf.counts, Counts::default());
 
         assert_eq!(shelf.ask(rate(), FIRST, now), None);
@@ -312,7 +401,7 @@ mod tests {
 
         // Frames up to a third of a frame off the grid, either way.
         for (k, off_us) in [(1, 0), (2, 11_000), (3, -11_000)] {
-            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), SIZE, start).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), None, SIZE, start).unwrap();
             assert_eq!(index, FIRST + k);
             shelf.put(index, k);
         }
@@ -333,7 +422,7 @@ mod tests {
         shelf.ask(rate(), FIRST, now);
         for k in 1..=AHEAD {
             assert!(shelf.wants_more(), "before frame {k}");
-            let index = shelf.place(Some(&stamp(FIRST + k, 0)), SIZE, now).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, 0)), None, SIZE, now).unwrap();
             shelf.put(index, ());
         }
         assert!(!shelf.wants_more());
@@ -342,13 +431,13 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_that_comes_after_its_turn_is_late_and_one_without_a_stamp_has_no_place() {
+    fn a_frame_that_comes_after_its_turn_is_late_and_one_without_a_stamp_or_a_timestamp_has_no_place() {
         let mut shelf = Shelf::<()>::default();
         let now = Instant::now();
         shelf.ask(rate(), FIRST, now);
-        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), SIZE, now), None);
-        assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), SIZE, now), None);
-        assert_eq!(shelf.place(None, SIZE, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST, 0)), None, SIZE, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST - 5, 0)), None, SIZE, now), None);
+        assert_eq!(shelf.place(None, None, SIZE, now), None);
         assert_eq!((shelf.counts.late, shelf.counts.unstamped, shelf.counts.stamped), (2, 1, 2));
         // The window counts them too, by how late they came.
         assert_eq!((shelf.recent.stamped, shelf.recent.late, shelf.recent.latest_ns), (2, 2, Some(5 * 33_333_333)));
@@ -370,10 +459,10 @@ mod tests {
 
         // Two frames after its turn: shown three on, in the frame after the
         // one asked for.
-        assert_eq!(shelf.place(Some(&stamp(FIRST - 2, 0)), SIZE, now), Some(FIRST - 2));
+        assert_eq!(shelf.place(Some(&stamp(FIRST - 2, 0)), None, SIZE, now), Some(FIRST - 2));
         shelf.put(FIRST - 2, 'a');
         // Three after: the frame it'd be shown in is the one asked for.
-        assert_eq!(shelf.place(Some(&stamp(FIRST - 3, 0)), SIZE, now), None);
+        assert_eq!(shelf.place(Some(&stamp(FIRST - 3, 0)), None, SIZE, now), None);
         assert_eq!((shelf.counts.late, shelf.counts.shown_late, shelf.recent.late), (2, 1, 2));
         assert_eq!(shelf.ask(rate(), FIRST + 1, now), Some('a'));
 
@@ -381,7 +470,7 @@ mod tests {
         // asked for.
         for k in -1..=AHEAD - 2 {
             assert!(shelf.wants_more(), "before frame {k}");
-            let index = shelf.place(Some(&stamp(FIRST + k, 0)), SIZE, now).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, 0)), None, SIZE, now).unwrap();
             shelf.put(index, 'b');
         }
         assert!(!shelf.wants_more());
@@ -395,7 +484,7 @@ mod tests {
         let now = Instant::now();
         shelf.ask(rate(), FIRST, now);
         for k in 1..=5 {
-            let index = shelf.place(Some(&stamp(FIRST + k, 0)), SIZE, now).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, 0)), None, SIZE, now).unwrap();
             shelf.put(index, k);
         }
         assert_eq!(shelf.ask(rate(), FIRST + 1, now), Some(1));
@@ -433,9 +522,9 @@ mod tests {
         shelf.ask(rate(), FIRST, asked_at);
         // Three frames ahead, arrived 10 ms after the last frame was asked
         // for: 100 ms to its turn, less those 10.
-        shelf.place(Some(&stamp(FIRST + 3, 0)), SIZE, asked_at + Duration::from_millis(10));
+        shelf.place(Some(&stamp(FIRST + 3, 0)), None, SIZE, asked_at + Duration::from_millis(10));
         // Two frames behind, arrived then too.
-        shelf.place(Some(&stamp(FIRST - 2, 0)), SIZE, asked_at + Duration::from_millis(10));
+        shelf.place(Some(&stamp(FIRST - 2, 0)), None, SIZE, asked_at + Duration::from_millis(10));
         let (least, most) = shelf.counts.margin_ns.unwrap();
         assert_eq!(most, 3 * 33_333_333 - 10_000_000);
         assert_eq!(least, -2 * 33_333_333 - 10_000_000);
@@ -453,7 +542,7 @@ mod tests {
         assert_eq!(shelf.ask(rate(), asked, now), None);
         assert!(shelf.wants_more());
         for (k, off_us) in [(0, 0), (1, 9_000), (2, -9_000)] {
-            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), SIZE, now).unwrap();
+            let index = shelf.place(Some(&stamp(FIRST + k, off_us)), None, SIZE, now).unwrap();
             assert_eq!(index, asked + AHEAD + k);
             shelf.put(index, k);
         }
@@ -469,44 +558,119 @@ mod tests {
         let mut shelf = Shelf::bypassed();
         let now = Instant::now();
         shelf.ask(rate(), 1_000, now);
-        let index = shelf.place(Some(&stamp(FIRST, 0)), SIZE, now).unwrap();
+        let index = shelf.place(Some(&stamp(FIRST, 0)), None, SIZE, now).unwrap();
         shelf.put(index, ());
         shelf.restart();
         shelf.ask(rate(), 2_000, now);
-        assert_eq!(shelf.place(Some(&stamp(FIRST + 500, 0)), SIZE, now), Some(2_000 + AHEAD));
+        assert_eq!(shelf.place(Some(&stamp(FIRST + 500, 0)), None, SIZE, now), Some(2_000 + AHEAD));
         assert_eq!(shelf.counts.unasked, 1);
         shelf.ask(FrameRate::new(60, 1).unwrap(), 3_000, now);
-        assert_eq!(shelf.place(Some(&stamp(FIRST + 900, 0)), SIZE, now), Some(3_000 + AHEAD));
+        assert_eq!(shelf.place(Some(&stamp(FIRST + 900, 0)), None, SIZE, now), Some(3_000 + AHEAD));
     }
 
-    /// By the grid, a stamp's instant is shown at the stamp; bypassed, as
-    /// far from it as the frames are moved to their turns.
+    /// A stream's timestamps, in nanoseconds: its frame `k`'s, at 30 frames
+    /// per second, counted from anything at all.
+    fn pts_ns(k: i64) -> i64 {
+        7_000_000_000 + k * 33_333_333
+    }
+
+    /// By the grid, a stamped frame's timestamp is shown at its stamp, and
+    /// any other as far from it; held back, as many frames later; bypassed,
+    /// as far from it as the frames are moved to their turns.
     #[test]
-    fn a_stamp_is_shown_at_its_own_time_or_where_its_turn_moved_it() {
+    fn a_timestamp_is_shown_where_the_latest_stamped_frame_puts_it() {
         let ptp_ns = |index: i64, off_us: i64| (index * 1_000_000 / 30 + off_us) * 1000;
         let now = Instant::now();
 
         let mut shelf = Shelf::<()>::default();
-        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST, 0)), None);
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(0)), None);
         shelf.ask(rate(), FIRST, now);
         assert_eq!(shelf.asked_ptp_ns(), Some(grid::alignment_ns(rate(), FIRST)));
-        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST + 3, 250)), Some(ptp_ns(FIRST + 3, 250)));
-        // Held back, as many frames after it.
+        shelf.place(Some(&stamp(FIRST + 3, 250)), Some(pts_ns(3)), SIZE, now);
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(3)), Some(ptp_ns(FIRST + 3, 250)));
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(5)), Some(ptp_ns(FIRST + 3, 250) + 2 * 33_333_333));
+        // Held back, as many frames after it, as the stamped frames placed
+        // from then on say too.
         shelf.hold_back(2);
-        assert_eq!(
-            shelf.shown_ptp_ns(&stamp(FIRST + 3, 250)),
-            Some(ptp_ns(FIRST + 3, 250) + grid::alignment_ns(rate(), 2))
-        );
+        let held_ns = grid::alignment_ns(rate(), 2);
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(3)), Some(ptp_ns(FIRST + 3, 250) + held_ns));
+        shelf.place(Some(&stamp(FIRST + 4, 250)), Some(pts_ns(4)), SIZE, now);
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(4)), Some(ptp_ns(FIRST + 4, 250) + held_ns));
 
         let mut shelf = Shelf::<()>::bypassed();
         let asked = 1_000;
         shelf.ask(rate(), asked, now);
-        assert_eq!(shelf.shown_ptp_ns(&stamp(FIRST, 0)), None);
-        shelf.place(Some(&stamp(FIRST, 0)), SIZE, now);
+        shelf.place(Some(&stamp(FIRST, 0)), Some(pts_ns(0)), SIZE, now);
         // The first frame's turn is AHEAD frames past the one asked for. A
         // stamp holds whole microseconds, which the grid's 30 fps doesn't.
-        let shown = shelf.shown_ptp_ns(&stamp(FIRST + 3, 250)).unwrap();
-        assert!((shown - (grid::alignment_ns(rate(), asked + AHEAD + 3) + 250_000)).abs() < 1000, "{shown}");
+        let shown = shelf.shown_ptp_ns(pts_ns(3)).unwrap();
+        assert!((shown - grid::alignment_ns(rate(), asked + AHEAD + 3)).abs() < 1000, "{shown}");
+    }
+
+    /// Without stamps, the first frame's turn comes AHEAD frames after the
+    /// frame last asked for, and each one after it comes by its timestamp's
+    /// distance from the first, to the nearest frame; a frame with neither
+    /// has no place.
+    #[test]
+    fn frames_without_a_stamp_take_their_turns_by_their_timestamps() {
+        let mut shelf = Shelf::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        assert!(shelf.wants_more());
+        for (k, jitter_ns) in [(0, 0), (1, 9_000_000), (2, -9_000_000)] {
+            let index = shelf.place(None, Some(pts_ns(k) + jitter_ns), SIZE, now).unwrap();
+            assert_eq!(index, FIRST + AHEAD + k);
+            shelf.put(index, k);
+        }
+        assert!(!shelf.wants_more());
+        assert_eq!(shelf.place(None, None, SIZE, now), None);
+        assert_eq!((shelf.counts.unstamped, shelf.counts.unstamped_starts, shelf.counts.stamped), (4, 1, 0));
+        assert_eq!((shelf.recent.unstamped, shelf.recent.stamped), (4, 0));
+        assert_eq!(shelf.ask(rate(), FIRST + AHEAD, now), Some(0));
+        assert_eq!(shelf.ask(rate(), FIRST + AHEAD + 2, now), Some(2));
+        // The audio is timed by the same timestamps.
+        assert_eq!(shelf.shown_ptp_ns(pts_ns(0)), Some(grid::alignment_ns(rate(), FIRST + AHEAD)));
+    }
+
+    /// A frame without a stamp that comes after its turn, or too long before
+    /// it, starts the turns again from itself, and so does the first after
+    /// the stream opens again.
+    #[test]
+    fn frames_without_a_stamp_start_their_turns_again_where_they_fall_out_of_step() {
+        let mut shelf = Shelf::<()>::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        assert_eq!(shelf.place(None, Some(pts_ns(0)), SIZE, now), Some(FIRST + AHEAD));
+        // Twenty frames on, frame 1's turn has passed.
+        shelf.ask(rate(), FIRST + 20, now);
+        assert_eq!(shelf.place(None, Some(pts_ns(1)), SIZE, now), Some(FIRST + 20 + AHEAD));
+        assert_eq!(shelf.place(None, Some(pts_ns(2)), SIZE, now), Some(FIRST + 20 + AHEAD + 1));
+        // A jump of 10 s ahead would come more than RESTART_NS after it
+        // arrived.
+        assert_eq!(shelf.place(None, Some(pts_ns(3) + 10_000_000_000), SIZE, now), Some(FIRST + 20 + AHEAD));
+        assert_eq!(shelf.counts.unstamped_starts, 3);
+        shelf.restart();
+        shelf.ask(rate(), FIRST + 40, now);
+        assert_eq!(shelf.place(None, Some(pts_ns(0)), SIZE, now), Some(FIRST + 40 + AHEAD));
+        assert_eq!(shelf.counts.unstamped_starts, 4);
+    }
+
+    /// In a stream with stamps, a frame without one takes its turn as far
+    /// from the latest stamped frame's as its timestamp is from that one's,
+    /// held back with the rest.
+    #[test]
+    fn a_frame_without_a_stamp_follows_the_stamped_frames() {
+        let mut shelf = Shelf::default();
+        let now = Instant::now();
+        shelf.ask(rate(), FIRST, now);
+        assert_eq!(shelf.place(Some(&stamp(FIRST + 3, 0)), Some(pts_ns(3)), SIZE, now), Some(FIRST + 3));
+        assert_eq!(shelf.place(None, Some(pts_ns(4)), SIZE, now), Some(FIRST + 4));
+        shelf.hold_back(2);
+        let index = shelf.place(None, Some(pts_ns(5)), SIZE, now).unwrap();
+        assert_eq!(index, FIRST + 5);
+        shelf.put(index, 'a');
+        assert_eq!(shelf.ask(rate(), FIRST + 7, now), Some('a'));
+        assert_eq!(shelf.counts.unstamped_starts, 0);
     }
 
     #[test]
@@ -514,7 +678,7 @@ mod tests {
         let mut shelf = Shelf::default();
         let now = Instant::now();
         shelf.ask(rate(), FIRST, now);
-        let index = shelf.place(Some(&stamp(FIRST + 1, 0)), SIZE, now).unwrap();
+        let index = shelf.place(Some(&stamp(FIRST + 1, 0)), None, SIZE, now).unwrap();
         shelf.put(index, ());
         assert_eq!(shelf.ask(FrameRate::new(60, 1).unwrap(), FIRST + 1, now), None);
         assert!(shelf.wants_more());

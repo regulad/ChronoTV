@@ -815,7 +815,8 @@ however well their stamps agree, and what such a source has to go by:
     little. A stream late now and then, in half a window's frames or fewer,
     shows only in the log's count of frames too late.
   - **Unstamped:** they had no MISB ST 0604 stamp, so no place on the grid,
-    and the source shows none of them. Once for the stream.
+    and the source shows them by their timestamps, out of step (below). Once
+    for the stream.
   - **Off the grid:** they were rendered more than a line of their own video
     off the grid, by their stamps, by GTF at their size and OBS's frame
     rate, as the status bar's line is (see [The status bar](#the-status-bar)),
@@ -847,12 +848,31 @@ however well their stamps agree, and what such a source has to go by:
     and the slide it suggests don't move with it. The source's line in the
     log says how far it's held back, and how many of the frames too late for
     the slide it showed held back (`Counts::shown_late`).
+- **A stream without stamps plays all the same,** as a failsafe, as Parker
+  asked: one from an OBS without ChronoTV, or in a codec ChronoTV doesn't
+  stamp, which would stay black. With no place on the grid, the source shows
+  it as OBS's Media Source shows a stream: from when its first frame
+  arrives, paced by its timestamps, out of step with OBS's own frames, and
+  with its audio (`Shelf::origin_ns` in the crate's `shelf.rs`).
+  - The first frame's turn comes 8 frames (`AHEAD`) after the frame asked
+    for as it's placed, as a bypassed stream's does, and each frame after it
+    comes by its timestamp's distance from the first.
+  - The turns start again from a frame that comes after its turn, or more
+    than 2 s before it (`RESTART_NS`), libobs's `MAX_TS_VAR`, past which
+    libobs starts an asynchronous source's timing over: a stream that opened
+    again, jumped, or fell behind. The source's line in the log counts the
+    starts (`Counts::unstamped_starts`).
+  - A frame without a stamp in a stream with stamps takes its turn by its
+    timestamp from the latest stamped frame, as the audio does.
+  - Over SRT, H.264 without stamps and MPEG-2, each with AAC, showed every
+    frame asked for from the first, from one start, and their audio played
+    without a gap (the probe, 2026-12-14).
 - **It warns of two more things, once for the stream,** as Parker asked
   (2026-12-10), in the same way:
   - **Codec:** the stream's video is in a codec other than H.264 or HEVC,
     which ChronoTV doesn't stamp, named as FFmpeg describes it (`spoken()` in
     `decode.rs`), as soon as the stream opens. Such a stream isn't warned of
-    as unstamped too, nor for how it's decoded.
+    as unstamped too, and it's shown as a stream without stamps is (above).
   - **Software:** hardware decoding is on, and the stream is decoded in
     software all the same. Either no device opened for its codec, or FFmpeg
     fell back to software for the stream, as it does for H.264 4:4:4, which
@@ -864,12 +884,14 @@ however well their stamps agree, and what such a source has to go by:
   one last asked for (`AHEAD`), since a stream's frames come as much as the
   clock slide before their turn, and a decoded 1080p frame is 3 MB in 8-bit
   4:2:0. Each decoded frame goes on a shelf under the grid's frame that its
-  stamp is nearest to (`shelf.rs`).
+  stamp is nearest to, or, without a stamp, the one its timestamp comes to
+  (`shelf.rs`).
 - **The stream's audio plays with its frames,** as Parker asked
   (2026-12-11). The sender's audio and video share one clock, their
-  timestamps, and each stamped frame says when its timestamp is shown: at its
-  stamp, or, bypassed, where its turn moved it (`Shelf::shown_ptp_ns`). So
-  each block of audio is heard as far from the latest stamped frame as its
+  timestamps, and each frame says when its timestamp is shown: at its stamp,
+  or, bypassed, where its turn moved it, or, without a stamp, at its turn
+  by its timestamp (`Shelf::shown_ptp_ns`). So
+  each block of audio is heard as far from the latest frame as its
   timestamp is from that frame's (`Sounds` in the crate's `audio.rs`). With a
   stream that FFmpeg sent over SRT, every block began within 1 us of the end
   of the one before, and the first fell 21.333 ms before the first frame,
@@ -879,8 +901,7 @@ however well their stamps agree, and what such a source has to go by:
     each in software, as the Media Source decodes audio, half a second before
     its time (`DECODE_AHEAD_NS`): a slide can hold a stream's packets for as
     long as an hour, which decoded audio would take a gigabyte for. A packet
-    waits for a stamped frame to time it by, so a stream without stamps plays
-    no audio, as it shows no frames.
+    waits for a frame to time it by.
   - The source hands libobs the blocks due with each frame it asks for
     (`Receiver::sounds`), each timestamped with the instant of OBS's clock it
     falls at: as far from the frame's `cts` as the block's time is from the
@@ -950,8 +971,9 @@ however well their stamps agree, and what such a source has to go by:
     Media Source's is, without the Media Source's own buffering. Its audio
     moves with its frames.
   - The source asks by this computer's own time, the clock slide taken back
-    out, so a slide moves nothing, and it warns only of a stream without
-    stamps, since it paces by them.
+    out, so a slide moves nothing. It warns only of a stream without stamps,
+    which it paces by the stream's timestamps instead, as it does without
+    the bypass.
   - It changes nothing that this OBS publishes: the stamps and the
     disciplined clock are as they are without it, which its name says.
   - While any receiver source is bypassed, the status bar shows it (see

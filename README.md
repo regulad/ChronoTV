@@ -163,8 +163,10 @@ The source also warns where a stream is in a codec other than H.264 or HEVC;
 where it has no MISB ST 0604 timestamps, as from an OBS without ChronoTV;
 where its frames aren't on the grid, as from an OBS with ChronoTV 0.2.0, which
 predates the genlock, or at another frame rate; and where hardware decoding is
-on, but no GPU on this computer can decode the stream. What the receiving OBS
-streams and records is stamped with its slid time.
+on, but no GPU on this computer can decode the stream. A stream in another
+codec, or without timestamps, still plays, as OBS's Media Source would play
+it: from when its first frame arrives, out of step with the others. What the
+receiving OBS streams and records is stamped with its slid time.
 
 ## Test publisher
 
