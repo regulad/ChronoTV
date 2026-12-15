@@ -241,6 +241,26 @@ impl Receiver {
         picture
     }
 
+    /// Holds the stream back `frames` frames past its turns by the grid, its
+    /// audio with it, or not at all for 0, so that a stream too late for the
+    /// compositor's clock slide is shown all the same, as close to its turns
+    /// as it comes (`judge::hold_back`). Bypassed, it does nothing.
+    pub fn hold_back(&self, frames: i64) {
+        let mut state = self.shared.state();
+        let moved = state.shelf.hold_back(frames);
+
+        state.sounds.shift(moved);
+        drop(state);
+        // The decoder may have frames to decode now, and so may the audio's.
+        self.shared.wake.notify_all();
+    }
+
+    /// How many frames the stream is held back past its turns by the grid
+    /// ([`Receiver::hold_back`]).
+    pub fn held_back(&self) -> i64 {
+        self.shared.state().shelf.held_back()
+    }
+
     /// The stream's audio due from `now_ptp_ns`, the PTP time in nanoseconds
     /// that the frame about to be shown is asked for by ([`Receiver::take`]):
     /// each block decoded whose time is from then to [`HAND_AHEAD_NS`] after

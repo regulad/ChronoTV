@@ -146,7 +146,9 @@ On the OBS that receives:
 2. In Tools > ChronoTV Settings, slide the clock back by more than the
    streams take to arrive, as `-2` seconds. A frame then shows that long
    after it was rendered. Where the slide is too little, the source says so,
-   and suggests one that would take its stream in.
+   and suggests one that would take its stream in. Until then, it holds its
+   stream back by as much as the stream needs, so that it keeps playing,
+   though out of step with the others.
 3. Start the streams.
 
 The source also warns where a stream is in a codec other than H.264 or HEVC;

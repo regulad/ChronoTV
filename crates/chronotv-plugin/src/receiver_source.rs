@@ -48,6 +48,10 @@
 //! hardware decoding is on and the stream is decoded in software all the
 //! same ([`warn_software`]). The warnings name the source, not its URL.
 //!
+//! A stream too late for the clock slide is held back past it, as a failsafe,
+//! as Parker asked, once it's warned of: it plays, out of step, as close to
+//! its turns as it comes, rather than freezing ([`hold_back`]).
+//!
 //! **Receiving bypass**, for evaluation only, as Parker asked, shows the stream
 //! from when its first frame arrives, paced by its stamps, as OBS's Media
 //! Source shows a stream, with the same reading and decoding as sync, so that
@@ -272,6 +276,35 @@ fn judge(
             warn(warning, &recent, slide_ns, url, source);
         }
     }
+    // After the warning, as Parker asked.
+    if !bypass {
+        hold_back(receiver, &recent, rate, url);
+    }
+}
+
+/// Holds a stream that comes too late for the clock slide back past it, as a
+/// failsafe, as Parker asked (`judge::hold_back`): it plays as close to its
+/// turns as it comes, rather than freezing, until the slide takes it in. The
+/// log says how far, whenever that changes.
+fn hold_back(receiver: &Receiver, recent: &Recent, rate: FrameRate, url: &str) {
+    let held = receiver.held_back();
+    let frames = judge::hold_back(held, recent, rate);
+
+    if frames == held {
+        return;
+    }
+    receiver.hold_back(frames);
+    if frames == 0 {
+        obs::info(&format!(
+            "the receiver of {url} no longer holds its stream back: it comes in time for the clock slide"
+        ));
+    } else {
+        obs::warning(&format!(
+            "the receiver of {url} holds its stream back {frames} frames ({:.3} s) past the clock slide, which it comes \
+             too late for, so that it plays",
+            grid::alignment_ns(rate, frames) as f64 / 1e9,
+        ));
+    }
 }
 
 /// Warns of what the judge found, in OBS's log, by the stream's URL, and over
@@ -360,8 +393,9 @@ fn warn_codec(warned: &mut bool, receiver: &Receiver, url: &str, source: *mut sy
     dialog::warn(c"ReceiverSource.CodecWarning", &[&name, codec]);
 }
 
-/// A line for the log: how the source's frames came.
-fn report(showing: &Showing, counts: Counts) -> String {
+/// A line for the log: how the source's frames came, and how many frames its
+/// stream is held back past the clock slide (`Receiver::held_back`).
+fn report(showing: &Showing, counts: Counts, held_back: i64) -> String {
     let Tally { asked, shown, held, behind_ns } = showing.tally;
     let behind = behind_ns.map_or_else(String::new, |(least, most)| {
         format!(
@@ -378,19 +412,25 @@ fn report(showing: &Showing, counts: Counts) -> String {
     let turns = if showing.settings.options.bypass {
         "bypassing the frame grid and the clock slide".to_owned()
     } else {
-        format!("under a clock slide of {:+.3} s", clock::slide_ns() as f64 / 1e9)
+        let held_back = match held_back {
+            0 => String::new(),
+            frames => format!(", held back {frames} frames more"),
+        };
+        format!("under a clock slide of {:+.3} s{held_back}", clock::slide_ns() as f64 / 1e9)
     };
 
     format!(
         "the receiver of {} asked for {asked} frames, {turns}: it showed {shown}{behind}, and held the frame before for \
          {held} since its first; the stream opened {} times, and had {} packets, {} frames with a stamp and {} without, \
-         {} of them too late{margin}; its audio had {} packets, and {} blocks, of which {} were let go",
+         {} of them too late for the slide, {} of those shown held back{margin}; its audio had {} packets, and {} \
+         blocks, of which {} were let go",
         showing.settings.url,
         counts.connections,
         counts.packets,
         counts.stamped,
         counts.unstamped,
         counts.late,
+        counts.shown_late,
         counts.audio_packets,
         counts.sounds,
         counts.late_sounds,
@@ -691,7 +731,7 @@ fn take(source: &Source) -> Taken {
         None => {}
     }
     if showing.tally.asked.is_multiple_of(REPORT_FRAMES) {
-        obs::info(&report(showing, receiver.counts()));
+        obs::info(&report(showing, receiver.counts(), receiver.held_back()));
     }
     warn_codec(&mut showing.warned_codec, receiver, &showing.settings.url, source.source);
     judge(&mut showing.judging, receiver, rate, (showing.warned_codec, bypass), &showing.settings.url, source.source);
@@ -961,7 +1001,7 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
         let mut showing = obs::lock(&source.showing);
 
         if let Some(receiver) = &showing.receiver {
-            obs::info(&report(&showing, receiver.counts()));
+            obs::info(&report(&showing, receiver.counts(), receiver.held_back()));
         }
         // Its threads end here.
         showing.end();

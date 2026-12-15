@@ -175,6 +175,18 @@ impl Sounds {
         self.clock = Some(Clock { connection, pts_ns, ptp_ns });
     }
 
+    /// The video's turns moved by `by_ns` (`Shelf::hold_back`), and the
+    /// audio moves with them: what's timed of it, and what's timed from here
+    /// on, until the next stamped frame times it.
+    pub fn shift(&mut self, by_ns: i64) {
+        if let Some(clock) = &mut self.clock {
+            clock.ptp_ns = clock.ptp_ns.saturating_add(by_ns);
+        }
+        for sound in &mut self.waiting {
+            sound.at_ptp_ns = sound.at_ptp_ns.saturating_add(by_ns);
+        }
+    }
+
     /// When a timestamp of `connection`'s is heard: as far from the latest
     /// stamped video frame as it is from that frame's timestamp.
     pub fn at(&self, connection: u64, pts_ns: i64) -> Timing {
@@ -341,6 +353,21 @@ mod tests {
         // A block HAND_AHEAD_NS ahead, to the nanosecond, waits.
         assert!(sounds.take(150_000_000).is_empty());
         assert_eq!(times(&sounds.take(150_000_001)), [1_150_000_000]);
+    }
+
+    /// Where the video's turns move, the audio moves with them: what's timed,
+    /// and what's timed by the same frame from then on.
+    #[test]
+    fn audio_moves_with_the_videos_turns() {
+        let mut sounds = Sounds::default();
+        sounds.shift(1_000);
+        assert_eq!(sounds.at(1, 0), Timing::Unknown);
+        sounds.clock(1, 0, 0);
+        sounds.put(1, heard(100_000_000));
+        sounds.shift(66_666_667);
+        assert_eq!(sounds.at(1, 200_000_000), Timing::At(266_666_667));
+        sounds.shift(-33_333_334);
+        assert_eq!(times(&sounds.take(0)), [133_333_333]);
     }
 
     /// A block decoded without a time goes, and so do the oldest past the

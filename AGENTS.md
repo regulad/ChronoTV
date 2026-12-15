@@ -764,7 +764,8 @@ however well their stamps agree, and what such a source has to go by:
   - **The clock slide is the only control** of how far behind real time it
     shows a stream, as Parker decided (2026-12-10). A scene saved by a build
     that had a latency in frames keeps it in its settings, where it does
-    nothing.
+    nothing. Holding a stream back (below) is no control: it only keeps a
+    stream that the slide is too little for playing.
 - **It warns of a stream it can't show as it should,** as Parker asked
   (2026-12-10), over OBS's window, naming itself, not the URL (`judge.rs` in
   `crates/chronotv-receive`). It judges a window of 120 of OBS's frames at a
@@ -791,6 +792,25 @@ however well their stamps agree, and what such a source has to go by:
   A sender whose clock is wrong renders on the grid by that clock, so its
   frames are on the grid: its error shows as frames that come late or
   early, by the error, and only lateness is warned of.
+- **A stream too late for the slide is held back past it,** as a failsafe,
+  as Parker asked: after the window's warning, the source shows each frame
+  as many of the grid's frames after its turn as the window's latest frame
+  came late, rounded up, and one more for jitter (`hold_back()` in
+  `judge.rs`, `HOLD_MARGIN_FRAMES`). So the stream keeps playing, as close
+  to its turn as it can, where it would freeze on frames it never shows.
+  - The shelf keeps each frame under its own turn, and looks it up that many
+    frames later (`Shelf::hold_back`), and the audio moves with the frames
+    (`Sounds::shift`).
+  - It follows each window: raised at once where it's too little, lowered
+    where two frames fewer would do, and dropped where the latest frame came
+    more than a frame before its turn, as under a slide that takes the
+    stream in. Raising it holds the picture for as many frames as it rose,
+    and lowering it skips as many. A new frame rate drops it, and a
+    bypassed stream is never held back.
+  - Lateness is still judged against the slide's own turns, so the warning
+    and the slide it suggests don't move with it. The source's line in the
+    log says how far it's held back, and how many of the frames too late for
+    the slide it showed held back (`Counts::shown_late`).
 - **It warns of two more things, once for the stream,** as Parker asked
   (2026-12-10), in the same way:
   - **Codec:** the stream's video is in a codec other than H.264 or HEVC,
