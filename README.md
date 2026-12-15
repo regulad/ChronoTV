@@ -31,7 +31,8 @@ See it in action [below](#chronotv-receiver).
   their clocks agree, which the status bar shows.
 - **Clock slide.** ChronoTV Settings, in OBS's Tools menu, runs ChronoTV's
   time up to an hour behind this computer's clock, so that an OBS that takes
-  streams in shows them in step with its own frames.
+  streams in shows them in step with its own frames. Each OBS profile keeps
+  its own.
 - **Timestamps.** Each frame carries a MISB ST 0604 Precision Time Stamp, in
   ST 0603's MISP time, in its H.264 or HEVC bitstream. Made for OBS's SRT
   output; RTMP may work, but isn't supported.

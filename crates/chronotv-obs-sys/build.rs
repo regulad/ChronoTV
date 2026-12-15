@@ -36,12 +36,13 @@ const FUNCTIONS: &str = "\
     |obs_properties_(create|add_text|add_int|add_bool|add_list|remove_by_name|add_group)\
     |obs_property_set_long_description|obs_property_list_add_int\
     |obs_frontend_(get_(streaming|recording|replay_buffer)_output|(add|remove)_event_callback|get_main_window_handle)\
-    |obs_frontend_add_tools_menu_item";
+    |obs_frontend_add_tools_menu_item|obs_frontend_get_(profile_config|current_profile)\
+    |config_(get_int|set_int|save_safe)";
 
 /// Constants that no function's types bring with them.
 const CONSTANTS: &str = "LOG_(ERROR|WARNING|INFO|DEBUG)\
     |OBS_SOURCE_(VIDEO|AUDIO|ASYNC_VIDEO|CUSTOM_DRAW|SRGB|CONTROLLABLE_MEDIA)\
-    |OBS_SOURCE_FRAME_LINEAR_ALPHA|MAX_OUTPUT_VIDEO_ENCODERS|MAX_AV_PLANES";
+    |OBS_SOURCE_FRAME_LINEAR_ALPHA|MAX_OUTPUT_VIDEO_ENCODERS|MAX_AV_PLANES|CONFIG_SUCCESS";
 
 /// Enums whose values no function's types bring with them: a frame's
 /// transfer is a byte (`obs_source_frame`'s `trc`), which holds one of these.
@@ -91,7 +92,7 @@ fn main() {
     bindgen::Builder::default()
         .header_contents(
             "chronotv-obs.h",
-            &format!("{atomics}#include <obs-module.h>\n#include <obs-frontend-api.h>\n#include <util/platform.h>\n"),
+            &format!("{atomics}#include <obs-module.h>\n#include <obs-frontend-api.h>\n#include <util/config-file.h>\n#include <util/platform.h>\n"),
         )
         .clang_args(includes.iter().map(|include| format!("-I{}", include.display())))
         // libobs's util/util_uint64.h calls MSVC's _udiv128 without a

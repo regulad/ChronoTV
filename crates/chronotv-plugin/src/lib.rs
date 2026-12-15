@@ -24,7 +24,7 @@
 //!   and `socket_inheritance.rs` keeps libsrt's sockets out of the processes
 //!   OBS starts, so that a recording doesn't keep its port;
 //! - `settings.rs` is ChronoTV's settings, the clock slide, which the Tools
-//!   menu opens (AGENTS.md, "The clock slide").
+//!   menu opens and each OBS profile keeps (AGENTS.md, "The clock slide").
 //!
 //! What it needs of OBS beyond its bindings is `chronotv-obs`: OBS's log, the
 //! module's text, and the pairing of OBS's clock with UTC.
@@ -105,6 +105,7 @@ fn dsn() -> &'static str {
 fn frontend_event(event: sys::obs_frontend_event) {
     match event {
         sys::OBS_FRONTEND_EVENT_FINISHED_LOADING => {
+            settings::warn_moved();
             timesync_warning::warn();
             clock_status::start();
             frame_status::start();
@@ -123,6 +124,8 @@ fn frontend_event(event: sys::obs_frontend_event) {
         sys::OBS_FRONTEND_EVENT_RECORDING_STOPPED => hook::unhook(Output::Recording),
         sys::OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING => hook::hook(Output::ReplayBuffer),
         sys::OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED => hook::unhook(Output::ReplayBuffer),
+        // Whatever the outputs are doing (AGENTS.md, "The clock slide").
+        sys::OBS_FRONTEND_EVENT_PROFILE_CHANGED => settings::profile_changed(),
         // While OBS's window, and the status bar the clock is in, still exist
         // (`OBSBasic::closeEvent`).
         sys::OBS_FRONTEND_EVENT_EXIT => {
@@ -194,7 +197,8 @@ fn load() {
     // and starts its outputs after every module has loaded.
     #[cfg(windows)]
     socket_inheritance::start();
-    // Before anything is dated: the clock slide.
+    // Before anything is dated: the clock slide, from the profile OBS has
+    // already activated.
     settings::load();
     // Before any source is made: the one tick callback the sources share.
     obs::ticks::start();

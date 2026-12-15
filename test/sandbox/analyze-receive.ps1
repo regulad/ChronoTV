@@ -34,7 +34,7 @@ $logs = @(Get-ChildItem $Out -Filter '20*.txt')
 $failed = @()
 
 # As settings.rs logs it as the plugin loads.
-$slid = "the clock slide is -$Slide.000 s, from ChronoTV's settings"
+$slid = "the clock slide is -$Slide.000 s, from the profile 'ChronoTV'"
 if (-not ($logs | Select-String -SimpleMatch $slid)) { $failed += "OBS never logged: $slid" }
 
 # The receiver source logs under the plugin's name, chronotv: its fullest

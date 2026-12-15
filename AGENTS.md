@@ -218,11 +218,32 @@ a breaking change (see [Versioning](#versioning)).
   own, the slide not taken off, as Parker asked, so that it reads as that
   time less the slide, the time ChronoTV dates the frame with. The clock
   source shows the slid time without it.
-- It's kept to the millisecond in `settings.json`, in the plugin's folder
-  of OBS's settings (`plugin_config\chronotv`), for every profile and scene
-  collection alike, and applied as the plugin loads. OBS's frontend API lets
-  a plugin add nothing to OBS's own Settings, only to its Tools menu
-  (`obs_frontend_add_tools_menu_item`), and docks.
+- **Each OBS profile keeps its own,** as Parker decided: to the
+  millisecond, in the profile's `basic.ini`, as `[ChronoTV]`'s
+  `ClockSlideMs`, through `obs_frontend_get_profile_config()`. It's applied
+  as the plugin loads, from the profile OBS activated before it loaded any
+  module (`OBSBasic::OBSInit` in OBS 33.0.0). It's applied again at
+  `OBS_FRONTEND_EVENT_PROFILE_CHANGED`, which OBS sends once the new
+  profile's settings are in (`OBSBasic::ActivateProfile`): on a switch, and
+  as a profile is created, duplicated or deleted. A duplicated profile keeps
+  its slide, and a new one starts at 0.
+  - **A switch applies the new slide at once, whatever the outputs are
+    doing,** as Parker decided, and the stamp after it marks it, as for any
+    change (above). OBS's Profile menu is grayed out while an output is
+    active, but `obs_frontend_set_current_profile()` switches all the same,
+    as `obs-websocket`'s `SetCurrentProfile` does.
+  - OBS's frontend API lets a plugin add nothing to OBS's own Settings, only
+    to its Tools menu (`obs_frontend_add_tools_menu_item`), and docks, so the
+    slide is set in ChronoTV's own dialog.
+  - **ChronoTV 33.2026.12.13_1 and earlier kept it in `settings.json`,** in
+    the plugin's folder of OBS's settings (`plugin_config\chronotv`), for
+    every profile alike. As the plugin loads, a slide found there moves into
+    the active profile and its key leaves the file, as Parker decided, along
+    with the backup libobs kept of it (`settings.json.bak`), which still
+    holds it. Once OBS has loaded, a warning says where it went, and that
+    other profiles start at 0 (`Settings.Moved`). A slide of 0 leaves the
+    file with no warning. Where the profile can't be saved, the slide stays
+    in the file, and moves at the next load.
 - Each output's transaction carries it, `clock.slide_ms` (see
   [Diagnostics](#diagnostics)), so that stamps meant to be behind aren't
   taken for a clock that far off.

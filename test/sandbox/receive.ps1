@@ -111,11 +111,11 @@ try {
     # So that a release's plugin reports nothing to Sentry (setup.ps1).
     $env:DO_NOT_TRACK = '1'
     Initialize-Obs
-    # The slide, in the plugin's settings, which it applies as it loads
-    # (settings.rs), in whole milliseconds.
-    $config = "$env:APPDATA\obs-studio\plugin_config\chronotv"
-    New-Item -ItemType Directory -Force $config | Out-Null
-    [IO.File]::WriteAllText("$config\settings.json", "{`"clock_slide_ms`": $(-1000 * $Slide)}")
+    # The slide, in the profile OBS runs on (setup.ps1), which the plugin
+    # applies as it loads (settings.rs), in whole milliseconds. OBS rewrote the
+    # profile as the first run closed, so it goes in after.
+    [IO.File]::AppendAllText("$env:APPDATA\obs-studio\basic\profiles\ChronoTV\basic.ini",
+        "`n[ChronoTV]`nClockSlideMs=$(-1000 * $Slide)`n")
     # Each cycle starts from the empty scene OBS made, as the first does: a
     # scene loaded with the sources has none selected, where the first cycle
     # has the receiver selected, which the preview draws guides around.

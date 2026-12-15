@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The plugin's warnings over OBS's window: the clock's
-//! (`timesync_warning.rs`), the stream codec's (`hook.rs`), and a receiver
-//! source's whose stream comes too late (`receiver_source.rs`). On Windows,
+//! (`timesync_warning.rs`), the stream codec's (`hook.rs`), a receiver
+//! source's whose stream comes too late (`receiver_source.rs`), and where a
+//! clock slide from `settings.json` moved (`settings.rs`). On Windows,
 //! each is `MessageBoxW`'s, modal; on Linux, Qt's message box, which doesn't
 //! wait (`src/warning-dialog.cpp`).
 
