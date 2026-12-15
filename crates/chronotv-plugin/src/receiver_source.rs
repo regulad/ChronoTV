@@ -932,7 +932,11 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, source: *mut sys::ob
                 ),
             );
             sys::obs_source_set_async_unbuffered(source, true);
-            sys::obs_add_tick_callback(Some(on_tick), data.cast());
+            // The module's tick, not one of libobs's own: a source created
+            // from inside a tick callback, as a script's timer creates one,
+            // would otherwise have libobs skip another callback that frame
+            // (chronotv_obs::ticks).
+            obs::ticks::add(on_tick, data.cast());
         }
         data.cast()
     })
@@ -940,10 +944,10 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, source: *mut sys::ob
 
 unsafe extern "C" fn destroy(data: *mut c_void) {
     diagnostics::guard((), || {
-        // SAFETY: the callback and data create() added it with. libobs takes
-        // the lock that its tick callbacks run under, so none is running once
-        // this returns, and none runs after.
-        unsafe { sys::obs_remove_tick_callback(Some(on_tick), data) };
+        // The tick and data create() added. Removing it waits for a pass
+        // that may be calling it, so none is running once this returns, and
+        // none runs after.
+        obs::ticks::remove(on_tick, data);
         // SAFETY: data is the source create() made, which nothing uses after
         // this: its hotkeys go first, as the Media Source's do, and libobs
         // calls a hotkey under the lock that unregistering it takes.

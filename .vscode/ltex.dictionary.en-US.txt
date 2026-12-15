@@ -48,6 +48,7 @@ modeline
 monospace
 MPack
 multiarch
+mutex
 muxed
 MXL
 NAL

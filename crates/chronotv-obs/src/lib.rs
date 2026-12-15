@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What ChronoTV's OBS module needs for talking to OBS: its log, its text in
-//! OBS's language, strings to and from C, the video OBS renders, and the
-//! pairing of its clock with UTC ([`clock`]).
+//! OBS's language, strings to and from C, the video OBS renders, the
+//! pairing of its clock with UTC ([`clock`]), and one tick callback for all
+//! of its sources ([`ticks`]).
 //!
 //! It's apart from the plugin's crate so that it can serve another module,
 //! as it served the receiver's while that was a DLL of its own (AGENTS.md,
@@ -19,6 +20,7 @@
 compile_error!("ChronoTV's OBS modules are for Windows and Linux (AGENTS.md, \"Scope\")");
 
 pub mod clock;
+pub mod ticks;
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, MutexGuard, PoisonError};

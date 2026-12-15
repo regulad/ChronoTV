@@ -196,6 +196,8 @@ fn load() {
     socket_inheritance::start();
     // Before anything is dated: the clock slide.
     settings::load();
+    // Before any source is made: the one tick callback the sources share.
+    obs::ticks::start();
     clock_source::register();
     receiver_source::register();
     settings::add_menu_item();
@@ -219,6 +221,8 @@ fn unload() {
     // sent no exit event: the tick callbacks outlive the modules
     // (`obs_shutdown()` in `libobs/obs.c`).
     disciplined_clock::stop();
+    // Every source is gone by now.
+    obs::ticks::stop();
     timesync_warning::stop();
     dialog::stop();
     diagnostics::stop();

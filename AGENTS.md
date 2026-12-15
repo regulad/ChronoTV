@@ -754,8 +754,9 @@ however well their stamps agree, and what such a source has to go by:
   in linear space` (`linear_alpha`) and `FFmpeg Options` (`ffmpeg_options`),
   under its names, with its values and defaults and in its order, as Parker
   asked (see [The Media Source's settings](#the-media-sources-settings)).
-  From a tick callback, it takes the `cts` of
-  the frame about to be rendered to UTC through the pairing of clocks that
+  From a tick callback, the one the plugin's sources share (see
+  [The sources' tick callback](#the-sources-tick-callback)), it takes the
+  `cts` of the frame about to be rendered to UTC through the pairing of clocks that
   the stamps use, the [clock slide](#the-clock-slide) included, counts it on
   [the frame grid](#the-frame-grid) as frame `n`, and hands libobs the
   stream's frame `n`. Where that one hasn't come, it hands over nothing, and
@@ -1090,6 +1091,33 @@ however well their stamps agree, and what such a source has to go by:
   is wrong; don't copy it either.
 - Every SEI payload gets emulation-prevention bytes.
 
+## The sources' tick callback
+
+- **The plugin's sources share one tick callback,** registered with libobs
+  as the module loads and removed as it unloads (`ticks.rs` in
+  `chronotv-obs`). Each source adds itself to its list as it's created
+  (`ticks::add`), and takes itself off as it's destroyed (`ticks::remove`):
+  the receiver source, the clock source, and the test card's source, whose
+  module has one of its own.
+- **libobs's own list of tick callbacks can't take one added during a
+  tick,** and a source can be created during one, as a Lua script's timer
+  creates one: `obslua`'s timers are tick callbacks. `obs_add_tick_callback()`
+  inserts at the list's front (`da_insert` at 0, `libobs/obs.c`), which
+  `tick_sources()` walks from its end by index, under a recursive mutex that
+  the creating thread already holds (`libobs/obs-video.c`, OBS 33.0.0). So
+  every entry moved up by one: the callback after the creator's was skipped
+  for that frame, and the new one ran in the same pass.
+- The shared callback calls each source from a copy of its list taken as
+  the pass starts. So a source created during a pass ticks from the next
+  one, and one taken off during a pass isn't called from then on.
+  `ticks::remove` waits for a pass in progress on another thread, so that no
+  source's tick runs after its destroy has returned. A source's destroy runs on libobs's
+  destruction task thread (`obs_source_destroy` in `libobs/obs-source.c`),
+  never during a tick.
+- The status bar's and the disciplined clock's tick callbacks stay
+  libobs's own: they're added from OBS's UI thread as OBS finishes loading,
+  never during a tick.
+
 ## The clock source
 
 - **ChronoTV Clock** (`chronotv_clock`, `clock_source.rs` in the plugin's
@@ -1118,9 +1146,11 @@ however well their stamps agree, and what such a source has to go by:
 - OBS builds obs-text only on Windows, all that ChronoTV runs on. Without
   it, the clock draws nothing and logs a warning. `text_gdiplus_v3` is still
   obs-text's newest version on OBS's `master` (2026-12-08).
-- **It's the frame's time, to the frame.** A tick callback
-  (`obs_add_tick_callback()`), which libobs runs before any source ticks
-  (`tick_sources()` in `libobs/obs-video.c`), sets the child's text from
+- **It's the frame's time, to the frame.** A tick callback, the one the
+  plugin's sources share (see
+  [The sources' tick callback](#the-sources-tick-callback)), which libobs
+  runs before any source ticks (`tick_sources()` in `libobs/obs-video.c`),
+  sets the child's text from
   `obs_get_video_frame_time()`, the frame's `cts` once it's encoded, through
   the pairing of clocks that the stamps use (`offset()` in `clock.rs`, see
   [What the time means](#what-the-time-means)), taken again for every frame.
@@ -1404,8 +1434,10 @@ however well their stamps agree, and what such a source has to go by:
   - `chronotv-obs` is what the module needs of OBS: its log, under the
     module's own name, the module's text and version, strings to and from
     C, the video's frame rate and output size, and with them a line's length
-    by GTF, the speaker layout of a count of audio channels, and the pairing
-    of clocks that the stamps use (`clock.rs`). It
+    by GTF, the speaker layout of a count of audio channels, the pairing
+    of clocks that the stamps use (`clock.rs`), and the tick callback that
+    a module's sources share (`ticks.rs`, see
+    [The sources' tick callback](#the-sources-tick-callback)). It
     declares `obs_log()` and the version from `src/plugin-support.h`, with
     `bindgen`;
   - `chronotv-plugin` is the plugin, a static library that CMake links into

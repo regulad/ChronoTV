@@ -39,6 +39,7 @@ fn guard<R, F: FnOnce() -> R>(default: R, body: F) -> R {
 #[unsafe(no_mangle)]
 pub extern "C" fn chronotv_test_card_load() -> bool {
     guard((), || {
+        obs::ticks::start();
         source::register();
         obs::info(&format!("loaded (version {})", obs::version()));
     });
@@ -48,4 +49,6 @@ pub extern "C" fn chronotv_test_card_load() -> bool {
 /// `obs_module_unload()`'s body. Each source's thread ends as libobs destroys
 /// the source, before it unloads the module.
 #[unsafe(no_mangle)]
-pub extern "C" fn chronotv_test_card_unload() {}
+pub extern "C" fn chronotv_test_card_unload() {
+    guard((), obs::ticks::stop);
+}

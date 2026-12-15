@@ -211,23 +211,23 @@ unsafe extern "C" fn create(settings: *mut sys::obs_data_t, _source: *mut sys::o
         ticking: Mutex::new(Ticking { format, refused: false, offset_ns: None, shown: String::new() }),
     }));
 
-    // After the rest, so that the first tick finds it whole.
+    // After the rest, so that the first tick finds it whole. The module's
+    // tick, not one of libobs's own, so that a clock created from inside a
+    // tick callback has libobs skip nothing (chronotv_obs::ticks).
     //
     // SAFETY: the clock stays where it is until destroy() has removed the
-    // callback.
-    unsafe { sys::obs_add_tick_callback(Some(on_tick), clock.cast()) };
+    // tick.
+    unsafe { obs::ticks::add(on_tick, clock.cast()) };
     clock.cast()
 }
 
 unsafe extern "C" fn destroy(data: *mut c_void) {
-    // libobs runs tick callbacks holding the mutex that removing one takes,
-    // so none is running once this returns.
-    //
-    // SAFETY: data is the clock create() made, with the callback it added,
-    // and nothing uses either after this.
+    // Removing the tick waits for a pass that may be calling it, so none is
+    // running once this returns.
+    obs::ticks::remove(on_tick, data);
+    // SAFETY: data is the clock create() made, with the tick it added, and
+    // nothing uses either after this.
     unsafe {
-        sys::obs_remove_tick_callback(Some(on_tick), data);
-
         let clock = Box::from_raw(data.cast::<Clock>());
 
         sys::obs_source_release(clock.text);
