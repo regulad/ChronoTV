@@ -14,7 +14,8 @@
 //! inside a tick runs at once, in the same pass, and the callback after the
 //! one that added it is skipped for that frame: the disciplined clock, the
 //! status bar, another source, or another plugin's. Adding to this module's
-//! own list never touches libobs's.
+//! own list never touches libobs's. This is a workaround for
+//! <https://github.com/obsproject/obs-studio/issues/14338>.
 //!
 //! A pass calls a copy of the list, so a tick that adds or removes one
 //! changes nothing of the pass under way: one added runs from the next pass,

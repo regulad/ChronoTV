@@ -1141,7 +1141,8 @@ however well their stamps agree, and what such a source has to go by:
   `tick_sources()` walks from its end by index, under a recursive mutex that
   the creating thread already holds (`libobs/obs-video.c`, OBS 33.0.0). So
   every entry moved up by one: the callback after the creator's was skipped
-  for that frame, and the new one ran in the same pass.
+  for that frame, and the new one ran in the same pass
+  ([`obsproject/obs-studio#14338`](https://github.com/obsproject/obs-studio/issues/14338)).
 - The shared callback calls each source from a copy of its list taken as
   the pass starts. So a source created during a pass ticks from the next
   one, and one taken off during a pass isn't called from then on.
