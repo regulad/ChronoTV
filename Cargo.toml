@@ -59,7 +59,7 @@ pidgeon = { version = "=1.0.1", default-features = false }
 # clock on Linux (crates/chronotv-imports). Its version is 0.x, which SemVer
 # promises nothing for, so pinned exactly (checked 2026-12-11).
 plt-rs = "=0.4.1"
-windows-sys = "0.61"
+windows-sys = "0.101"
 
 # The plugin's and the custom actions' debug information goes from their
 # objects into each DLL's PDB, which Sentry gets for a release (AGENTS.md,
