@@ -1,16 +1,17 @@
 # Screenshots of ChronoTV, in screenshots/ at the repository's root, which
 # the README shows, and pages elsewhere use, such as the dl30rock post on
 # regulad.net: the installer's pages as someone installing it by hand sees
-# them, and the clock source in OBS, taken in a fresh Windows Sandbox. Run on
-# the host, in PowerShell 7:
+# them, the clock source in OBS, and what someone directing a match uses (the
+# settings dialog, the conversion's dialog and a receiver's properties), taken
+# in a fresh Windows Sandbox. Run on the host, in PowerShell 7:
 #
 #   pwsh test/sandbox/screenshots.ps1 [-Obs latest] [-Msi <path>]
 #
 # setup.ps1 installs the Visual C++ runtime and OBS as SYSTEM, and seeds
 # OBS's settings; shots.ps1 then installs the MSI through its pages as the
-# sandbox's user, removes it once the clock passes and installs it again, and
-# adds the clock source in OBS, saving each window as a PNG. If every page is
-# as expected, it copies those into screenshots/, and prints their paths;
+# sandbox's user, removes it once the clock passes and installs it again, then
+# shows OBS's windows, saving each window as a PNG. If every page is as
+# expected, it copies those into screenshots/, and prints their paths;
 # otherwise it exits 1, and copies nothing. The run's MSI and OBS logs, and
 # full screens, stay in a temporary folder, whose path it prints. It needs
 # what run.ps1 needs, but for FFmpeg, and runs out of sight as run.ps1 does:
@@ -40,7 +41,7 @@ try {
         wsb exec --id $id -r ExistingLogin -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\shots.ps1 -Msi $(Split-Path $kit.Msi -Leaf)" | Out-Null
         if (-not (Wait-File "$out\shots.done" 20)) { throw 'The screenshots never finished.' }
         Get-Content "$out\shots.txt" |
-            Select-String -Pattern '\.png|foreground|installed|removed|offers|clock passed|scene collection|killing|finished|FAILED' |
+            Select-String -Pattern '\.png|foreground|installed|removed|offers|clock passed|scene collection|picked|converted|killing|finished|FAILED' |
             Out-Host
     } finally {
         Stop-Sandbox $id

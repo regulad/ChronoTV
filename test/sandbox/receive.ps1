@@ -36,70 +36,15 @@ param(
 
 . C:\kit\guest.ps1
 
-# The name of the Tools menu's conversion, and its dialog's.
-$conversion = 'Convert Media Sources to ChronoTV Receivers'
-
 # Converts the Media Sources as the Tools menu's conversion does, with each
-# ticked as the dialog ticks it: it opens the Tools menu through UI
-# Automation, which Qt's widgets answer, by expanding it, since Qt invokes a
-# menu bar's item by triggering its action, which opens nothing
-# (`QAccessibleMenuItem` in Qt's `qaccessiblemenu.cpp`). It picks the item by
-# keys posted to the menu's window, Down to it and Enter, so that Qt
-# triggers it from its own event loop: invoked through UI Automation, the
-# dialog's modal loop would run inside that call, and Qt's accessibility
-# would answer nothing of the dialog until it closed. Then it presses the
-# dialog's Convert button through UI Automation.
+# ticked as the dialog ticks it, then presses the dialog's Convert button
+# through UI Automation.
 function Convert-MediaSources([IntPtr] $Main) {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    if (-not ('ChronoTV.Keys' -as [type])) {
-        Add-Type -Name Keys -Namespace ChronoTV -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);'
-    }
-    $A = [Windows.Automation.AutomationElement]
-    $named = { param($Name) New-Object Windows.Automation.PropertyCondition ($A::NameProperty), $Name }
-    $typed = { param($Type) New-Object Windows.Automation.PropertyCondition ($A::ControlTypeProperty), $Type }
-    # A key's press and release, as Windows posts them (WM_KEYDOWN, WM_KEYUP).
-    $press = {
-        param([IntPtr] $Window, [int] $Key)
-        [ChronoTV.Keys]::PostMessageW($Window, 0x100, [IntPtr] $Key, [IntPtr] 1) | Out-Null
-        [ChronoTV.Keys]::PostMessageW($Window, 0x101, [IntPtr] $Key, [IntPtr] ([long] 0xC0000001)) | Out-Null
-        Start-Sleep -Milliseconds 100
-    }
-
-    $tools = $A::FromHandle($Main).FindFirst('Descendants', (& $named 'Tools'))
-    if (-not $tools) { throw 'OBS has no Tools menu that UI Automation sees' }
-    $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        Start-Sleep -Milliseconds 250
-        $entry = $A::RootElement.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::MenuItem)), (& $named $conversion)))
-    } until ($entry -or $sw.Elapsed.TotalSeconds -gt 20)
-    if (-not $entry) { throw "the Tools menu has no $conversion" }
-    # The menu, and its window, which the keys go to.
-    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    $menu = $walker.GetParent($entry)
-    $popup = $menu
-    while ($popup -and $popup.Current.NativeWindowHandle -eq 0) { $popup = $walker.GetParent($popup) }
-    if (-not $popup) { throw 'the Tools menu has no window' }
-    # Down moves past separators and disabled items, onto each enabled one.
-    $before = 0
-    for ($item = $walker.GetFirstChild($menu); $item -and -not $item.Equals($entry); $item = $walker.GetNextSibling($item)) {
-        if ($item.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -and $item.Current.IsEnabled) { $before++ }
-    }
-    $window = [IntPtr] $popup.Current.NativeWindowHandle
-    foreach ($step in 0..$before) { & $press $window 0x28 }
-    & $press $window 0x0D
-    "picked $conversion, $($before + 1) down the Tools menu"
-
-    $dialogNamed = New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::Window)), (& $named $conversion)
-    $buttonNamed = New-Object Windows.Automation.AndCondition (& $typed ([Windows.Automation.ControlType]::Button)), (& $named 'Convert')
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        Start-Sleep -Milliseconds 500
-        $button = $A::RootElement.FindFirst('Descendants', $buttonNamed)
-    } until ($button -or $sw.Elapsed.TotalSeconds -gt 30)
+    Select-ToolsItem $Main $conversion
+    $button = Find-Element 'Button' 'Convert'
     Save-Screen 'screen-convert'
     if (-not $button) {
-        $dialog = $A::RootElement.FindFirst('Descendants', $dialogNamed)
+        $dialog = Find-Element 'Window' $conversion 0
         throw "no Convert button in a $conversion dialog ($(if ($dialog) { 'which is open' } else { 'which never opened' }))"
     }
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

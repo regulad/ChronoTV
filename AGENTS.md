@@ -1656,20 +1656,22 @@ however well their stamps agree, and what such a source has to go by:
   bar's item by triggering its action, which opens nothing. The item is
   picked by keys posted to the menu's window, since invoking it through UI
   Automation runs the dialog's modal loop inside that call, and Qt's
-  accessibility then answers nothing of the dialog until it closes. UI
-  Automation presses the dialog's Convert button. An OBS that stops
-  answering
+  accessibility then answers nothing of the dialog until it closes
+  (`Select-ToolsItem` in `guest.ps1`). UI Automation presses the dialog's
+  Convert button. An OBS that stops answering
   `obs-websocket` is dumped in full (`Save-Dump` in `guest.ps1`) and killed,
   and fails the run.
   `screenshots.ps1` takes the screenshots in `screenshots/`, in the same
   sandbox: the installer's pages, which it drives through Windows' own
   messages, since Windows Installer's controls offer UI Automation nothing
-  to press, and the clock source in OBS. It takes OBS's picture once OBS's
-  log says the disciplined clock has held its lock for 5 s, so that the
-  status bar shows the frame's place on the grid in green (`Wait-Locked` in
-  `shots.ps1`). Both share `host.ps1` on the host
-  and `guest.ps1` in the sandbox. The sandbox runs everything elevated, a
-  scheduled task asked for a limited token included, so its setup shows no
+  to press, the clock source in OBS, and then, with the clock slid back 10 s,
+  ChronoTV's settings, the conversion's dialog with the replay operator's
+  Media Source unticked, and a converted receiver's properties. It takes the
+  clock source's picture once OBS's log says the disciplined clock has held
+  its lock for 5 s, so that the status bar shows the frame's place on the
+  grid in green (`Wait-Locked` in `shots.ps1`). Both share `host.ps1` on the
+  host and `guest.ps1` in the sandbox. The sandbox runs everything elevated,
+  a scheduled task asked for a limited token included, so its setup shows no
   UAC shield on Install (2026-12-08).
 - **The sandbox runs out of sight,** as Parker asked (2026-12-09), after
   its window covered his screen: on a Win32 desktop that nothing shows
@@ -1716,7 +1718,11 @@ however well their stamps agree, and what such a source has to go by:
 - `screenshots/` holds the screenshots that `test/sandbox/screenshots.ps1`
   takes, committed at its root as Parker asked (2026-12-08): the README
   shows `obs-clock.png`, and pages elsewhere, such as the dl30rock post on
-  regulad.net, use the rest. A change to what they show takes them again.
+  regulad.net, use the rest. A change to what they show takes them again. The
+  harness doesn't set the sandbox's display scaling, so a retake's pictures
+  can come out another size than the committed ones, as the installer's Clock
+  page, committed at 898 x 697, did at 495 x 387: compare the sizes before
+  committing a retake.
 - `samples/` holds the README's sample recordings of an A/B test of the
   receiver, which Parker recorded, in Git LFS (`.gitattributes`): his MKVs
   with their AAC tracks dropped, the video copied as it was, so every frame

@@ -332,3 +332,62 @@ function Open-Obs {
     }
     $obs, $main
 }
+
+# The name of the Tools menu's conversion, and its dialog's.
+$conversion = 'Convert Media Sources to ChronoTV Receivers'
+
+# The first element of a type, such as 'Button', with the given name, once UI
+# Automation sees one in any window, or nothing after $Seconds: for Qt's
+# widgets, which have no windows of their own to find.
+function Find-Element([string] $Type, [string] $Name, [int] $Seconds = 30) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $A = [Windows.Automation.AutomationElement]
+    $wanted = New-Object Windows.Automation.AndCondition `
+    (New-Object Windows.Automation.PropertyCondition ($A::ControlTypeProperty), ([Windows.Automation.ControlType]::$Type)),
+    (New-Object Windows.Automation.PropertyCondition ($A::NameProperty), $Name)
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $found = $A::RootElement.FindFirst('Descendants', $wanted)
+        if ($found) { return $found }
+        Start-Sleep -Milliseconds 500
+    } while ($sw.Elapsed.TotalSeconds -lt $Seconds)
+}
+
+# Picks $Name in the Tools menu of OBS's main window, $Main. It opens the menu
+# through UI Automation, which Qt's widgets answer, by expanding it, since Qt
+# invokes a menu bar's item by triggering its action, which opens nothing
+# (`QAccessibleMenuItem` in Qt's `qaccessiblemenu.cpp`). It picks the item by
+# keys posted to the menu's window, Down to it and Enter, so that Qt triggers
+# it from its own event loop: invoked through UI Automation, a dialog's modal
+# loop would run inside that call, and Qt's accessibility would answer nothing
+# of the dialog until it closed.
+function Select-ToolsItem([IntPtr] $Main, [string] $Name) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $A = [Windows.Automation.AutomationElement]
+    $named = New-Object Windows.Automation.PropertyCondition ($A::NameProperty), 'Tools'
+    $tools = $A::FromHandle($Main).FindFirst('Descendants', $named)
+    if (-not $tools) { throw 'OBS has no Tools menu that UI Automation sees' }
+    $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $entry = Find-Element 'MenuItem' $Name 20
+    if (-not $entry) { throw "the Tools menu has no $Name" }
+    # The menu, and its window, which the keys go to.
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $menu = $walker.GetParent($entry)
+    $popup = $menu
+    while ($popup -and $popup.Current.NativeWindowHandle -eq 0) { $popup = $walker.GetParent($popup) }
+    if (-not $popup) { throw 'the Tools menu has no window' }
+    # Down moves past separators and disabled items, onto each enabled one.
+    $before = 0
+    for ($item = $walker.GetFirstChild($menu); $item -and -not $item.Equals($entry); $item = $walker.GetNextSibling($item)) {
+        if ($item.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -and $item.Current.IsEnabled) { $before++ }
+    }
+    $window = [IntPtr] $popup.Current.NativeWindowHandle
+    # VK_DOWN as far as the item, then VK_RETURN, each pressed and released
+    # (WM_KEYDOWN, WM_KEYUP), as Windows posts them.
+    foreach ($key in @(foreach ($step in 0..$before) { 0x28 }) + 0x0D) {
+        [Win]::PostMessage($window, 0x100, [IntPtr] $key, [IntPtr] 1) | Out-Null
+        [Win]::PostMessage($window, 0x101, [IntPtr] $key, [IntPtr] ([long] 0xC0000001)) | Out-Null
+        Start-Sleep -Milliseconds 100
+    }
+    "picked $Name, $($before + 1) down the Tools menu"
+}

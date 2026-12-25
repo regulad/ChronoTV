@@ -2,8 +2,10 @@
 # PowerShell 5.1). Installs the MSI through its pages, as someone installing
 # it by hand does, on a computer as Windows ships it, then removes it once
 # the clock passes and installs it again, for the page that computer then
-# sees, and adds the clock source in OBS. Saves each window it shows as a
-# PNG in C:\out, with the MSI's logs and OBS's.
+# sees, and adds the clock source in OBS. Then, with the clock slid back, it
+# shows what someone directing a match does: ChronoTV's settings, the
+# conversion of Media Sources to receivers, and a receiver's properties. Saves
+# each window it shows as a PNG in C:\out, with the MSI's logs and OBS's.
 param(
     # The MSI's file name, in C:\msi.
     [Parameter(Mandatory)] [string] $Msi
@@ -107,6 +109,21 @@ function Complete-Setup([Diagnostics.Process] $Setup, [IntPtr] $Clock, [string] 
     if (Get-Process obs64 -ErrorAction SilentlyContinue) { throw 'OBS started, though Open OBS Studio was unticked' }
 }
 
+# WM_CLOSE, as a window's title bar's close button sends.
+function Close-Window([IntPtr] $Window) {
+    [Win]::PostMessage($Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Seconds 2
+}
+
+# What a match's director takes in: two observers' feeds and the replay
+# operator's, through a relay whose address is left to the reader. The replay
+# operator's carries no stamps, so it stays a Media Source.
+$feeds = @(
+    @{ Name = 'Observer A'; Url = 'srt://<relay>:1337?streamid=play/observerA'; Convert = $true }
+    @{ Name = 'Observer B'; Url = 'srt://<relay>:1337?streamid=play/observerB'; Convert = $true }
+    @{ Name = 'Replay'; Url = 'srt://<relay>:1337?streamid=play/replay'; Convert = $false }
+)
+
 try {
     # So that a release's plugin reports nothing to Sentry (setup.ps1).
     $env:DO_NOT_TRACK = '1'
@@ -170,9 +187,73 @@ try {
     $properties = Wait-Window $obs.Id "Properties for 'ChronoTV Clock'"
     Start-Sleep -Seconds 2
     Save-Window $properties 'obs-clock-properties'
-    # WM_CLOSE, as its title bar's close button sends.
-    [Win]::PostMessage($properties, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Close-Window $properties
+    Stop-Obs $obs 'OBS'
+
+    # The slide, in the profile OBS runs on (setup.ps1), which the plugin
+    # applies as it loads (settings.rs). OBS rewrote the profile as it closed,
+    # so it goes in after.
+    [IO.File]::AppendAllText("$env:APPDATA\obs-studio\basic\profiles\ChronoTV\basic.ini",
+        "`n[ChronoTV]`nClockSlideMs=-10000`n")
+    $obs, $main = Open-Obs
+    [Win]::ShowWindow($main, 3) | Out-Null
+    Start-Sleep -Seconds 3
+    $log = Get-ChildItem "$env:APPDATA\obs-studio\logs" -Filter '*.txt' | Sort-Object LastWriteTime | Select-Object -Last 1
+    $slid = "the clock slide is -10.000 s, from the profile 'ChronoTV'"
+    if (-not (Select-String -LiteralPath $log.FullName -SimpleMatch $slid -Quiet)) { throw "OBS didn't take the clock slide" }
+
+    $scene = (Send-Obs 'GetCurrentProgramScene').currentProgramSceneName
+    foreach ($feed in $feeds) {
+        $media = @{ is_local_file = $false; input = $feed.Url }
+        Send-Obs 'CreateInput' @{ sceneName = $scene; inputName = $feed.Name; inputKind = 'ffmpeg_source'; inputSettings = $media } | Out-Null
+    }
+    Start-Sleep -Seconds 3
+
+    Select-ToolsItem $main 'ChronoTV Settings'
+    $settingsDialog = Wait-Window $obs.Id 'ChronoTV Settings'
     Start-Sleep -Seconds 2
+    Save-Window $settingsDialog 'obs-chronotv-settings'
+    Close-Window $settingsDialog
+
+    Select-ToolsItem $main $conversion
+    $dialog = Wait-Window $obs.Id $conversion
+    Start-Sleep -Seconds 2
+    # An srt:// source starts ticked, and what isn't to be converted is
+    # unticked.
+    foreach ($feed in $feeds) {
+        $box = Find-Element 'CheckBox' "$($feed.Name): $($feed.Url)"
+        if (-not $box) { throw "the conversion doesn't list $($feed.Name)" }
+        $toggle = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne 'On') { throw "$($feed.Name) starts unticked" }
+        if (-not $feed.Convert) {
+            $toggle.Toggle()
+            Start-Sleep -Milliseconds 500
+            if ($toggle.Current.ToggleState -ne 'Off') { throw "$($feed.Name) didn't untick" }
+        }
+    }
+    Save-Window $dialog 'obs-convert'
+    $button = Find-Element 'Button' 'Convert'
+    if (-not $button) { throw 'the conversion has no Convert button' }
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    $expected = ($feeds | ForEach-Object { "$($_.Name): $(if ($_.Convert) { 'chronotv_receiver' } else { 'ffmpeg_source' })" }) -join ', '
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 500
+        $inputs = (Send-Obs 'GetInputList').inputs
+        $kinds = ($feeds | ForEach-Object {
+                $name = $_.Name
+                "$($name): $(($inputs | Where-Object inputName -EQ $name).inputKind)"
+            }) -join ', '
+    } until ($kinds -eq $expected -or $sw.Elapsed.TotalSeconds -gt 20)
+    if ($kinds -ne $expected) { throw "the conversion left $kinds" }
+    "converted: $kinds"
+
+    Send-Obs 'OpenInputPropertiesDialog' @{ inputName = 'Observer A' } | Out-Null
+    $properties = Wait-Window $obs.Id "Properties for 'Observer A'"
+    Start-Sleep -Seconds 3
+    Save-Window $properties 'obs-receiver-properties'
+    Close-Window $properties
     Stop-Obs $obs 'OBS'
     'screenshots finished'
 } catch {

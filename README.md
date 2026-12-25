@@ -316,8 +316,8 @@ says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 ## LLM usage
 
 <!--AI_USAGE_DISCLOSED-->
-Anthropic's Claude Code using the models Claude Opus 5.5 and Claude Fable 5.2 was used to accelerate
-the iteration of this project.
+Anthropic's Claude Code using the models Claude Opus 5.5, Claude Fable 5.2, and Claude Sonnet 5.6
+was used to accelerate the iteration of this project.
 
 ## License
 
