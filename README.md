@@ -113,6 +113,12 @@ shows each of its frames in the frame of this OBS's that has its slot of the
 grid, by this OBS's clock slid back. So every stream it takes in plays in step
 with the others, and with this OBS's own frames.
 
+If the computer that takes the streams in runs vMix rather than OBS, use
+[srtrelay-sync-frontend](https://github.com/regulad/srtrelay-sync-frontend)
+there instead. That program relays the SRT streams of OBS machines running
+ChronoTV to vMix, lined up by the time each frame carries, though vMix's
+inputs can still be a few frames apart.
+
 It plays the stream's audio with its frames, which OBS's mixer shows as it
 does a Media Source's. It decodes as OBS's Media Source does, on the GPU where
 it can, unless you clear `Use hardware decoding when available` in its

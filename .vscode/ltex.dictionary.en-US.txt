@@ -71,6 +71,7 @@ SEI
 Sigstore
 SIMDe
 SMPTE
+srtrelay-sync-frontend
 strftime
 subkey
 sws
